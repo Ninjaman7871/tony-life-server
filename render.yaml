@@ -1,0 +1,29 @@
+databases:
+  - name: tonys-life-db
+    plan: free
+    region: ohio
+    databaseName: tonys_life_db
+    user: tonys_life_db_user
+
+services:
+  - type: web
+    name: tony-life-server
+    runtime: node
+    plan: free
+    region: ohio
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tonys-life-db
+          property: connectionString
+      - key: APP_URL
+        value: https://tony-life-server.onrender.com
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false

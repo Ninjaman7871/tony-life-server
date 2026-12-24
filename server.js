@@ -1,0 +1,982 @@
+// tony juice 420 — Tony's Life v5.0 Official Render Server (PostgreSQL + Auth + Cloud Saves + MMO Sync)
+// Deploy to Render (Node Web Service): Build: "npm install", Start: "node server.js"
+// Environment variables on Render:
+//   DATABASE_URL   = Render PostgreSQL Internal/External Database URL (auto-creates all SQL tables)
+//   APP_URL        = https://tonys-life-realm.onrender.com (for password reset links)
+//   RESEND_API_KEY = (optional) Resend API key for password reset emails
+//   SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / MAIL_FROM = (optional) SMTP email config
+"use strict";
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { WebSocketServer } = require("ws");
+
+const PORT = Number(process.env.PORT || 10000);
+// Internal key of the single shared realm. Bare wss:// connections (no ?room=) join it automatically.
+const DEFAULT_ROOM = "STAR1";
+const CLIENT_HTML_PATH = path.join(__dirname, "tonys-life.html");
+const LOCAL_DB_PATH = path.join(__dirname, "local-db.json");
+const BAG_TTL_MS = 20 * 60 * 1000;
+const MAX_BAGS_PER_ROOM = 60;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const RESET_TTL_MS = 60 * 60 * 1000;
+const BOOT_TIME = Date.now();
+
+const text = (v, n) => String(v == null ? "" : v).replace(/[<>&"]/g, "").slice(0, n);
+const fnv = (t) => [...String(t)].reduce((x, c) => Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+
+// --- PASSWORD HASHING (Node built-in crypto.scryptSync, zero native build deps) ---
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(String(password), salt, 64).toString("hex");
+  return salt + ":" + derived;
+}
+
+function verifyPassword(password, stored) {
+  if (!stored || !stored.includes(":")) return false;
+  const [salt, keyHex] = stored.split(":");
+  try {
+    const derived = crypto.scryptSync(String(password), salt, 64);
+    const storedBuf = Buffer.from(keyHex, "hex");
+    if (derived.length !== storedBuf.length) return false;
+    return crypto.timingSafeEqual(derived, storedBuf);
+  } catch (_) { return false; }
+}
+
+function randomToken(bytes = 32) {
+  return crypto.randomBytes(bytes).toString("hex");
+}
+
+// --- DATABASE LAYER (PostgreSQL via pg when DATABASE_URL is set, local JSON fallback otherwise) ---
+let pgPool = null;
+let dbMode = "local";
+let localDb = { nextAccountId: 1, nextCharId: 1, accounts: [], sessions: {}, resets: {}, characters: [], world_state: {}, anticheat_logs: [], nextAcId: 1 };
+
+function loadLocalDb() {
+  try {
+    if (fs.existsSync(LOCAL_DB_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, "utf8"));
+      if (parsed && typeof parsed === "object") localDb = Object.assign(localDb, parsed);
+    }
+  } catch (e) { console.warn("[DB] Local DB load warning:", e.message); }
+}
+
+function saveLocalDb() {
+  if (dbMode !== "local") return;
+  try { fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(localDb, null, 2), "utf8"); } catch (_) {}
+}
+
+async function initDb() {
+  const dbUrl = process.env.DATABASE_URL;
+  if (dbUrl) {
+    try {
+      const { Pool } = require("pg");
+      const isLocal = /localhost|127\.0\.0\.1/i.test(dbUrl);
+      pgPool = new Pool({
+        connectionString: dbUrl,
+        ssl: isLocal ? false : { rejectUnauthorized: false }
+      });
+      await pgPool.query(`
+        CREATE TABLE IF NOT EXISTS accounts (
+          id SERIAL PRIMARY KEY,
+          email TEXT UNIQUE NOT NULL,
+          username TEXT UNIQUE NOT NULL,
+          password_hash TEXT NOT NULL,
+          created_at TIMESTAMPTZ DEFAULT NOW(),
+          last_login TIMESTAMPTZ DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS sessions (
+          token TEXT PRIMARY KEY,
+          account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          expires_at TIMESTAMPTZ NOT NULL,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS password_resets (
+          token TEXT PRIMARY KEY,
+          account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          expires_at TIMESTAMPTZ NOT NULL,
+          used BOOLEAN DEFAULT FALSE,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS characters (
+          id SERIAL PRIMARY KEY,
+          account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          char_name TEXT NOT NULL,
+          data JSONB NOT NULL DEFAULT '{}'::jsonb,
+          updated_at TIMESTAMPTZ DEFAULT NOW(),
+          created_at TIMESTAMPTZ DEFAULT NOW(),
+          UNIQUE(account_id, char_name)
+        );
+        CREATE TABLE IF NOT EXISTS world_state (
+          key TEXT PRIMARY KEY,
+          data JSONB NOT NULL DEFAULT '{}'::jsonb,
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS anticheat_logs (
+          id SERIAL PRIMARY KEY,
+          account_id INTEGER,
+          player_name TEXT,
+          reason TEXT NOT NULL,
+          severity TEXT NOT NULL DEFAULT 'low',
+          details JSONB NOT NULL DEFAULT '{}'::jsonb,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+      `);
+      dbMode = "postgres";
+      console.log("[DB] PostgreSQL connected and SQL schema verified.");
+      return;
+    } catch (e) {
+      console.error("[DB] PostgreSQL init failed, falling back to local store:", e.message);
+      pgPool = null;
+    }
+  }
+  dbMode = "local";
+  loadLocalDb();
+  console.log("[DB] Running in local file-backed mode (set DATABASE_URL on Render for PostgreSQL).");
+}
+
+// DB helper methods (unified for postgres & local)
+const DB = {
+  async findAccountByEmail(email) {
+    const e = String(email || "").trim().toLowerCase();
+    if (dbMode === "postgres") {
+      const r = await pgPool.query("SELECT * FROM accounts WHERE email = $1 LIMIT 1", [e]);
+      return r.rows[0] || null;
+    }
+    return localDb.accounts.find(a => a.email === e) || null;
+  },
+  async findAccountByUsername(username) {
+    const u = String(username || "").trim().toLowerCase();
+    if (dbMode === "postgres") {
+      const r = await pgPool.query("SELECT * FROM accounts WHERE LOWER(username) = $1 LIMIT 1", [u]);
+      return r.rows[0] || null;
+    }
+    return localDb.accounts.find(a => a.username.toLowerCase() === u) || null;
+  },
+  async findAccountById(id) {
+    if (dbMode === "postgres") {
+      const r = await pgPool.query("SELECT * FROM accounts WHERE id = $1 LIMIT 1", [id]);
+      return r.rows[0] || null;
+    }
+    return localDb.accounts.find(a => a.id === id) || null;
+  },
+  async createAccount(email, username, passwordHash) {
+    const e = String(email).trim().toLowerCase();
+    const u = String(username).trim();
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        "INSERT INTO accounts (email, username, password_hash) VALUES ($1, $2, $3) RETURNING id, email, username, created_at",
+        [e, u, passwordHash]
+      );
+      return r.rows[0];
+    }
+    const acc = { id: localDb.nextAccountId++, email: e, username: u, password_hash: passwordHash, created_at: new Date().toISOString(), last_login: new Date().toISOString() };
+    localDb.accounts.push(acc);
+    saveLocalDb();
+    return { id: acc.id, email: acc.email, username: acc.username, created_at: acc.created_at };
+  },
+  async touchLogin(accountId) {
+    if (dbMode === "postgres") {
+      await pgPool.query("UPDATE accounts SET last_login = NOW() WHERE id = $1", [accountId]);
+      return;
+    }
+    const a = localDb.accounts.find(x => x.id === accountId);
+    if (a) { a.last_login = new Date().toISOString(); saveLocalDb(); }
+  },
+  async updatePassword(accountId, passwordHash) {
+    if (dbMode === "postgres") {
+      await pgPool.query("UPDATE accounts SET password_hash = $1 WHERE id = $2", [passwordHash, accountId]);
+      return;
+    }
+    const a = localDb.accounts.find(x => x.id === accountId);
+    if (a) { a.password_hash = passwordHash; saveLocalDb(); }
+  },
+  async createSession(accountId) {
+    const token = randomToken(32);
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+    if (dbMode === "postgres") {
+      await pgPool.query("INSERT INTO sessions (token, account_id, expires_at) VALUES ($1, $2, $3)", [token, accountId, expiresAt]);
+      return token;
+    }
+    localDb.sessions[token] = { token, account_id: accountId, expires_at: expiresAt, created_at: new Date().toISOString() };
+    saveLocalDb();
+    return token;
+  },
+  async getSessionAccount(token) {
+    if (!token) return null;
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        "SELECT a.id, a.email, a.username FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token = $1 AND s.expires_at > NOW() LIMIT 1",
+        [token]
+      );
+      return r.rows[0] || null;
+    }
+    const s = localDb.sessions[token];
+    if (!s || Date.parse(s.expires_at) <= Date.now()) return null;
+    const a = localDb.accounts.find(x => x.id === s.account_id);
+    return a ? { id: a.id, email: a.email, username: a.username } : null;
+  },
+  async deleteSession(token) {
+    if (!token) return;
+    if (dbMode === "postgres") {
+      await pgPool.query("DELETE FROM sessions WHERE token = $1", [token]);
+      return;
+    }
+    delete localDb.sessions[token];
+    saveLocalDb();
+  },
+  async createResetToken(accountId) {
+    const token = randomToken(24);
+    const expiresAt = new Date(Date.now() + RESET_TTL_MS).toISOString();
+    if (dbMode === "postgres") {
+      await pgPool.query("INSERT INTO password_resets (token, account_id, expires_at, used) VALUES ($1, $2, $3, FALSE)", [token, accountId, expiresAt]);
+      return token;
+    }
+    localDb.resets[token] = { token, account_id: accountId, expires_at: expiresAt, used: false, created_at: new Date().toISOString() };
+    saveLocalDb();
+    return token;
+  },
+  async consumeResetToken(token) {
+    if (!token) return null;
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        "UPDATE password_resets SET used = TRUE WHERE token = $1 AND used = FALSE AND expires_at > NOW() RETURNING account_id",
+        [token]
+      );
+      return r.rows[0] ? r.rows[0].account_id : null;
+    }
+    const rec = localDb.resets[token];
+    if (!rec || rec.used || Date.parse(rec.expires_at) <= Date.now()) return null;
+    rec.used = true;
+    saveLocalDb();
+    return rec.account_id;
+  },
+  async listCharacters(accountId) {
+    if (dbMode === "postgres") {
+      const r = await pgPool.query("SELECT id, char_name, data, updated_at FROM characters WHERE account_id = $1 ORDER BY updated_at DESC", [accountId]);
+      return r.rows;
+    }
+    return localDb.characters.filter(c => c.account_id === accountId).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  },
+  async saveCharacter(accountId, charName, data) {
+    const cleanName = text(charName, 32) || "Wanderer";
+    const now = new Date().toISOString();
+    if (dbMode === "postgres") {
+      await pgPool.query(
+        `INSERT INTO characters (account_id, char_name, data, updated_at)
+         VALUES ($1, $2, $3::jsonb, NOW())
+         ON CONFLICT (account_id, char_name) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+        [accountId, cleanName, JSON.stringify(data || {})]
+      );
+      return now;
+    }
+    let c = localDb.characters.find(x => x.account_id === accountId && x.char_name === cleanName);
+    if (c) { c.data = data || {}; c.updated_at = now; }
+    else { localDb.characters.push({ id: localDb.nextCharId++, account_id: accountId, char_name: cleanName, data: data || {}, created_at: now, updated_at: now }); }
+    saveLocalDb();
+    return now;
+  },
+  async getCharacter(accountId, charName) {
+    const cleanName = text(charName, 32) || "Wanderer";
+    if (dbMode === "postgres") {
+      const r = await pgPool.query("SELECT data, updated_at FROM characters WHERE account_id = $1 AND char_name = $2 LIMIT 1", [accountId, cleanName]);
+      return r.rows[0] || null;
+    }
+    return localDb.characters.find(x => x.account_id === accountId && x.char_name === cleanName) || null;
+  },
+  async logAnticheat(entry) {
+    const e = {
+      account_id: entry.accountId == null ? null : entry.accountId,
+      player_name: entry.playerName || null,
+      reason: String(entry.reason || "unknown").slice(0, 120),
+      severity: entry.severity || "low",
+      details: entry.details || {},
+      created_at: new Date().toISOString()
+    };
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        "INSERT INTO anticheat_logs (account_id, player_name, reason, severity, details) VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING id, created_at",
+        [e.account_id, e.player_name, e.reason, e.severity, JSON.stringify(e.details)]
+      );
+      return Object.assign({ id: r.rows[0].id }, e, { created_at: r.rows[0].created_at });
+    }
+    const row = Object.assign({ id: localDb.nextAcId++ }, e);
+    localDb.anticheat_logs = localDb.anticheat_logs || [];
+    localDb.anticheat_logs.push(row);
+    if (localDb.anticheat_logs.length > 2000) localDb.anticheat_logs.splice(0, localDb.anticheat_logs.length - 2000);
+    saveLocalDb();
+    return row;
+  },
+  async listAnticheat(limit) {
+    const lim = Math.max(1, Math.min(500, Number(limit) || 100));
+    if (dbMode === "postgres") {
+      const r = await pgPool.query("SELECT id, account_id, player_name, reason, severity, details, created_at FROM anticheat_logs ORDER BY id DESC LIMIT $1", [lim]);
+      return r.rows;
+    }
+    return (localDb.anticheat_logs || []).slice(-lim).reverse();
+  },
+  async getWorldState(key) {
+    if (dbMode === "postgres") {
+      const r = await pgPool.query("SELECT data FROM world_state WHERE key = $1 LIMIT 1", [key]);
+      return r.rows[0] ? r.rows[0].data : null;
+    }
+    return localDb.world_state[key] || null;
+  },
+  async setWorldState(key, data) {
+    if (dbMode === "postgres") {
+      await pgPool.query(
+        `INSERT INTO world_state (key, data, updated_at) VALUES ($1, $2::jsonb, NOW())
+         ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+        [key, JSON.stringify(data || {})]
+      );
+      return;
+    }
+    localDb.world_state[key] = data || {};
+    saveLocalDb();
+  }
+};
+
+// --- EMAIL SENDER (Resend API or SMTP via nodemailer) ---
+async function sendResetEmail(toEmail, resetLink) {
+  const from = process.env.MAIL_FROM || "Tony's Life <noreply@tonys-life-realm.onrender.com>";
+  const subject = "Reset your Tony's Life password";
+  const html = `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:20px;background:#111622;color:#f3ebd8;border-radius:12px;border:1px solid #c9a24a"><h2 style="color:#ffd868">Tony's Life — Password Reset</h2><p>Click the button below to reset your password. This link expires in 1 hour.</p><p style="margin:20px 0"><a href="${resetLink}" style="background:#c9a24a;color:#111622;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700">Reset Password</a></p><p style="font-size:12px;color:#9aa3b8">Or copy this link: ${resetLink}</p></div>`;
+  if (process.env.RESEND_API_KEY) {
+    const resp = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + process.env.RESEND_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [toEmail], subject, html })
+    });
+    if (!resp.ok) console.warn("[MAIL] Resend returned status", resp.status);
+    return resp.ok;
+  }
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    try {
+      const nodemailer = require("nodemailer");
+      const tr = nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port: Number(process.env.SMTP_PORT || 587),
+        secure: Number(process.env.SMTP_PORT) === 465,
+        auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+      });
+      await tr.sendMail({ from, to: toEmail, subject, html });
+      return true;
+    } catch (e) {
+      console.warn("[MAIL] SMTP send failed:", e.message);
+      return false;
+    }
+  }
+  console.log("[MAIL] No RESEND_API_KEY or SMTP configured. Password reset link generated for", toEmail, ":", resetLink);
+  return false;
+}
+
+// --- REALM MULTIPLAYER & MMO WORLD STATE ---
+const rooms = new Map();       // roomCode -> Set<ws>
+const roomBags = new Map();    // roomCode -> Map<bagId, bagObj>
+const roomWorld = new Map();   // roomCode -> { bounties, auctions, houses, laws, evictions, worldBoss }
+
+function defaultWorldData() {
+  return { bounties: [], auctions: [], houses: {}, laws: [], evictions: [], worldBoss: null };
+}
+
+function getRoom(code) {
+  const clean = String(code || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
+  const key = clean.length === 5 ? clean : DEFAULT_ROOM;
+  if (!rooms.has(key)) rooms.set(key, new Set());
+  if (!roomBags.has(key)) roomBags.set(key, new Map());
+  if (!roomWorld.has(key)) roomWorld.set(key, defaultWorldData());
+  return { key, set: rooms.get(key), bags: roomBags.get(key), world: roomWorld.get(key) };
+}
+
+function pruneBags(bags) {
+  const now = Date.now();
+  for (const [id, b] of bags) {
+    if (!b || now - (b.createdAt || 0) > BAG_TTL_MS || ((!b.items || !b.items.length) && !(b.gold > 0))) bags.delete(id);
+  }
+  while (bags.size > MAX_BAGS_PER_ROOM) bags.delete(bags.keys().next().value);
+}
+
+function sendJson(ws, obj) {
+  if (ws.readyState === 1) { try { ws.send(JSON.stringify(obj)); } catch (_) {} }
+}
+function broadcast(set, sender, obj) {
+  const payload = JSON.stringify(obj);
+  for (const c of set) { if (c !== sender && c.readyState === 1) { try { c.send(payload); } catch (_) {} } }
+}
+function broadcastAll(set, obj) {
+  const payload = JSON.stringify(obj);
+  for (const c of set) { if (c.readyState === 1) { try { c.send(payload); } catch (_) {} } }
+}
+
+// --- SERVER-SIDE ANTI-CHEAT: save-delta integrity validator --- /* tony juice 420 */
+const AC_SALT = "tony-juice-420-anticheat";
+function acNum(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+function acSig(data) {
+  const d = data && typeof data === "object" ? data : {};
+  const p = (d.player && typeof d.player === "object") ? d.player : d;
+  const str = [AC_SALT, String(p.name || d.name || ""), Math.round(acNum(p.gold)), Math.round(acNum(p.level)), Math.round(acNum(p.hp)), Math.round(acNum(p.atk))].join("|");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
+function acStats(data) {
+  const d = data && typeof data === "object" ? data : {};
+  const p = (d.player && typeof d.player === "object") ? d.player : d;
+  return { gold: p.gold, level: p.level, hp: p.hp, atk: p.atk, maxhp: p.maxhp };
+}
+function anticheatValidateSave(prev, incoming) {
+  const cur = acStats(incoming);
+  const bad = (reason, details) => ({ ok: false, reason, details: Object.assign({ incoming: cur }, details || {}) });
+  for (const k of ["gold", "level", "hp", "atk", "maxhp"]) {
+    if (cur[k] !== undefined && cur[k] !== null && !Number.isFinite(Number(cur[k]))) return bad("invalid_stat_" + k);
+  }
+  if (cur.gold !== undefined && Number(cur.gold) < 0) return bad("negative_gold");
+  if (cur.hp !== undefined && Number(cur.hp) > 100000) return bad("impossible_hp");
+  if (cur.maxhp !== undefined && Number(cur.maxhp) > 100000) return bad("impossible_maxhp");
+  if (cur.atk !== undefined && Number(cur.atk) > 10000) return bad("impossible_atk");
+  if (cur.gold !== undefined && Number(cur.gold) > 1e12) return bad("impossible_gold");
+  if (incoming && incoming._acSig && String(incoming._acSig) !== acSig(incoming)) return bad("checksum_mismatch", { got: incoming._acSig, expected: acSig(incoming) });
+  if (prev && prev.data) {
+    const oldS = acStats(prev.data);
+    const dtSec = Math.max(0, (Date.now() - Date.parse(prev.updated_at)) / 1000);
+    if (dtSec < 60) {
+      if (cur.gold !== undefined && oldS.gold !== undefined) {
+        const jump = Number(cur.gold) - Number(oldS.gold);
+        if (jump > 250000) return bad("impossible_gold_jump", { previousGold: oldS.gold, jump, dtSec: Math.round(dtSec) });
+      }
+      if (cur.level !== undefined && oldS.level !== undefined) {
+        const lj = Number(cur.level) - Number(oldS.level);
+        if (lj >= 15) return bad("impossible_level_jump", { previousLevel: oldS.level, jump: lj, dtSec: Math.round(dtSec) });
+      }
+    }
+  }
+  return { ok: true };
+}
+
+// --- HTTP HELPERS (CORS + JSON body parsing) ---
+function setCors(res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+}
+
+function jsonResp(res, status, obj) {
+  setCors(res);
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(obj));
+}
+
+function readJsonBody(req, maxBytes = 512 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > maxBytes) { reject(new Error("Payload too large")); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); }
+      catch (_) { reject(new Error("Invalid JSON")); }
+    });
+    req.on("error", reject);
+  });
+}
+
+function getBearerToken(req, body) {
+  const auth = req.headers.authorization || "";
+  if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
+  if (body && typeof body.token === "string") return body.token.trim();
+  return "";
+}
+
+
+function toCsvCell(v) {
+  const s = String(v == null ? "" : v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const server = http.createServer(async (req, res) => {
+  setCors(res);
+  if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+  const parsedUrl = new URL(req.url || "/", "http://localhost");
+  const urlPath = parsedUrl.pathname;
+
+  try {
+    // --- HEALTH ---
+    if (urlPath === "/health" || urlPath === "/api/health") {
+      let totalPlayers = 0, totalBags = 0;
+      for (const set of rooms.values()) totalPlayers += set.size;
+      for (const b of roomBags.values()) totalBags += b.size;
+      return jsonResp(res, 200, {
+        ok: true, version: "5.0.0", db: dbMode,
+        uptime: Math.floor((Date.now() - BOOT_TIME) / 1000),
+        players: totalPlayers, rooms: rooms.size, bags: totalBags, sharedRealm: true
+      });
+    }
+
+    // --- AUTH: REGISTER ---
+    if (urlPath === "/api/auth/register" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const email = String(body.email || "").trim().toLowerCase();
+      const username = text(body.username, 24).trim();
+      const password = String(body.password || "");
+      if (!EMAIL_RE.test(email)) return jsonResp(res, 400, { ok: false, error: "Please enter a valid email address." });
+      if (username.length < 2) return jsonResp(res, 400, { ok: false, error: "Username must be at least 2 characters." });
+      if (password.length < 6) return jsonResp(res, 400, { ok: false, error: "Password must be at least 6 characters." });
+      if (await DB.findAccountByEmail(email)) return jsonResp(res, 409, { ok: false, error: "An account with this email already exists." });
+      if (await DB.findAccountByUsername(username)) return jsonResp(res, 409, { ok: false, error: "That username is already taken." });
+      const acc = await DB.createAccount(email, username, hashPassword(password));
+      const token = await DB.createSession(acc.id);
+      return jsonResp(res, 201, { ok: true, token, account: { id: acc.id, email: acc.email, username: acc.username }, characters: [] });
+    }
+
+    // --- AUTH: LOGIN ---
+    if (urlPath === "/api/auth/login" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const email = String(body.email || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      const acc = await DB.findAccountByEmail(email);
+      if (!acc || !verifyPassword(password, acc.password_hash)) {
+        return jsonResp(res, 401, { ok: false, error: "Invalid email or password." });
+      }
+      await DB.touchLogin(acc.id);
+      const token = await DB.createSession(acc.id);
+      const characters = await DB.listCharacters(acc.id);
+      return jsonResp(res, 200, { ok: true, token, account: { id: acc.id, email: acc.email, username: acc.username }, characters });
+    }
+
+    // --- AUTH: LOGOUT ---
+    if (urlPath === "/api/auth/logout" && req.method === "POST") {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const token = getBearerToken(req, body);
+      if (token) await DB.deleteSession(token);
+      return jsonResp(res, 200, { ok: true });
+    }
+
+    // --- AUTH: FORGOT PASSWORD ---
+    if (urlPath === "/api/auth/forgot-password" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const email = String(body.email || "").trim().toLowerCase();
+      const acc = EMAIL_RE.test(email) ? await DB.findAccountByEmail(email) : null;
+      let devResetToken = undefined;
+      if (acc) {
+        const resetToken = await DB.createResetToken(acc.id);
+        const baseUrl = (process.env.APP_URL || ("https://" + (req.headers.host || "tonys-life-realm.onrender.com"))).replace(/\/$/, "");
+        const resetLink = baseUrl + "/?resetToken=" + encodeURIComponent(resetToken);
+        await sendResetEmail(acc.email, resetLink);
+        if (process.env.ALLOW_TEST_RESET_TOKEN === "1") devResetToken = resetToken;
+      }
+      return jsonResp(res, 200, {
+        ok: true,
+        message: "If an account with that email exists, a password reset link has been sent.",
+        ...(devResetToken ? { testResetToken: devResetToken } : {})
+      });
+    }
+
+    // --- AUTH: RESET PASSWORD ---
+    if (urlPath === "/api/auth/reset-password" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const token = String(body.token || "").trim();
+      const newPassword = String(body.newPassword || "");
+      if (newPassword.length < 6) return jsonResp(res, 400, { ok: false, error: "New password must be at least 6 characters." });
+      const accountId = await DB.consumeResetToken(token);
+      if (!accountId) return jsonResp(res, 400, { ok: false, error: "Reset link is invalid or expired." });
+      await DB.updatePassword(accountId, hashPassword(newPassword));
+      return jsonResp(res, 200, { ok: true, message: "Password updated. You can now sign in." });
+    }
+
+    // --- CHARACTERS: LIST ---
+    if (urlPath === "/api/characters" && req.method === "GET") {
+      const token = getBearerToken(req);
+      const acc = await DB.getSessionAccount(token);
+      if (!acc) return jsonResp(res, 401, { ok: false, error: "Not signed in." });
+      const characters = await DB.listCharacters(acc.id);
+      return jsonResp(res, 200, { ok: true, account: acc, characters });
+    }
+
+    // --- CHARACTERS: SAVE (UPSERT) ---
+    if (urlPath === "/api/characters/save" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const token = getBearerToken(req, body);
+      const acc = await DB.getSessionAccount(token);
+      if (!acc) return jsonResp(res, 401, { ok: false, error: "Not signed in." });
+      const charName = text(body.charName || (body.data && body.data.name), 32) || acc.username;
+      const incoming = body.data || {};
+      const prev = await DB.getCharacter(acc.id, charName);
+      const verdict = anticheatValidateSave(prev, incoming);
+      if (!verdict.ok) {
+        await DB.logAnticheat({ accountId: acc.id, playerName: charName, reason: verdict.reason, severity: "high", details: verdict.details });
+        return jsonResp(res, 422, { ok: false, anticheat: true, error: "Save rejected by anti-cheat: " + verdict.reason, reason: verdict.reason });
+      }
+      const savedAt = await DB.saveCharacter(acc.id, charName, incoming);
+      return jsonResp(res, 200, { ok: true, charName, savedAt });
+    }
+
+    // --- ADMIN CSV EXPORT (accounts | characters) ---
+    if (urlPath === "/api/admin/export-csv" && req.method === "GET") {
+      const adminKey = process.env.ADMIN_KEY || "";
+      const supplied = parsedUrl.searchParams.get("key") || getBearerToken(req);
+      if (adminKey && supplied !== adminKey) {
+        return jsonResp(res, 403, { ok: false, error: "Invalid ADMIN_KEY." });
+      }
+      const table = parsedUrl.searchParams.get("table") === "characters" ? "characters" : "accounts";
+      let csv = "";
+      if (table === "accounts") {
+        const rows = dbMode === "postgres"
+          ? (await pgPool.query("SELECT id, email, username, created_at, last_login FROM accounts ORDER BY id ASC")).rows
+          : localDb.accounts;
+        csv = "id,email,username,created_at,last_login\n" + rows.map(r => [r.id, r.email, r.username, r.created_at, r.last_login].map(toCsvCell).join(",")).join("\n") + "\n";
+      } else {
+        const rows = dbMode === "postgres"
+          ? (await pgPool.query("SELECT id, account_id, char_name, data, updated_at FROM characters ORDER BY id ASC")).rows
+          : localDb.characters;
+        csv = "id,account_id,char_name,level,gold,updated_at\n" + rows.map(r => [r.id, r.account_id, r.char_name, (r.data && r.data.level) || 1, (r.data && r.data.gold) || 0, r.updated_at].map(toCsvCell).join(",")).join("\n") + "\n";
+      }
+      setCors(res);
+      res.writeHead(200, {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="tonys-life-' + table + '.csv"',
+        "Cache-Control": "no-store"
+      });
+      return res.end(csv);
+    }
+
+    // --- ADMIN ANTI-CHEAT LOGS ---
+    if (urlPath === "/api/admin/anticheat" && req.method === "GET") {
+      const adminKey = process.env.ADMIN_KEY || "";
+      const supplied = parsedUrl.searchParams.get("key") || getBearerToken(req);
+      if (adminKey && supplied !== adminKey) {
+        return jsonResp(res, 403, { ok: false, error: "Invalid ADMIN_KEY." });
+      }
+      const logs = await DB.listAnticheat(parsedUrl.searchParams.get("limit"));
+      return jsonResp(res, 200, { ok: true, count: logs.length, logs });
+    }
+
+    // --- WORLD STATE: GET ---
+    if (urlPath === "/api/world/state" && req.method === "GET") {
+      const roomKey = parsedUrl.searchParams.get("room") || DEFAULT_ROOM;
+      const { world } = getRoom(roomKey);
+      return jsonResp(res, 200, { ok: true, room: roomKey, world });
+    }
+
+    // --- SERVE CLIENT HTML ---
+    if (urlPath === "/" || urlPath === "/index.html" || urlPath === "/tonys-life.html") {
+      if (fs.existsSync(CLIENT_HTML_PATH)) {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+        return fs.createReadStream(CLIENT_HTML_PATH).pipe(res);
+      }
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end("Tony's Life v5 server running. Connect with wss://" + (req.headers.host || "tonys-life-realm.onrender.com"));
+    }
+
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+  } catch (err) {
+    jsonResp(res, 500, { ok: false, error: err && err.message ? err.message : "Server error" });
+  }
+});
+
+// --- SERVER-SIDE ANTI-CHEAT: strikes + movement speed-hack detection --- /* tony juice 420 */
+function anticheatStrike(ws, reason, severity, details) {
+  if (!ws.ac) return;
+  if (severity === "high") ws.ac.strikes++;
+  DB.logAnticheat({ accountId: null, playerName: ws.playerName, reason, severity, details: Object.assign({ strikes: ws.ac.strikes }, details || {}) }).catch(() => {});
+  if (ws.ac.strikes >= 3 && !ws.ac.kicked) {
+    ws.ac.kicked = true;
+    sendJson(ws, { type: "anticheat_kick", k: "anticheat_kick", reason });
+    DB.logAnticheat({ accountId: null, playerName: ws.playerName, reason: "auto_kick_3_strikes", severity: "high", details: { lastReason: reason } }).catch(() => {});
+    setTimeout(() => { try { ws.close(4003, "Anti-cheat kick"); } catch (_) {} }, 150);
+  }
+}
+function anticheatCheckMovement(ws, m) {
+  const nowMs = Date.now();
+  const x = Number(m.x) || 0, y = Number(m.y) || 0;
+  const zone = m.zone != null ? String(m.zone) : null;
+  const lp = ws.ac.lastPos;
+  ws.ac.lastPos = { x, y, ts: nowMs, zone };
+  if (!lp) return true;
+  const dt = Math.max(0.05, (nowMs - lp.ts) / 1000);
+  const d = Math.hypot(x - lp.x, y - lp.y);
+  const zoneChanged = (zone !== null && lp.zone !== null && zone !== lp.zone) || !!m.tp || !!m.teleport;
+  if (zoneChanged) { ws.ac.speedStreak = 0; return true; }
+  // Generous ceiling: base ~3.4 tiles/s * mount 2.1 * 2 headroom ~= 14.3; blatant = > 5x (~71 tiles/s)
+  const blatant = 3.4 * 2.1 * 2 * 5;
+  const speed = d / dt;
+  if (speed > blatant && d > 12) {
+    // Single large jumps are allowed (interior/dungeon/teleport transitions); sustained ones are speed-hacks.
+    ws.ac.speedStreak++;
+    if (ws.ac.speedStreak >= 3) {
+      anticheatStrike(ws, "speed_hack", "high", { speed: Math.round(speed), dist: Math.round(d), dt: +dt.toFixed(2) });
+      ws.ac.speedStreak = 0;
+      ws.ac.lastPos = lp;
+      return false;
+    }
+    return true;
+  }
+  ws.ac.speedStreak = 0;
+  return true;
+}
+
+const wss = new WebSocketServer({ server });
+
+wss.on("connection", (ws, req) => {
+  const parsed = new URL(req.url || "/", "http://localhost");
+  const requestedRoom = parsed.searchParams.get("room") || DEFAULT_ROOM;
+  const { key: roomCode, set: room, bags, world } = getRoom(requestedRoom);
+
+  ws.isAlive = true;
+  ws.playerName = null;
+  ws.pos = null;
+  ws.admin = false;
+  ws.muted = false;
+
+  ws.on("pong", () => { ws.isAlive = true; });
+  ws.on("error", () => {});
+
+  ws.ac = { strikes: 0, lastPos: null, speedStreak: 0, buckets: {}, kicked: false };
+
+  ws.on("message", (raw) => {
+    ws.isAlive = true;
+    let m;
+    try { m = JSON.parse(String(raw)); } catch (_) { return; }
+    if (!m || typeof m !== "object") return;
+    if (ws.ac && ws.ac.kicked) return;
+
+    // Anti-cheat: client tamper reports
+    if (m.k === "anticheat_flag" || m.type === "anticheat_flag") {
+      DB.logAnticheat({ accountId: null, playerName: ws.playerName || text(m.name, 24) || null, reason: "client_" + (text(m.reason, 80) || "tamper"), severity: text(m.severity, 12) || "medium", details: { source: "client", details: m.details || null } }).catch(() => {});
+      return;
+    }
+
+    // Anti-cheat: PvP/action packet flood (> 20 actions/sec)
+    if (["hit", "pvp_kill", "bag_take", "pay"].includes(m.k)) {
+      const nowMs = Date.now();
+      const b = ws.ac.buckets;
+      if (!b.actStart || nowMs - b.actStart >= 1000) { b.actStart = nowMs; b.actCount = 0; }
+      b.actCount++;
+      if (b.actCount > 20) {
+        if (b.actCount === 21) anticheatStrike(ws, "action_packet_flood", "medium", { perSecond: b.actCount, kind: m.k });
+        return;
+      }
+    }
+
+    if (m.k === "ping") return sendJson(ws, { k: "pong" });
+
+    if (m.k === "hello") {
+      const wanted = text(m.name, 24) || ("Wanderer" + Math.floor(100 + Math.random() * 900));
+      for (const existing of room) {
+        if (existing !== ws && existing.playerName && existing.playerName.toLowerCase() === wanted.toLowerCase()) {
+          try { existing.close(1000, "Reconnected from another session."); } catch (_) {}
+          room.delete(existing);
+        }
+      }
+      ws.playerName = wanted;
+      ws.pos = {
+        x: Number(m.x) || 90, y: Number(m.y) || 90,
+        level: Number(m.level) || 1,
+        kind: text(m.kind, 40) || "adventurer",
+        skull: text(m.skull, 12) || "none",
+        frags: Math.max(0, Math.min(999, Number(m.frags) || 0))
+      };
+      room.add(ws);
+
+      sendJson(ws, { k: "realm", host: "server", room: roomCode, players: room.size, v: 5 });
+      broadcast(room, ws, { k: "hello", name: wanted, ...ws.pos });
+      for (const other of room) {
+        if (other !== ws && other.playerName && other.pos) sendJson(ws, { k: "pos", name: other.playerName, ...other.pos });
+      }
+      pruneBags(bags);
+      for (const b of bags.values()) sendJson(ws, { k: "bag", bag: b });
+      sendJson(ws, { k: "world_sync", world });
+      return;
+    }
+
+    if (!ws.playerName) return;
+
+    if (m.k === "pos") {
+      if (!anticheatCheckMovement(ws, m)) return;
+      ws.pos = {
+        x: Number(m.x) || 0, y: Number(m.y) || 0,
+        level: Number(m.level) || 1,
+        kind: text(m.kind, 40) || "adventurer",
+        skull: text(m.skull, 12) || "none",
+        frags: Math.max(0, Math.min(999, Number(m.frags) || 0))
+      };
+      return broadcast(room, ws, { k: "pos", name: ws.playerName, ...ws.pos });
+    }
+
+    if (m.k === "chat") {
+      if (ws.muted) return;
+      const msg = { k: "chat", name: ws.playerName, text: text(m.text, 480) };
+      if (m.ch === "clan" && m.clan) { msg.ch = "clan"; msg.clan = text(m.clan, 32); }
+      return broadcast(room, ws, msg);
+    }
+
+    if (m.k === "hit" && Number(m.dmg) > 0 && Date.now() - (ws.hitAt || 0) > 450) {
+      ws.hitAt = Date.now();
+      const dmg = Math.min(Number(m.dmg), 220);
+      for (const c of room) {
+        if (c.playerName === m.to) sendJson(c, { k: "hit", from: ws.playerName, to: m.to, dmg, spell: m.spell ? text(m.spell, 24) : undefined });
+      }
+      return;
+    }
+
+    if (m.k === "pvp_kill") {
+      const killer = text(m.killer, 24), victim = text(m.victim, 24), skull = text(m.skull, 12) || "none";
+      if (killer && victim) broadcastAll(room, { k: "pvp_kill", killer, victim, skull });
+      return;
+    }
+
+    if (m.k === "bag" && m.bag && typeof m.bag === "object") {
+      pruneBags(bags);
+      const rawBag = m.bag;
+      const id = text(rawBag.id, 32) || ("bag_" + Date.now() + "_" + Math.floor(Math.random() * 9999));
+      const items = Array.isArray(rawBag.items)
+        ? rawBag.items.slice(0, 80).map((it) => ({ id: text(it.id, 32), qty: Math.max(1, Math.min(9999, Math.round(Number(it.qty) || 1))) })).filter((it) => it.id)
+        : [];
+      const gold = Math.max(0, Math.min(10000000, Math.round(Number(rawBag.gold) || 0)));
+      if (!items.length && gold <= 0) return;
+      const bag = { id, x: Number(rawBag.x) || 0, y: Number(rawBag.y) || 0, owner: text(rawBag.owner, 24) || ws.playerName, killer: rawBag.killer ? text(rawBag.killer, 24) : null, skull: text(rawBag.skull, 12) || "none", gold, items, createdAt: Date.now() };
+      bags.set(id, bag);
+      return broadcast(room, ws, { k: "bag", bag });
+    }
+
+    if (m.k === "bag_take" && m.id) {
+      const id = text(m.id, 32);
+      const b = bags.get(id);
+      if (b) {
+        if (m.all) bags.delete(id);
+        else if (m.gold) b.gold = 0;
+        else if (typeof m.idx === "number" && b.items[m.idx]) b.items.splice(m.idx, 1);
+        if ((!b.items || !b.items.length) && !(b.gold > 0)) bags.delete(id);
+      }
+      return broadcast(room, ws, { k: "bag_take", id, by: ws.playerName, all: !!m.all, gold: !!m.gold, idx: typeof m.idx === "number" ? m.idx : undefined });
+    }
+
+    if (m.k === "social") {
+      const payload = {
+        k: "social", op: text(m.op, 32), from: ws.playerName, to: m.to ? text(m.to, 24) : "",
+        groupId: m.groupId ? text(m.groupId, 40) : "", groupName: m.groupName ? text(m.groupName, 40) : "",
+        clanName: m.clanName ? text(m.clanName, 40) : "",
+        members: Array.isArray(m.members) ? m.members.slice(0, 12).map(x => text(x, 24)) : undefined,
+        text: m.text ? text(m.text, 180) : ""
+      };
+      if (payload.to) {
+        for (const c of room) if (c.playerName && c.playerName.toLowerCase() === payload.to.toLowerCase()) sendJson(c, payload);
+      } else broadcast(room, ws, payload);
+      return;
+    }
+
+    // --- v5.0 NATIVE MMO SYNC (bounty, auction, house, council_vote, world_boss) ---
+    // tony juice 420 — v5.0 MMO realm sync
+    if (m.k === "mmo" && m.op) {
+      const op = text(m.op, 32);
+      const ev = { k: "mmo", op, from: ws.playerName, data: m.data || {} };
+      if (op === "bounty_post" && m.data && m.data.target && Number(m.data.amount) > 0) {
+        world.bounties.push({ id: text(m.data.id, 32), target: text(m.data.target, 24), amount: Math.round(Number(m.data.amount)), postedBy: ws.playerName, at: Date.now() });
+        if (world.bounties.length > 60) world.bounties.shift();
+      } else if (op === "bounty_claim" && m.data && m.data.target) {
+        world.bounties = world.bounties.filter(b => b.target.toLowerCase() !== String(m.data.target).toLowerCase());
+      } else if (op === "auction_list" && m.data && m.data.id) {
+        world.auctions.push({ ...m.data, seller: ws.playerName });
+        if (world.auctions.length > 100) world.auctions.shift();
+      } else if (op === "auction_buy" && m.data && m.data.id) {
+        const a = world.auctions.find(x => x.id === m.data.id);
+        if (a) {
+          a.qty = Math.max(0, (a.qty || 1) - (Number(m.data.qty) || 1));
+          if (a.qty <= 0) world.auctions = world.auctions.filter(x => x.id !== m.data.id);
+        }
+      } else if (op === "auction_cancel" && m.data && m.data.id) {
+        world.auctions = world.auctions.filter(x => x.id !== m.data.id);
+      } else if (op === "house_update" && m.data && m.data.id) {
+        world.houses[text(m.data.id, 40)] = m.data;
+      } else if (op === "law_add" && m.data && m.data.title) {
+        world.laws.push(m.data);
+      } else if (op === "eviction_propose" && m.data && m.data.id) {
+        world.evictions.push(m.data);
+      } else if (op === "eviction_vote" && m.data && m.data.id) {
+        const v = world.evictions.find(x => x.id === m.data.id);
+        if (v) Object.assign(v, m.data);
+      } else if (op === "boss_sync" && m.data) {
+        world.worldBoss = m.data;
+      }
+      broadcast(room, ws, ev);
+      return;
+    }
+
+    if (m.k === "pay" && Number.isFinite(Number(m.amt)) && Number(m.amt) > 0) {
+      for (const c of room) if (c.playerName === m.to) sendJson(c, { k: "pay", to: m.to, from: ws.playerName, amt: Number(m.amt) });
+      return;
+    }
+
+    if (m.k === "bye") {
+      room.delete(ws);
+      broadcast(room, ws, { k: "bye", name: ws.playerName });
+      ws.playerName = null;
+      return;
+    }
+
+    if (m.k === "admin") {
+      const tell = (c, op, extra) => sendJson(c, { k: "adm", op, ...(extra || {}) });
+      if (m.op === "login") {
+        ws.tries = (ws.tries || 0) + 1;
+        if (ws.tries > 5) return ws.close(4001, "Too many attempts.");
+        ws.admin = fnv(m.value) === 3057655744;
+        return ws.admin ? tell(ws, "ok") : tell(ws, "note", { text: "Wrong administrator password." });
+      }
+      if (!ws.admin) return;
+      const who = text(m.target, 24);
+      const target = [...room].find((c) => c.playerName && c.playerName.toLowerCase() === who.toLowerCase());
+      if (m.op === "list") return tell(ws, "list", { list: [...room].map((c) => c.playerName).filter(Boolean) });
+      if (m.op === "announce") { for (const c of room) tell(c, "note", { text: "Announcement: " + text(m.value, 200) }); return; }
+      if (!target) return tell(ws, "note", { text: "No player by that name is here." });
+      if (m.op === "kick") return target.close(4001, "You were kicked.");
+      if (m.op === "mute") { target.muted = !target.muted; return tell(ws, "note", { text: target.muted ? "Muted." : "Unmuted." }); }
+      if (m.op === "freeze") return tell(target, "freeze");
+      if (m.op === "heal") return tell(target, "heal");
+      if (m.op === "gold") return tell(target, "gold", { n: Number(m.value) || 0 });
+      if (m.op === "item") return tell(target, "item", { id: text(m.value, 32) });
+      if (m.op === "goto" && target.pos) return tell(ws, "tp", target.pos);
+      if (m.op === "summon" && ws.pos) return tell(ws, "tp", ws.pos);
+    }
+  });
+
+  ws.on("close", () => {
+    room.delete(ws);
+    if (ws.playerName) broadcast(room, ws, { k: "bye", name: ws.playerName });
+    if (room.size === 0) rooms.delete(roomCode);
+  });
+});
+
+// Persist default room world_state to PostgreSQL / local DB every 60s
+const worldSaver = setInterval(async () => {
+  try {
+    const w = roomWorld.get(DEFAULT_ROOM);
+    if (w) await DB.setWorldState("room_" + DEFAULT_ROOM, w);
+  } catch (_) {}
+}, 60000);
+
+const heartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) { ws.terminate(); continue; }
+    ws.isAlive = false;
+    try { ws.ping(); } catch (_) {}
+  }
+}, 30000);
+
+wss.on("close", () => { clearInterval(heartbeat); clearInterval(worldSaver); });
+
+initDb().then(async () => {
+  try {
+    const saved = await DB.getWorldState("room_" + DEFAULT_ROOM);
+    if (saved && typeof saved === "object") roomWorld.set(DEFAULT_ROOM, Object.assign(defaultWorldData(), saved));
+  } catch (_) {}
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log("Tony's Life v5.0 server listening on port " + PORT + " (db: " + dbMode + ", default room: " + DEFAULT_ROOM + ")");
+  });
+});

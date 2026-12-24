@@ -1,0 +1,17 @@
+{
+  "name": "tonys-life-realm",
+  "version": "5.0.0",
+  "description": "Tony's Life v5.0 — Render Multiplayer Server with PostgreSQL Accounts, Cloud Character Saves & MMO Systems",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0",
+    "pg": "^8.13.1",
+    "nodemailer": "^6.9.16"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
