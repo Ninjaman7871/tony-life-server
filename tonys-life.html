@@ -6774,6 +6774,10 @@ setInterval(() => {
 
 
 
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -20241,6 +20245,20 @@ setInterval(() => {
     return TOWN_SAFE_ZONES;
   }
 
+  // Spawn clearance: wild creatures spawn at least SPAWN_CLEAR_TILES tiles OUTSIDE every town/village border (radius r).
+  const SPAWN_CLEAR_TILES = 12;
+  function isInSpawnClearance(x, y) {
+    if (!TOWN_SAFE_ZONES.length) rebuildTownSafeZones();
+    for (const z of TOWN_SAFE_ZONES) {
+      if (Math.hypot(x - z.x, y - z.y) < z.r + SPAWN_CLEAR_TILES) return z;
+    }
+    return null;
+  }
+  // Event / instanced creatures that are placed on purpose (town raids, rift floors, duel sparring) are never relocated.
+  function isEventMob(m) {
+    return !!(m && (m.raid || m.isVanguard || m.isRiftMob || m.isRiftGuardian || m.isSparringChamp));
+  }
+
   function isInTownSafeZone(x, y, extraPad) {
     if (!TOWN_SAFE_ZONES.length) rebuildTownSafeZones();
     const pad = Number(extraPad) || 0;
@@ -20291,7 +20309,8 @@ setInterval(() => {
     const b = W.biome[idx];
     if (b === B.WATER || b === B.SHALLOW || b === B.MOUNTAIN || b === B.PLAZA) return false;
     if (typeof WALKABLE !== 'undefined' && !WALKABLE.has(b)) return false;
-    if (isInTownSafeZone(tx, ty, extraTownPad || 0)) return false;
+    if (isInSpawnClearance(tx, ty)) return false;
+    if (extraTownPad && isInTownSafeZone(tx, ty, extraTownPad)) return false;
     return true;
   }
 
@@ -20505,7 +20524,7 @@ setInterval(() => {
   }
 
   function relocateMobToWilderness(m, countAsRedirect) {
-    if (!m || isFriendlyOrExcluded(m)) return;
+    if (!m || isFriendlyOrExcluded(m) || isEventMob(m)) return;
     if (!arenasVerified) verifyRaidArenas();
     let pt;
     if (m.isWorldBoss || (typeof MOBS !== 'undefined' && MOBS[m.kind] && MOBS[m.kind].worldBoss)) {
@@ -20526,50 +20545,23 @@ setInterval(() => {
     if (countAsRedirect) state.stats.redirectedSpawns++;
   }
 
+  // No town bounce-back: creatures are never teleported while playing. They may follow / chase a player
+  // anywhere, including into town. Only the one-time startup sweep moves wild spawns that sit inside the
+  // spawn clearance (e.g. from an older save) out to the wilderness.
   function enforceSafeZones(isInitSweep) {
     if (typeof W === 'undefined' || !W || !Array.isArray(W.mobs)) return 0;
     if (!TOWN_SAFE_ZONES.length) rebuildTownSafeZones();
     let touched = 0;
-    const nowMs = Date.now();
     for (let i = 0; i < W.mobs.length; i++) {
       const m = W.mobs[i];
-      if (!m || m.hp <= 0 || isFriendlyOrExcluded(m)) continue;
-      const z = isInTownSafeZone(m.x, m.y, 0);
-      if (z) {
+      if (!m || m.hp <= 0 || isFriendlyOrExcluded(m) || isEventMob(m)) continue;
+      if (isInitSweep && isInSpawnClearance(m.x, m.y)) {
         touched++;
-        if (isInitSweep) {
-          relocateMobToWilderness(m, true);
-        } else {
-          // Town Gate Leash / Repel!
-          m.aggro = false;
-          m.raid = false;
-          state.stats.repelledMobs++;
-          if (!m._lastRepelToast || nowMs - m._lastRepelToast > 2600) {
-            m._lastRepelToast = nowMs;
-            if (typeof floatText === 'function') floatText(m.x, m.y, '🛡️ Repelled by Town Guards', '#9ef5be');
-          }
-          // Ensure home itself is outside every Town Safe Zone
-          if (!m.home || isInTownSafeZone(m.home.x, m.home.y, 2)) {
-            const pt = m.isWorldBoss
-              ? { x: RAID_ARENAS[0].x, y: RAID_ARENAS[0].y }
-              : findScatterPointForMob(m.kind);
-            m.home = { x: pt.x, y: pt.y };
-            m.hx = pt.x; m.hy = pt.y;
-          }
-          // Push outside the safe zone perimeter immediately along the outward radial vector
-          const dx = m.x - z.x, dy = m.y - z.y;
-          const d = Math.hypot(dx, dy) || 1;
-          const targetR = z.safeR + 2.5;
-          const nx = Math.max(4, Math.min(W.w - 5, z.x + (dx / d) * targetR));
-          const ny = Math.max(4, Math.min(W.h - 5, z.y + (dy / d) * targetR));
-          if (isValidWildTile(nx, ny, 0)) {
-            m.x = nx; m.y = ny;
-          } else {
-            m.x = m.home.x; m.y = m.home.y;
-          }
-          m.wx = m.home.x; m.wy = m.home.y;
-        }
-      } else if (m.home && isInTownSafeZone(m.home.x, m.home.y, 1)) {
+        relocateMobToWilderness(m, true);
+        continue;
+      }
+      if (m.home && isInSpawnClearance(m.home.x, m.home.y)) {
+        // Home is too close to a town: give it a wilderness home (no teleport of the creature itself).
         const pt = findScatterPointForMob(m.kind);
         m.home = { x: pt.x, y: pt.y };
         m.hx = pt.x; m.hy = pt.y;
@@ -20578,6 +20570,64 @@ setInterval(() => {
     return touched;
   }
 
+  // Protection Zones (Bank, Temple, Courthouse, owned House): creatures drop aggro and walk smoothly home.
+  function playerInProtectionZone() {
+    try {
+      return !!(window.TL_PZ && typeof window.TL_PZ.isInPZ === 'function' && typeof P !== 'undefined' && P && window.TL_PZ.isInPZ(P.x, P.y));
+    } catch (_) { return false; }
+  }
+  let leashLast = 0;
+  function leashMobsFromPZ(now) {
+    const dt = leashLast ? Math.min(0.1, (now - leashLast) / 1000) : 0.016;
+    leashLast = now;
+    if (typeof S === 'undefined' || !S || !S.running || typeof W === 'undefined' || !W || !Array.isArray(W.mobs)) return;
+    if (!playerInProtectionZone()) return;
+    for (const m of W.mobs) {
+      if (!m || m.hp <= 0 || isFriendlyOrExcluded(m)) continue;
+      const d = Math.hypot(P.x - m.x, P.y - m.y);
+      if (m.aggro && d < 30) { m._tlPzLeash = true; }
+      if (!m._tlPzLeash) continue;
+      m.aggro = false;
+      const home = m.home || (Number.isFinite(m.hx) ? { x: m.hx, y: m.hy } : null);
+      if (!home) { m._tlPzLeash = false; continue; }
+      const dx = home.x - m.x, dy = home.y - m.y;
+      const hd = Math.hypot(dx, dy);
+      if (hd < 0.6) { m._tlPzLeash = false; m.wx = home.x; m.wy = home.y; continue; }
+      const spd = 1.7;
+      const sx = dx / hd * spd * dt, sy = dy / hd * spd * dt;
+      const walk = (x, y) => { try { return typeof canWalk !== 'function' || canWalk(x, y); } catch (_) { return true; } };
+      if (walk(m.x + sx, m.y + sy)) { m.x += sx; m.y += sy; }
+      else if (walk(m.x + sx, m.y)) m.x += sx;
+      else if (walk(m.x, m.y + sy)) m.y += sy;
+      m.wx = home.x; m.wy = home.y;
+      m.moving = true;
+    }
+  }
+  (function installPzLeash() {
+    const origRAF = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = function (cb) {
+      return origRAF(function (t) {
+        const r = cb(t);
+        try { leashMobsFromPZ(t || performance.now()); } catch (e) { if (!window.__tl21LeashErr) window.__tl21LeashErr = String(e && e.stack || e); }
+        return r;
+      });
+    };
+    // Creatures cannot hurt a player standing inside a Protection Zone.
+    const hookDmg = () => {
+      const cur = window.damagePlayer;
+      if (typeof cur !== 'function' || cur.__tl21Pz) return;
+      const wrapped = function (amount, opts) {
+        if (!(opts && (opts.pvp || opts.from)) && playerInProtectionZone()) return;
+        return cur.apply(this, arguments);
+      };
+      wrapped.__tl21Pz = true;
+      window.damagePlayer = wrapped;
+      try { damagePlayer = wrapped; } catch (_) {}
+    };
+    hookDmg();
+    setInterval(hookDmg, 1000);
+  })();
+
   // Intercept W.mobs.push so NO spawn routine anywhere can ever place a hostile mob or boss inside town!
   function hookMobArrayPush() {
     if (typeof W === 'undefined' || !W || !Array.isArray(W.mobs) || W.mobs.__tlSafePush) return;
@@ -20585,8 +20635,8 @@ setInterval(() => {
     W.mobs.push = function () {
       for (let i = 0; i < arguments.length; i++) {
         const m = arguments[i];
-        if (m && typeof m.x === 'number' && typeof m.y === 'number' && !isFriendlyOrExcluded(m)) {
-          if (isInTownSafeZone(m.x, m.y, 0)) {
+        if (m && typeof m.x === 'number' && typeof m.y === 'number' && !isFriendlyOrExcluded(m) && !isEventMob(m)) {
+          if (isInSpawnClearance(m.x, m.y)) {
             relocateMobToWilderness(m, true);
           }
         }
@@ -20606,7 +20656,7 @@ setInterval(() => {
       if (typeof W !== 'undefined' && W && Array.isArray(W.mobs)) {
         for (let i = before; i < W.mobs.length; i++) {
           const m = W.mobs[i];
-          if (m && isInTownSafeZone(m.x, m.y, 0)) relocateMobToWilderness(m, true);
+          if (m && !isEventMob(m) && isInSpawnClearance(m.x, m.y)) relocateMobToWilderness(m, true);
         }
       }
       return res;
@@ -22148,7 +22198,7 @@ setInterval(() => {
     for (const s of settingsBoxes()) { if (isShown(s)) out.push(s); }
     // Any other fixed dialog that carries a close control (future windows)
     for (const d of document.body.children) {
-      if (out.includes(d) || d.id === 'tlHudMiniWrap' || d.id === 'boot' || d.id === 'hud' || /^tl35/.test(d.id || '') || d.id === 'tlHudDrawer' || d.id === 'tlHudPill') continue;
+      if (out.includes(d) || d.id === 'tlHudMiniWrap' || d.id === 'boot' || d.id === 'hud' || /^tl35/.test(d.id || '') || d.id === 'tlHudDrawer' || d.id === 'tlHudPill' || d.id === 'tl39CamPop' || d.id === 'tl38Pop') continue;
       const cs = getComputedStyle(d);
       if (cs.position !== 'fixed' || !isShown(d)) continue;
       const r = d.getBoundingClientRect();
@@ -27709,8 +27759,7 @@ setInterval(() => {
     { id: 'map', label: 'Pop-out Map', el: () => document.getElementById('tlHudMiniWrap'), external: true },
     { id: 'guide', label: 'Starter Guide', el: () => document.getElementById('tlStarterGuide'), min: true },
     { id: 'pvp', label: 'PvP / PZ Status', el: () => document.getElementById('joinbar'), min: true },
-    { id: 'skills', label: 'Skills & Items Bar', el: () => document.getElementById('tlSkillItemBar'), min: true },
-    { id: 'camOrbit', label: 'Camera Rotation', el: () => document.getElementById('tlCamOrbit'), min: false }
+    { id: 'skills', label: 'Skills & Items Bar', el: () => document.getElementById('tlSkillItemBar'), min: true }
   ];
   const byId = (id) => WIDGETS.find(w => w.id === id);
 
@@ -29184,8 +29233,7 @@ setInterval(() => {
     { id: 'map', label: '🗺️ Pop-out Minimap' },
     { id: 'guide', label: '🧭 Starter Guide' },
     { id: 'pvp', label: '⚔️ PvP / PZ Status' },
-    { id: 'skills', label: '⚡ Skills / Items / Gather Bar' },
-    { id: 'camOrbit', label: '🎥 Camera Rotation Bar' }
+    { id: 'skills', label: '⚡ Skills / Items / Gather Bar' }
   ];
   const EXTRA = [
     { id: 'actionbar', label: '🧰 Bottom Action Toolbar', el: () => document.getElementById('actionbar'), pill: false },
@@ -32184,7 +32232,6 @@ setInterval(() => {
         ['🎽', 'Gear Loadouts', () => { if (window.TL_MMO35 && window.TL_MMO35.openLoadouts) window.TL_MMO35.openLoadouts(); }],
         ['⚒️', 'Crafting', () => panel('craft')],
         ['✨', 'Skills / Arts', () => { if (!clickEl('#abSkills')) panel('skills'); }],
-        ['🎨', 'Dyes & Gear', () => panel('bag')],
         ['🐾', 'Summons', () => { if (!clickEl('#abSummons') && window.TL_TAME) window.TL_TAME.open(); }]
       ] },
     { id: 'tl38Adv', icon: '⚔️', label: 'Adventures', title: 'Adventures',
@@ -32208,8 +32255,7 @@ setInterval(() => {
     { id: 'tl38Soc', icon: '🛡️', label: 'Social', title: 'Social',
       items: [
         ['🛡️', 'Clans', () => exp('openClans')],
-        ['🤝', 'Friends', () => { if (typeof window.openSocial === 'function') window.openSocial(); else clickEl('#abSocial'); }],
-        ['👥', 'Group / Party', () => { if (typeof window.openSocial === 'function') window.openSocial(); else clickEl('#abSocial'); }],
+        ['🤝', 'Friends & Group', () => { if (typeof window.openSocial === 'function') window.openSocial(); else clickEl('#abSocial'); }],
         ['🔄', 'Trade', () => { if (window.TL_PZ && window.TL_PZ.openTradeModal) window.TL_PZ.openTradeModal(); }],
         ['🏟️', 'Duel Arena', () => { if (window.TL_PZ && window.TL_PZ.openDuelModal) window.TL_PZ.openDuelModal(); }],
         ['💬', 'Chat', openChat],
@@ -32229,14 +32275,9 @@ setInterval(() => {
     { id: 'tl38Map', icon: '🗺️', label: 'Map', direct: () => { panel('map'); } },
     { id: 'tl38Set', icon: '⚙️', label: 'Settings', direct: () => { if (typeof window.openSettingsModal === 'function') window.openSettingsModal(); else if (!clickEl('#abTopSettings')) clickEl('#gear'); }, caret: true, title: 'Settings & System',
       items: [
-        ['⚙️', 'Settings', () => { if (typeof window.openSettingsModal === 'function') window.openSettingsModal(); }],
-        ['🧩', 'HUD Layout', () => { if (window.TL_WIN33 && window.TL_WIN33.toggleDrawer) window.TL_WIN33.toggleDrawer(); }],
         ['☰', 'Saves', () => clickEl('#abTopSaves') || clickEl('#btnSys')],
         ['💾', 'Save Now', () => { try { if (typeof save === 'function') save(); } catch (_) {} try { if (typeof saveHTML === 'function') saveHTML(); } catch (_) {} route('💾 Game saved!', 'good', 'server', 'System'); }],
-        ['📜', 'Game Menu', () => clickEl('#abMenu')],
-        ['❐', 'Window Mode', () => clickEl('#abTopWin')],
-        ['🗕', 'Minimize', () => clickEl('#abTopMin')],
-        ['⛶', 'Fullscreen', () => clickEl('#abTopFull')],
+        ['📜', 'Game Menu', () => setTimeout(() => { const d = document.getElementById('tlMenuDrawer'); if (!(d && d.classList.contains('open'))) clickEl('#abMenu'); }, 0)],
         ['❓', 'Help / Controls', () => { const m = document.getElementById('tlMenuDrawer'); clickEl('#abMenu'); setTimeout(() => clickEl('#miHelp'), 60); void m; }]
       ] }
   ];
@@ -32373,6 +32414,230 @@ setInterval(() => {
     hubs: () => HUBS.map(h => h.label),
     err: () => window.__tl38Err || null
   };
+})();
+
+</script>
+<script>
+/* mod39-camera-toolbar-menu.js — tony juice 420 — Remove floating Camera bar (#tlCamOrbit); add 🎥 Camera button to bottom toolbar with camera controls + Window / Minimize / Full-Screen */
+(() => {
+  'use strict';
+  if (window.TL_CAM39) return;
+
+  const css = document.createElement('style');
+  css.id = 'tl39Css';
+  css.textContent = [
+    '/* Floating camera rotation bar is gone; its controls live in the 🎥 Camera toolbar menu */',
+    '#tlCamOrbit{display:none!important;visibility:hidden!important;pointer-events:none!important}',
+    '/* 7 hub buttons must fit edge-to-edge on phones */',
+    '@media (max-width:480px){#actionbar{gap:2px!important;padding-left:3px!important;padding-right:3px!important}#actionbar > .tl38-hub{padding:6px 0!important}#actionbar > .tl38-hub .tl-dl{font-size:9.5px!important;letter-spacing:-.01em}#actionbar > .tl38-hub .tl-di{font-size:16px!important}#actionbar > .tl33-tools{flex:0 0 auto}}',
+    '@media (max-width:360px){#actionbar > .tl38-hub .tl-dl{font-size:8.5px!important}}',
+    '#tl39CamPop{position:fixed;z-index:10031;display:none;flex-direction:column;gap:7px;width:min(300px,calc(100vw - 16px));padding:10px;border-radius:14px;border:1.5px solid #d7b45b;background:linear-gradient(180deg,rgba(26,22,20,.98),rgba(14,12,11,.99));box-shadow:0 16px 44px rgba(0,0,0,.8);color:#f3e7c8;font:600 12.5px Inter,system-ui,sans-serif}',
+    '#tl39CamPop.open{display:flex}',
+    '#tl39CamPop .h{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#ffe9a8;font-weight:800;font-size:13.5px;padding:0 2px 4px;border-bottom:1px solid rgba(215,180,91,.3)}',
+    '#tl39CamPop .h button{background:none;border:0;color:#e8d9b0;font-size:16px;cursor:pointer;padding:2px 6px}',
+    '#tl39CamPop .sec{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#c9b27a;padding-left:2px}',
+    '#tl39CamPop .row{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}',
+    '#tl39CamPop .row.two{grid-template-columns:repeat(3,1fr)}',
+    '#tl39CamPop button.it{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:50px;padding:6px 3px;border-radius:10px;border:1px solid rgba(215,180,91,.38);background:rgba(255,255,255,.045);color:#f5ebd0;font:700 11px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation;text-align:center}',
+    '#tl39CamPop button.it:hover,#tl39CamPop button.it:active{border-color:#ffd86b;background:rgba(215,180,91,.18)}',
+    '#tl39CamPop button.it .ic{font-size:18px;line-height:1;color:#ffd868}',
+    '#tl39CamPop .zl{font-size:10.5px;color:#c9b27a;text-align:center}'
+  ].join('\n');
+  (document.head || document.documentElement).appendChild(css);
+
+  const clickEl = (sel) => { const el = document.querySelector(sel); if (!el) return false; try { el.click(); return true; } catch (_) { return false; } };
+
+  function zoomBy(d) {
+    const z = (Number(window.TL_ZOOM) || 1) + d;
+    if (typeof window.setCameraZoom === 'function') window.setCameraZoom(z);
+    else window.TL_ZOOM = Math.max(0.5, Math.min(2.0, z));
+    updateZoomLbl();
+  }
+  function updateZoomLbl() {
+    const l = document.getElementById('tl39ZoomLbl');
+    if (l) l.textContent = 'Zoom ' + (Number(window.TL_ZOOM) || 1).toFixed(2) + 'x';
+  }
+
+  const ACTIONS = {
+    left:   () => { if (!clickEl('#tlCamLeft') && window.TL_3D) window.TL_3D.yaw -= 0.45; },
+    right:  () => { if (!clickEl('#tlCamRight') && window.TL_3D) window.TL_3D.yaw += 0.45; },
+    tilt:   () => { if (!clickEl('#tlCamTilt') && window.TL_3D) window.TL_3D.pitch = window.TL_3D.pitch > 0.9 ? 0.55 : window.TL_3D.pitch + 0.22; },
+    zin:    () => { if (!clickEl('#tlZoomIn')) zoomBy(0.15); updateZoomLbl(); },
+    zout:   () => { if (!clickEl('#tlZoomOut')) zoomBy(-0.15); updateZoomLbl(); },
+    reset:  () => {
+      if (window.TL_3D) { window.TL_3D.yaw = 0.55; window.TL_3D.pitch = 0.78; }
+      if (typeof window.setCameraZoom === 'function') window.setCameraZoom(1); else window.TL_ZOOM = 1;
+      updateZoomLbl();
+    },
+    win:    () => { clickEl('#abTopWin'); closeMenu(); },
+    min:    () => { clickEl('#abTopMin'); closeMenu(); },
+    full:   () => { clickEl('#abTopFull'); closeMenu(); }
+  };
+
+  let pop = null;
+  function buildPop() {
+    if (pop) return;
+    pop = document.createElement('div');
+    pop.id = 'tl39CamPop';
+    pop.setAttribute('role', 'menu');
+    pop.innerHTML =
+      '<div class="h"><span>🎥 Camera</span><button type="button" data-close aria-label="Close">✕</button></div>' +
+      '<div class="sec">Camera Controls</div>' +
+      '<div class="row">' +
+        '<button type="button" class="it" data-act="left" title="Rotate Camera Left"><span class="ic">⟲</span><span>Rotate Left</span></button>' +
+        '<button type="button" class="it" data-act="tilt" title="Tilt Camera Angle"><span class="ic">↕</span><span>Tilt / Angle</span></button>' +
+        '<button type="button" class="it" data-act="right" title="Rotate Camera Right"><span class="ic">⟳</span><span>Rotate Right</span></button>' +
+      '</div>' +
+      '<div class="row">' +
+        '<button type="button" class="it" data-act="zout" title="Zoom Out"><span class="ic">➖</span><span>Zoom Out</span></button>' +
+        '<button type="button" class="it" data-act="reset" title="Reset Camera"><span class="ic">🎯</span><span>Reset Camera</span></button>' +
+        '<button type="button" class="it" data-act="zin" title="Zoom In"><span class="ic">➕</span><span>Zoom In</span></button>' +
+      '</div>' +
+      '<div class="zl" id="tl39ZoomLbl"></div>' +
+      '<div class="sec">Display / Window</div>' +
+      '<div class="row">' +
+        '<button type="button" class="it" data-act="win" title="Windowed mode"><span class="ic">❐</span><span>Window</span></button>' +
+        '<button type="button" class="it" data-act="min" title="Minimize"><span class="ic">🗕</span><span>Minimize</span></button>' +
+        '<button type="button" class="it" data-act="full" title="Full-Screen"><span class="ic">⛶</span><span>Full-Screen</span></button>' +
+      '</div>';
+    document.body.appendChild(pop);
+    pop.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (e.target.closest('[data-close]')) { closeMenu(); return; }
+      const b = e.target.closest('button.it');
+      if (!b) return;
+      const fn = ACTIONS[b.dataset.act];
+      if (fn) { try { fn(); } catch (err) { window.__tl39Err = String(err && err.stack || err); } }
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!pop.classList.contains('open')) return;
+      if (pop.contains(e.target) || (e.target.closest && e.target.closest('#tl39Cam'))) return;
+      closeMenu();
+    }, true);
+  }
+  function positionPop() {
+    const btn = document.getElementById('tl39Cam');
+    const ab = document.getElementById('actionbar');
+    if (!pop || !btn) return;
+    const r = btn.getBoundingClientRect();
+    const abr = ab ? ab.getBoundingClientRect() : r;
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    let left = Math.round(r.left + r.width / 2 - pw / 2);
+    left = Math.max(8, Math.min(window.innerWidth - pw - 8, left));
+    let anchor = abr.top;
+    const sb = document.getElementById('tlSkillItemBar');
+    if (sb && sb.getClientRects().length) anchor = Math.min(anchor, sb.getBoundingClientRect().top);
+    pop.style.left = left + 'px';
+    pop.style.top = Math.max(8, Math.round(anchor - ph - 8)) + 'px';
+  }
+  function closeMenu() {
+    if (pop) pop.classList.remove('open');
+    const b = document.getElementById('tl39Cam');
+    if (b) b.classList.remove('on');
+  }
+  function openMenu() {
+    buildPop();
+    if (pop.classList.contains('open')) { closeMenu(); return; }
+    try { if (window.TL_UI38 && window.TL_UI38.closePop) window.TL_UI38.closePop(); } catch (_) {}
+    try { if (window.TL_TIBIA_UI && window.TL_TIBIA_UI.closeMenu) window.TL_TIBIA_UI.closeMenu(); } catch (_) {}
+    pop.classList.add('open');
+    updateZoomLbl();
+    positionPop();
+    const b = document.getElementById('tl39Cam');
+    if (b) b.classList.add('on');
+  }
+
+  function ensureButton() {
+    const ab = document.getElementById('actionbar');
+    if (!ab) return;
+    let b = document.getElementById('tl39Cam');
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.id = 'tl39Cam';
+      b.className = 'tl38-hub';
+      b.title = 'Camera & Display';
+      b.innerHTML = '<span class="tl-di">🎥</span><span class="tl-dl">Camera</span>';
+      b.addEventListener('click', (e) => { e.stopPropagation(); openMenu(); });
+      ab.appendChild(b);
+    }
+    b.classList.remove('tl38-stash');
+    b.removeAttribute('aria-hidden');
+    // Place right after 🗺️ Map and before ⚙️ Settings
+    const map = document.getElementById('tl38Map');
+    const set = document.getElementById('tl38Set');
+    if (map && map.parentNode === ab) {
+      if (map.nextSibling !== b) ab.insertBefore(b, map.nextSibling);
+    } else if (set && set.parentNode === ab) {
+      if (b.nextSibling !== set) ab.insertBefore(b, set);
+    }
+    // Keep the old floating camera bar hidden
+    const co = document.getElementById('tlCamOrbit');
+    if (co) co.setAttribute('aria-hidden', 'true');
+    if (pop && pop.classList.contains('open')) positionPop();
+  }
+
+  // Close camera menu when another hub popover opens
+  document.addEventListener('click', (e) => {
+    if (e.target.closest && e.target.closest('#actionbar .tl38-hub:not(#tl39Cam)')) closeMenu();
+  }, true);
+
+  setInterval(() => { try { ensureButton(); } catch (e) { window.__tl39Err = String(e && e.stack || e); } }, 300);
+  ensureButton();
+
+  window.TL_CAM39 = { open: openMenu, close: closeMenu, actions: ACTIONS, err: () => window.__tl39Err || null };
+})();
+
+</script>
+<script>
+/* mod40-prune-obsolete-controls.js — tony juice 420 — Remove obsolete / duplicate Settings, HUD Layout & HUD drawer controls.
+   - HUD Layout (Settings) + 🧩 HUD drawer: drop toggles for widgets that no longer appear on screen
+     (removed proximity prompts, removed raid/boss banners, removed event ticker, always-hidden zoom bar).
+   - Settings → HUD Layout: drop the older duplicate 5-widget checklist (same widgets are in the full list).
+   - Settings → Visual Effects: drop the Window / Minimize / Fullscreen / Normal row (now in 🎥 Camera menu)
+     and the dead "On-screen zoom bar" toggle (the on-screen zoom bar is permanently hidden; zoom is in Camera / pinch / slider).
+   - Settings → Gameplay: drop "Friends list", "Combat log", "Events" shortcuts (duplicates of Social → Friends & Group and the Chat tabs). */
+(() => {
+  'use strict';
+  if (window.TL_PRUNE40) return;
+
+  const OBSOLETE = new Set(['gatherNear', 'fountain', 'cosPrompt', 'expPrompt', 'fishPrompt', 'enterPrompt', 'lootPrompt', 'raid', 'boss', 'ticker', 'zoom']);
+
+  const css = document.createElement('style');
+  css.id = 'tlMod40Css';
+  css.textContent = [
+    '.tlSettingsWindowHead, .tlSettingsWindowRow{display:none!important}',
+    '#tlHudWidgetsSection > label, #tlHudWidgetsSection > #tlHudWidgetsReset{display:none!important}',
+    'button[data-a="flag"][data-v="zoomBar"]{display:none!important}',
+    'button[data-a="friends"], button[data-a="chat"][data-v="combat"], button[data-a="chat"][data-v="events"]{display:none!important}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  function pruneLists() {
+    document.querySelectorAll('input[data-tl33-toggle]').forEach(inp => {
+      if (OBSOLETE.has(inp.dataset.tl33Toggle)) {
+        const row = inp.closest('label') || inp;
+        row.remove();
+      }
+    });
+    // Hide the "Game" heading in Gameplay if every shortcut under it is gone
+    document.querySelectorAll('h4').forEach(h => {
+      if (h.textContent.trim() !== '🎮 Game' && h.textContent.trim() !== 'Game') return;
+      let n = h.nextElementSibling, anyVisible = false, saw = false;
+      while (n && n.tagName !== 'H4' && n.tagName !== 'P') {
+        if (n.matches && n.matches('button[data-a]')) { saw = true; if (getComputedStyle(n).display !== 'none') anyVisible = true; }
+        n = n.nextElementSibling;
+      }
+      if (saw && !anyVisible) h.style.setProperty('display', 'none', 'important');
+    });
+  }
+
+  const mo = new MutationObserver(() => { try { pruneLists(); } catch (_) {} });
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(() => { try { pruneLists(); } catch (_) {} }, 500);
+  pruneLists();
+
+  window.TL_PRUNE40 = { obsolete: Array.from(OBSOLETE), prune: pruneLists };
 })();
 
 </script>
