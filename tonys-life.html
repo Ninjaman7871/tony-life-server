@@ -6185,6 +6185,11 @@ setInterval(() => {
 }, 100);
 function person(x, y, colour, label) {
   const [px, py] = worldToScreen(x, y, 0);
+  if (typeof window.drawActor === 'function') {
+    const role = /^Guard/i.test(label) ? 'guard' : /^Bandit/i.test(label) ? 'bandit' : 'citizen';
+    window.drawActor(px, py, { body: colour, accent: '#d7b45b', size: 1.0, t: S.t, moving: true, name: label, nameCol: role === 'bandit' ? '#ff9688' : '#b8d8ff', npcRole: role, hpShow: false });
+    return;
+  }
   ctx.fillStyle = colour; ctx.fillRect(px - 7, py - 24, 14, 22);
   ctx.fillStyle = '#e8bd92'; ctx.beginPath(); ctx.arc(px, py - 30, 6, 0, 7); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.font = '11px serif'; ctx.textAlign = 'center'; ctx.fillText(label, px, py - 40);
@@ -6647,7 +6652,7 @@ setInterval(() => {
     setPill('Waking online realm server…', 'wait');
     try {
       await wakeRealmServer();
-      setPill("Online realm ready · tonys-life-realm.onrender.com", 'ok');
+      setPill("Online realm ready · tony-life-server.onrender.com", 'ok');
     } catch (e) {
       setPill("Online realm · tap Join Realm to connect", 'wait');
     }
@@ -6698,6 +6703,9 @@ setInterval(() => {
   applyLayout();
 })();
 </script>
+
+
+
 
 
 
@@ -18001,6 +18009,1328 @@ setInterval(() => {
   new MutationObserver(() => { if (iconTimer) return; iconTimer = setTimeout(() => { iconTimer = null; try { applyIcons(document); } catch (_) {} }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
   window.TL_HD_ART.iconURL = iconURL;
   window.TL_HD_ART.iconCategory = iconCategory;
+})();
+
+</script>
+<script>
+/* mod19-tibia-sprites-dock.js — tony juice 420 — Tibia-Style 3/4 Pixel-Art Sprite Engine
+   + Crystal-Clear 7-Button RPG Bottom Dock & Categorized Menu Drawer.
+   Preserves existing map, buildings, server URLs, watermarks, and 100% of v5.0 features. */
+(() => {
+  'use strict';
+
+  // ============================================================================
+  //  PART 1: TIBIA-STYLE 3/4 OBLIQUE PIXEL-ART SPRITE ENGINE
+  // ============================================================================
+  const PIXEL_CACHE = new Map();
+  const MAX_CACHE = 2200;
+  const INK = '#141013';
+
+  function parseHex(col) {
+    if (!col) return [130, 130, 138];
+    if (typeof col === 'number') return [(col >> 16) & 255, (col >> 8) & 255, col & 255];
+    col = String(col).trim();
+    if (col[0] === '#') {
+      if (col.length === 4) {
+        return [parseInt(col[1] + col[1], 16), parseInt(col[2] + col[2], 16), parseInt(col[3] + col[3], 16)];
+      }
+      if (col.length >= 7) {
+        return [parseInt(col.slice(1, 3), 16), parseInt(col.slice(3, 5), 16), parseInt(col.slice(5, 7), 16)];
+      }
+    }
+    const m = col.match(/rgb\((\d+),\s*(\d+),\s*(\d+)/);
+    if (m) return [+m[1], +m[2], +m[3]];
+    return [130, 130, 138];
+  }
+  function rgbHex(r, g, b) {
+    const c = v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+    return '#' + c(r) + c(g) + c(b);
+  }
+  function tone(col, amt) {
+    const [r, g, b] = parseHex(col);
+    if (amt >= 0) return rgbHex(r + (255 - r) * amt, g + (255 - g) * amt, b + (255 - b) * amt);
+    const f = 1 + amt;
+    return rgbHex(r * f, g * f, b * f);
+  }
+  function pal3(base) {
+    return {
+      hi: tone(base, 0.34),
+      mid: tone(base, 0),
+      sh: tone(base, -0.28),
+      dk: tone(base, -0.48)
+    };
+  }
+
+  // Pixel grid buffer with automatic 1px dark ink outline pass
+  function createGrid(w, h) {
+    const buf = new Array(w * h).fill(null);
+    return {
+      w, h, buf,
+      set(x, y, col) {
+        x = x | 0; y = y | 0;
+        if (x < 0 || y < 0 || x >= w || y >= h || !col) return;
+        buf[y * w + x] = col;
+      },
+      rect(x, y, rw, rh, col) {
+        for (let yy = 0; yy < rh; yy++) for (let xx = 0; xx < rw; xx++) this.set(x + xx, y + yy, col);
+      },
+      // Shaded rectangle: highlight top-left, midtone core, shadow bottom-right
+      box3(x, y, rw, rh, p) {
+        for (let yy = 0; yy < rh; yy++) {
+          for (let xx = 0; xx < rw; xx++) {
+            let c = p.mid;
+            if (yy === 0 || xx === 0) c = p.hi;
+            if (yy === rh - 1 || xx === rw - 1) c = p.sh;
+            if (yy === rh - 1 && xx === rw - 1) c = p.dk;
+            this.set(x + xx, y + yy, c);
+          }
+        }
+      },
+      ellipse(cx, cy, rx, ry, p, verticalLight) {
+        const x0 = Math.floor(cx - rx), x1 = Math.ceil(cx + rx);
+        const y0 = Math.floor(cy - ry), y1 = Math.ceil(cy + ry);
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const dx = (x - cx) / rx, dy = (y - cy) / ry;
+            const d2 = dx * dx + dy * dy;
+            if (d2 <= 1.0) {
+              let c = p.mid;
+              const l = verticalLight ? dy : (dx * 0.55 + dy * 0.75);
+              if (l < -0.35) c = p.hi;
+              else if (l > 0.42) c = p.sh;
+              if (l > 0.72) c = p.dk;
+              this.set(x, y, c);
+            }
+          }
+        }
+      },
+      line(x0, y0, x1, y1, col) {
+        x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+        const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+        const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+        let err = dx - dy;
+        for (let i = 0; i < 96; i++) {
+          this.set(x0, y0, col);
+          if (x0 === x1 && y0 === y1) break;
+          const e2 = err * 2;
+          if (e2 > -dy) { err -= dy; x0 += sx; }
+          if (e2 < dx) { err += dx; y0 += sy; }
+        }
+      },
+      toCanvas(outlineColor) {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const g = c.getContext('2d');
+        g.imageSmoothingEnabled = false;
+        const oc = outlineColor || INK;
+        // 1px dark ink outline around every filled pixel
+        g.fillStyle = oc;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            if (buf[y * w + x]) continue;
+            if ((x > 0 && buf[y * w + x - 1]) ||
+                (x + 1 < w && buf[y * w + x + 1]) ||
+                (y > 0 && buf[(y - 1) * w + x]) ||
+                (y + 1 < h && buf[(y + 1) * w + x])) {
+              g.fillRect(x, y, 1, 1);
+            }
+          }
+        }
+        // Fill body pixels
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const col = buf[y * w + x];
+            if (col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); }
+          }
+        }
+        return c;
+      }
+    };
+  }
+
+  function cachedSprite(key, w, h, drawFn) {
+    if (PIXEL_CACHE.has(key)) return PIXEL_CACHE.get(key);
+    if (PIXEL_CACHE.size >= MAX_CACHE) {
+      const first = PIXEL_CACHE.keys().next().value;
+      PIXEL_CACHE.delete(first);
+    }
+    const g = createGrid(w, h);
+    drawFn(g);
+    const cv = g.toCanvas(INK);
+    PIXEL_CACHE.set(key, cv);
+    return cv;
+  }
+
+  // ---------------- Direction & Animation State Tracking ----------------
+  const entityDir = new Map();
+  let lastPlayerPos = null;
+  let playerDir = 'S';
+
+  function updatePlayerDir() {
+    if (typeof P === 'undefined' || !P) return playerDir;
+    if (!lastPlayerPos) { lastPlayerPos = { x: P.x, y: P.y }; return playerDir; }
+    const dx = P.x - lastPlayerPos.x;
+    const dy = P.y - lastPlayerPos.y;
+    if (Math.abs(dx) > 0.015 || Math.abs(dy) > 0.015) {
+      // Isometric projection: screenX = (x - y), screenY = (x + y)
+      const sdx = dx - dy;
+      const sdy = dx + dy;
+      if (Math.abs(sdx) > Math.abs(sdy) * 1.15) playerDir = sdx > 0 ? 'E' : 'W';
+      else playerDir = sdy >= 0 ? 'S' : 'N';
+      lastPlayerPos.x = P.x;
+      lastPlayerPos.y = P.y;
+    }
+    return playerDir;
+  }
+
+  function inferDir(id, sx, sy, fallbackFace) {
+    if (!id) return fallbackFace === -1 ? 'W' : 'S';
+    const prev = entityDir.get(id);
+    if (!prev) {
+      const d = fallbackFace === -1 ? 'W' : 'S';
+      entityDir.set(id, { sx, sy, dir: d });
+      return d;
+    }
+    const dx = sx - prev.sx, dy = sy - prev.sy;
+    if (Math.abs(dx) > 0.8 || Math.abs(dy) > 0.8) {
+      if (Math.abs(dx) > Math.abs(dy) * 1.2) prev.dir = dx > 0 ? 'E' : 'W';
+      else prev.dir = dy >= 0 ? 'S' : 'N';
+      prev.sx = sx; prev.sy = sy;
+    }
+    if (entityDir.size > 400) entityDir.clear();
+    return prev.dir;
+  }
+
+  function walkFrame3(moving, t) {
+    if (!moving) return 0;
+    const step = Math.floor((t || 0) * 7.5) % 4;
+    return step === 1 ? 1 : step === 3 ? 2 : 0;
+  }
+
+  // ---------------- Humanoid / Player / NPC 32x32 Pixel Art ----------------
+  // Supports 4 directions (S, N, E, W), 3 walk frames (0=idle, 1=left step, 2=right step),
+  // armor/tunic/robe, cloak, headgear (hair/helmet/hood/hat/crown), weapon & shield!
+  function drawWeaponPixels(g, kind, wx, wy, dir, trimCol, hone) {
+    const steel = pal3('#d4dce6');
+    const wood = pal3('#8b5e34');
+    const gold = pal3(trimCol || '#e4bd5a');
+    if (kind === 'sword' || kind === 'greatsword') {
+      const len = kind === 'greatsword' ? 11 : 9;
+      if (dir === 'E') {
+        g.rect(wx, wy - len + 2, 2, len, steel.mid);
+        g.rect(wx, wy - len + 2, 1, len - 1, steel.hi);
+        g.rect(wx - 1, wy + 1, 4, 1, gold.hi);
+        g.rect(wx, wy + 2, 2, 2, wood.sh);
+      } else if (dir === 'W') {
+        g.rect(wx - 1, wy - len + 2, 2, len, steel.mid);
+        g.rect(wx - 1, wy - len + 2, 1, len - 1, steel.hi);
+        g.rect(wx - 2, wy + 1, 4, 1, gold.hi);
+        g.rect(wx - 1, wy + 2, 2, 2, wood.sh);
+      } else {
+        g.rect(wx, wy - len + 2, 2, len, steel.mid);
+        g.rect(wx, wy - len + 2, 1, len - 1, steel.hi);
+        g.rect(wx - 1, wy + 1, 4, 1, gold.hi);
+        g.rect(wx, wy + 2, 2, 2, wood.sh);
+      }
+      if (hone >= 3) g.set(wx, wy - len + 2, '#9cf4ff');
+      if (hone >= 7) g.set(wx + 1, wy - len + 4, '#ffd978');
+    } else if (kind === 'spear' || kind === 'halberd') {
+      g.rect(wx, wy - 13, 1, 18, wood.mid);
+      g.rect(wx, wy - 16, 2, 4, steel.hi);
+      g.set(wx + 1, wy - 13, steel.sh);
+      if (kind === 'halberd') g.rect(wx - 2, wy - 14, 2, 3, steel.mid);
+    } else if (kind === 'axe') {
+      g.rect(wx, wy - 8, 1, 11, wood.mid);
+      g.rect(wx + 1, wy - 9, 3, 4, steel.mid);
+      g.rect(wx + 3, wy - 9, 1, 4, steel.hi);
+      g.rect(wx - 1, wy - 8, 1, 3, steel.sh);
+    } else if (kind === 'hammer') {
+      g.rect(wx, wy - 7, 1, 10, wood.mid);
+      g.box3(wx - 2, wy - 10, 5, 4, pal3('#7a828e'));
+    } else if (kind === 'staff' || kind === 'wand') {
+      const h = kind === 'wand' ? 8 : 14;
+      g.rect(wx, wy - h + 3, 1, h, wood.mid);
+      g.rect(wx - 1, wy - h + 1, 3, 3, '#44b8f0');
+      g.set(wx, wy - h + 1, '#c8f8ff');
+    } else if (kind === 'bow') {
+      g.set(wx, wy - 5, wood.hi);
+      g.set(wx + 1, wy - 4, wood.mid);
+      g.rect(wx + 2, wy - 3, 1, 6, wood.sh);
+      g.set(wx + 1, wy + 3, wood.mid);
+      g.set(wx, wy + 4, wood.hi);
+      g.line(wx, wy - 4, wx, wy + 3, '#d8cfb8');
+    } else if (kind === 'dagger') {
+      g.rect(wx, wy - 4, 2, 5, steel.hi);
+      g.rect(wx - 1, wy + 1, 4, 1, gold.mid);
+      g.rect(wx, wy + 2, 1, 2, wood.sh);
+    }
+  }
+
+  function drawShieldPixels(g, sx, sy, col) {
+    const p = pal3(col || '#5b6b88');
+    const rim = pal3('#d4b464');
+    g.box3(sx, sy, 5, 6, p);
+    g.rect(sx, sy, 5, 1, rim.hi);
+    g.set(sx + 2, sy + 2, rim.hi);
+    g.set(sx + 2, sy + 3, rim.mid);
+    g.set(sx + 2, sy + 5, rim.sh);
+  }
+
+  function humanoidSprite(opts) {
+    const dir = opts.dir || 'S';
+    const frame = opts.frame || 0;
+    const role = opts.role || 'hero';
+    const armorCol = opts.armor || '#4a6a9a';
+    const cloakCol = opts.cloak || '#7a2b2b';
+    const hairCol = opts.hair || '#4a2e1a';
+    const skinCol = opts.skin || '#eac096';
+    const weapon = opts.weapon || 'sword';
+    const shield = !!opts.shield;
+    const shieldCol = opts.shieldColor || '#5e7396';
+    const trimCol = opts.trim || '#d7b45b';
+    const hone = opts.hone || 0;
+    const headType = opts.headType || 'helmet'; // helmet | hair | hood | wizhat | crown | cap
+    const mounted = !!opts.mounted;
+    const mountCol = opts.mountColor || '#6e4c30';
+
+    const key = ['H', dir, frame, role, armorCol, cloakCol, hairCol, weapon, shield ? shieldCol : 0, headType, hone > 2 ? 1 : 0, mounted ? mountCol : 0].join('|');
+    return cachedSprite(key, 32, 32, (g) => {
+      const armor = pal3(armorCol);
+      const cloak = pal3(cloakCol);
+      const skin = pal3(skinCol);
+      const hair = pal3(hairCol);
+      const leather = pal3('#4c3320');
+      const boot = pal3('#2d1f16');
+      const gold = pal3(trimCol);
+      const pants = pal3(tone(armorCol, -0.35));
+
+      const yOff = mounted ? -4 : (frame === 0 ? 0 : -1);
+      const lStep = frame === 1 ? -1 : frame === 2 ? 1 : 0;
+      const rStep = -lStep;
+
+      // If mounted, draw pixel horse beneath rider first
+      if (mounted) {
+        const mc = pal3(mountCol);
+        const legOff = frame === 1 ? 1 : frame === 2 ? -1 : 0;
+        // Horse legs
+        g.rect(9 + legOff, 24, 2, 6, mc.dk);
+        g.rect(13 - legOff, 25, 2, 5, mc.sh);
+        g.rect(19 - legOff, 24, 2, 6, mc.dk);
+        g.rect(22 + legOff, 25, 2, 5, mc.sh);
+        // Horse body
+        g.ellipse(16, 22, 8, 4, mc, true);
+        // Saddle
+        g.box3(13, 18, 6, 3, leather);
+        // Horse head & neck
+        const hx = dir === 'W' ? 7 : 23;
+        g.box3(hx - 1, 15, 4, 6, mc);
+        g.rect(hx + (dir === 'W' ? -2 : 2), 16, 2, 3, mc.sh);
+        g.set(hx + (dir === 'W' ? -1 : 2), 16, '#1a1210');
+        // Tail
+        const tx = dir === 'W' ? 24 : 7;
+        g.rect(tx, 20, 2, 5, mc.dk);
+      }
+
+      // Cloak behind body when facing S, E, W
+      if (dir !== 'N' && !mounted) {
+        const cx = dir === 'E' ? 10 : dir === 'W' ? 17 : 11;
+        const cw = dir === 'S' ? 10 : 5;
+        g.box3(cx, 13 + yOff, cw, 11, cloak);
+      }
+
+      // Legs & Boots (if not mounted)
+      if (!mounted) {
+        if (dir === 'S' || dir === 'N') {
+          // Left leg
+          g.box3(12, 21 + yOff + (lStep < 0 ? -1 : 0), 3, 5, pants);
+          g.box3(12, 26 + yOff + (lStep < 0 ? -1 : 0), 3, 3, boot);
+          // Right leg
+          g.box3(17, 21 + yOff + (rStep < 0 ? -1 : 0), 3, 5, pants);
+          g.box3(17, 26 + yOff + (rStep < 0 ? -1 : 0), 3, 3, boot);
+        } else {
+          // Side profile legs
+          g.box3(14 + lStep, 21 + yOff, 3, 5, pants);
+          g.box3(14 + lStep, 26 + yOff, 3, 3, boot);
+          g.box3(15 + rStep, 21 + yOff, 3, 5, pants);
+          g.box3(15 + rStep, 26 + yOff, 3, 3, boot);
+        }
+      }
+
+      // Torso (Tibia-style broad shoulders + armored chest + belt)
+      if (dir === 'S' || dir === 'N') {
+        g.box3(11, 13 + yOff, 10, 9, armor);
+        // Pauldrons / shoulders
+        g.box3(9, 13 + yOff, 3, 3, armor);
+        g.box3(20, 13 + yOff, 3, 3, armor);
+        // Belt & gold buckle
+        g.rect(11, 19 + yOff, 10, 2, leather.mid);
+        g.rect(15, 19 + yOff, 2, 2, gold.hi);
+        // Chest detail (tabard / breastplate shine)
+        if (role === 'guard' || role === 'hero') {
+          g.rect(15, 14 + yOff, 2, 5, gold.mid);
+        } else if (role === 'wizard' || role === 'healer' || role === 'judge') {
+          g.rect(14, 14 + yOff, 4, 7, gold.hi);
+          g.rect(15, 14 + yOff, 2, 7, armor.hi);
+        } else if (role === 'merchant' || role === 'blacksmith') {
+          g.rect(12, 16 + yOff, 8, 6, pal3('#d8ccb4').mid);
+        }
+      } else {
+        g.box3(12, 13 + yOff, 8, 9, armor);
+        g.box3(14, 13 + yOff, 4, 3, armor);
+        g.rect(12, 19 + yOff, 8, 2, leather.mid);
+        g.rect(dir === 'E' ? 17 : 13, 19 + yOff, 2, 2, gold.hi);
+      }
+
+      // Arms
+      if (dir === 'S' || dir === 'N') {
+        g.box3(9, 16 + yOff + (rStep > 0 ? 1 : 0), 2, 5, armor);
+        g.rect(9, 20 + yOff + (rStep > 0 ? 1 : 0), 2, 2, skin.mid);
+        g.box3(21, 16 + yOff + (lStep > 0 ? 1 : 0), 2, 5, armor);
+        g.rect(21, 20 + yOff + (lStep > 0 ? 1 : 0), 2, 2, skin.mid);
+      } else {
+        const ax = dir === 'E' ? 15 : 14;
+        g.box3(ax, 16 + yOff + (lStep > 0 ? 1 : 0), 3, 5, armor);
+        g.rect(ax + (dir === 'E' ? 1 : 0), 20 + yOff + (lStep > 0 ? 1 : 0), 2, 2, skin.mid);
+      }
+
+      // Cloak OVER back when facing North
+      if (dir === 'N') {
+        g.box3(10, 13 + yOff, 12, 11, cloak);
+        g.rect(12, 14 + yOff, 8, 1, gold.mid);
+      }
+
+      // Head (3/4 Tibia proportion: 8x7 rounded head)
+      g.box3(12, 6 + yOff, 8, 7, skin);
+      // Expressive pixel eyes & face
+      if (dir === 'S') {
+        g.set(14, 9 + yOff, '#18141c');
+        g.set(17, 9 + yOff, '#18141c');
+        g.set(14, 10 + yOff, skin.sh);
+        g.set(17, 10 + yOff, skin.sh);
+        g.rect(15, 11 + yOff, 2, 1, skin.sh);
+      } else if (dir === 'E') {
+        g.set(18, 9 + yOff, '#18141c');
+        g.set(18, 11 + yOff, skin.sh);
+      } else if (dir === 'W') {
+        g.set(13, 9 + yOff, '#18141c');
+        g.set(13, 11 + yOff, skin.sh);
+      }
+
+      // Headgear / Hair
+      if (headType === 'helmet') {
+        const helm = pal3(role === 'guard' ? '#b8c4d4' : '#9ca6b4');
+        g.box3(11, 4 + yOff, 10, 5, helm);
+        if (dir === 'N') g.box3(11, 5 + yOff, 10, 8, helm);
+        else {
+          g.rect(11, 7 + yOff, 2, 5, helm.sh);
+          g.rect(19, 7 + yOff, 2, 5, helm.sh);
+        }
+        // Helmet crest / plume
+        g.rect(15, 2 + yOff, 2, 3, role === 'guard' ? '#4a88e0' : gold.hi);
+        g.set(15, 5 + yOff, helm.hi);
+      } else if (headType === 'wizhat') {
+        const hat = pal3(cloakCol || '#3d2a7a');
+        g.rect(9, 7 + yOff, 14, 2, hat.mid);
+        g.rect(11, 5 + yOff, 10, 2, hat.hi);
+        g.rect(13, 3 + yOff, 6, 2, hat.mid);
+        g.rect(14, 1 + yOff, 3, 2, hat.hi);
+        g.rect(11, 6 + yOff, 10, 1, gold.hi);
+      } else if (headType === 'hood') {
+        const hd = pal3(cloakCol || '#6a2222');
+        g.box3(11, 4 + yOff, 10, 5, hd);
+        if (dir === 'N') g.box3(11, 5 + yOff, 10, 8, hd);
+        else {
+          g.rect(11, 7 + yOff, 2, 6, hd.sh);
+          g.rect(19, 7 + yOff, 2, 6, hd.sh);
+        }
+      } else if (headType === 'crown') {
+        g.box3(11, 5 + yOff, 10, 3, hair);
+        g.rect(12, 3 + yOff, 8, 3, gold.mid);
+        g.set(12, 2 + yOff, gold.hi); g.set(15, 2 + yOff, gold.hi); g.set(19, 2 + yOff, gold.hi);
+        g.set(15, 4 + yOff, '#e04040');
+      } else if (headType === 'cap') {
+        const cap = pal3('#6e5536');
+        g.box3(11, 4 + yOff, 10, 4, cap);
+        g.set(20, 3 + yOff, '#e85a4a'); // feather
+        g.set(21, 2 + yOff, '#f6c85a');
+      } else {
+        // Styled Hair
+        g.box3(11, 4 + yOff, 10, 4, hair);
+        if (dir === 'N') g.box3(11, 5 + yOff, 10, 8, hair);
+        else {
+          g.rect(11, 6 + yOff, 2, 4, hair.sh);
+          g.rect(19, 6 + yOff, 2, 4, hair.sh);
+        }
+      }
+
+      // Shield & Weapon in hands
+      if (shield && dir !== 'N') {
+        if (dir === 'S') drawShieldPixels(g, 6, 15 + yOff, shieldCol);
+        else if (dir === 'E') drawShieldPixels(g, 18, 15 + yOff, shieldCol);
+        else if (dir === 'W') drawShieldPixels(g, 9, 15 + yOff, shieldCol);
+      }
+      if (weapon && weapon !== 'none') {
+        if (dir === 'S') drawWeaponPixels(g, weapon, 23, 19 + yOff, dir, trimCol, hone);
+        else if (dir === 'N') drawWeaponPixels(g, weapon, 8, 18 + yOff, dir, trimCol, hone);
+        else if (dir === 'E') drawWeaponPixels(g, weapon, 21, 19 + yOff, dir, trimCol, hone);
+        else if (dir === 'W') drawWeaponPixels(g, weapon, 9, 19 + yOff, dir, trimCol, hone);
+      }
+    });
+  }
+
+  // ---------------- 20 Distinct Creature / Boss / Pet Pixel-Art Archetypes ----------------
+  function detectArchetype(kind, name) {
+    const s = ((kind || '') + ' ' + (name || '')).toLowerCase();
+    if (/dragon|wyvern|drake|wyrm|hydra/.test(s)) return 'dragon';
+    if (/demon|balrog|fiend|devil|abyss|hell|infernal/.test(s)) return 'demon';
+    if (/titan|giant|colossus|frost_king|world_boss|behemoth|leviathan|overlord/.test(s)) return 'titan';
+    if (/minotaur|centaur|satyr|bull|ox/.test(s)) return 'minotaur';
+    if (/skeleton|lich|undead|zombie|ghoul|mummy|bone|necro|reaper/.test(s)) return 'skeleton';
+    if (/ghost|wraith|spirit|phantom|banshee|specter|wisp|shadow/.test(s)) return 'ghost';
+    if (/spider|scorpion|beetle|wasp|ant|mantis|arachnid|bug/.test(s)) return 'spider';
+    if (/slime|ooze|jelly|blob|gelatin|acid/.test(s)) return 'slime';
+    if (/bat|bird|harpy|crow|raven|hawk|eagle|owl|griffin|phoenix|moth/.test(s)) return 'bat';
+    if (/serpent|snake|naga|cobra|viper|worm|basilisk/.test(s)) return 'serpent';
+    if (/golem|elemental|gargoyle|construct|treant|ent|stone|crystal|lava/.test(s)) return 'golem';
+    if (/orc|troll|ogre|cyclops|brute|ettin/.test(s)) return 'orc';
+    if (/goblin|imp|kobold|gremlin|gnome/.test(s)) return 'goblin';
+    if (/rat|mouse|rodent|mole|ferret|rabbit|hare|squirrel/.test(s)) return 'rat';
+    if (/bear|boar|stag|deer|elk|moose|buffalo|mammoth|rhino/.test(s)) return 'bear';
+    if (/crab|turtle|fish|shark|kraken|lobster|toad|frog|croc/.test(s)) return 'crab';
+    if (/bandit|cultist|knight|pirate|assassin|rogue|raider|mage|warlock|thief/.test(s)) return 'bandit';
+    if (/horse|steed|mount/.test(s)) return 'mount';
+    if (/pet|pup|kitten|hound_pet|companion/.test(s)) return 'pet';
+    if (/wolf|hound|fox|jackal|hyena|panther|lion|tiger|cat|cougar|dire/.test(s)) return 'wolf';
+    return 'wolf';
+  }
+
+  function creaturePixelSprite(arch, col, frame, isBoss) {
+    const base = col || '#7a6250';
+    const f = frame ? 1 : 0;
+    const sz = (isBoss || arch === 'dragon' || arch === 'demon' || arch === 'titan') ? 48 : 32;
+    const key = ['C', arch, base, f, sz].join('|');
+
+    return cachedSprite(key, sz, sz, (g) => {
+      const p = pal3(base);
+      const belly = pal3(tone(base, 0.28));
+      const dk = pal3(tone(base, -0.35));
+      const bone = pal3('#e6dfd0');
+      const eye = '#ffde4a';
+      const redEye = '#ff3b3b';
+
+      if (arch === 'rat') {
+        g.ellipse(16, 20, 6, 4, p, true);
+        g.ellipse(22, 19, 3, 2.5, p, true);
+        g.set(25, 19, '#e89098'); // pink nose
+        g.rect(19, 15, 2, 2, '#d88890'); // ear
+        g.rect(22, 15, 2, 2, '#d88890');
+        g.set(23, 18, redEye);
+        g.line(10, 21, 5, 18 + f, '#c88088'); // tail
+        g.rect(12 + f, 24, 2, 2, dk.sh);
+        g.rect(19 - f, 24, 2, 2, dk.sh);
+      } else if (arch === 'wolf') {
+        // Quadruped wolf / hound / direbeast
+        g.rect(9 + f, 22, 2, 6, dk.sh);
+        g.rect(13 - f, 23, 2, 5, dk.dk);
+        g.rect(19 - f, 22, 2, 6, dk.sh);
+        g.rect(22 + f, 23, 2, 5, dk.dk);
+        g.ellipse(16, 19, 7, 4.5, p, true);
+        g.ellipse(16, 21, 5, 2, belly, true);
+        // Head + snout + pointed ears
+        g.box3(20, 12, 6, 6, p);
+        g.rect(25, 15, 3, 2, p.sh);
+        g.set(27, 15, '#141013');
+        g.rect(20, 9, 2, 3, p.sh);
+        g.rect(23, 9, 2, 3, p.hi);
+        g.set(24, 14, eye);
+        // Bushy tail
+        g.line(9, 18, 5, 14 + f, p.mid);
+        g.line(9, 19, 6, 15 + f, p.hi);
+      } else if (arch === 'bear') {
+        g.rect(9 + f, 22, 3, 6, dk.sh);
+        g.rect(14 - f, 23, 3, 5, dk.dk);
+        g.rect(19 - f, 22, 3, 6, dk.sh);
+        g.ellipse(16, 18, 8, 6, p, true);
+        g.ellipse(23, 15, 4.5, 4, p, true);
+        g.rect(26, 16, 3, 2, belly.mid);
+        g.rect(20, 10, 2, 2, p.sh);
+        g.rect(24, 10, 2, 2, p.hi);
+        g.set(25, 14, '#141013');
+      } else if (arch === 'goblin') {
+        const cloth = pal3('#6e4b2a');
+        g.rect(12, 22 + f, 2, 5, p.sh);
+        g.rect(18, 22 - f, 2, 5, p.sh);
+        g.box3(11, 15, 10, 7, cloth);
+        g.ellipse(16, 11, 4.5, 4, p, true);
+        // Big pointed goblin ears
+        g.rect(8, 10, 4, 2, p.mid);
+        g.rect(20, 10, 4, 2, p.mid);
+        g.set(14, 11, redEye); g.set(18, 11, redEye);
+        // Crude club
+        g.rect(22, 13 - f, 3, 9, pal3('#7a4e26').mid);
+        g.rect(21, 11 - f, 4, 3, pal3('#7a4e26').hi);
+      } else if (arch === 'orc') {
+        const iron = pal3('#6e7680');
+        g.box3(10, 21 + f, 4, 7, dk);
+        g.box3(18, 21 - f, 4, 7, dk);
+        g.box3(9, 12, 14, 10, p);
+        g.box3(8, 11, 4, 4, iron);
+        g.box3(20, 11, 4, 4, iron);
+        g.rect(9, 19, 14, 2, pal3('#4c3018').mid);
+        g.box3(12, 5, 8, 7, p);
+        g.set(14, 8, redEye); g.set(18, 8, redEye);
+        g.set(13, 11, '#f4efe0'); g.set(18, 11, '#f4efe0'); // tusks
+        // Heavy cleaver
+        g.rect(24, 9 - f, 3, 12, pal3('#b8c2cc').mid);
+        g.rect(26, 9 - f, 1, 10, '#eef4fa');
+      } else if (arch === 'skeleton') {
+        // Skull, ribcage, bony limbs & sword
+        g.rect(12, 22 + f, 2, 6, bone.sh);
+        g.rect(18, 22 - f, 2, 6, bone.sh);
+        g.rect(13, 14, 6, 7, bone.mid);
+        g.rect(14, 15, 4, 1, '#141013');
+        g.rect(14, 17, 4, 1, '#141013');
+        g.rect(14, 19, 4, 1, '#141013');
+        g.box3(12, 5, 8, 7, bone);
+        g.rect(13, 8, 2, 2, '#141013');
+        g.rect(17, 8, 2, 2, '#141013');
+        g.set(14, 8, '#6cf0ff'); g.set(18, 8, '#6cf0ff'); // eerie glow
+        g.rect(14, 11, 4, 1, '#141013');
+        g.rect(9, 15, 2, 6, bone.sh);
+        g.rect(21, 15, 2, 6, bone.sh);
+        drawWeaponPixels(g, 'sword', 24, 18 - f, 'S', '#8894a0', 0);
+      } else if (arch === 'ghost') {
+        const sp = pal3(tone(base, 0.35));
+        g.ellipse(16, 13 + f, 6, 6, sp, true);
+        g.box3(10, 14 + f, 12, 10, sp);
+        // Wispy tattered bottom
+        g.rect(10, 24 + f, 2, 3, sp.sh);
+        g.rect(15, 24 + f, 2, 4, sp.mid);
+        g.rect(20, 24 + f, 2, 3, sp.sh);
+        g.rect(13, 12 + f, 2, 2, '#9cfaff');
+        g.rect(17, 12 + f, 2, 2, '#9cfaff');
+      } else if (arch === 'spider') {
+        g.ellipse(14, 19, 6, 5, p, true);
+        g.ellipse(21, 18, 3.5, 3, dk, true);
+        // 8 spider legs
+        const off = f ? 1 : -1;
+        for (let i = 0; i < 4; i++) {
+          const lx = 11 + i * 3;
+          g.line(lx, 17, lx - 3 + off, 11 + (i % 2) * 2, dk.dk);
+          g.line(lx, 22, lx - 3 - off, 27 - (i % 2) * 2, dk.dk);
+        }
+        g.set(23, 17, redEye); g.set(23, 19, redEye); g.set(21, 17, redEye);
+      } else if (arch === 'slime') {
+        g.ellipse(16, 21 - f, 9, 6 + f, p, true);
+        g.rect(8, 22, 16, 4, p.sh);
+        // Glossy specular highlight
+        g.rect(11, 17 - f, 3, 2, '#ffffff');
+        g.set(14, 16 - f, p.hi);
+        g.rect(13, 21, 2, 2, '#141013');
+        g.rect(18, 21, 2, 2, '#141013');
+      } else if (arch === 'bat') {
+        const wy = f ? 11 : 19;
+        // Spread wings
+        g.line(16, 16, 5, wy, p.sh);
+        g.line(16, 17, 6, wy + 2, p.mid);
+        g.line(16, 18, 8, wy + 4, p.dk);
+        g.line(16, 16, 27, wy, p.sh);
+        g.line(16, 17, 26, wy + 2, p.mid);
+        g.line(16, 18, 24, wy + 4, p.dk);
+        g.ellipse(16, 16, 4, 5, p, true);
+        g.set(14, 11, p.sh); g.set(18, 11, p.sh); // ears
+        g.set(14, 15, redEye); g.set(18, 15, redEye);
+      } else if (arch === 'serpent') {
+        // Coiled scaled serpent
+        g.ellipse(16, 23, 8, 3.5, p, true);
+        g.ellipse(16, 19, 6, 3, p, true);
+        g.box3(14, 10 - f, 5, 8, p);
+        g.rect(15, 12 - f, 3, 5, belly.hi);
+        g.set(15, 11 - f, eye); g.set(18, 11 - f, eye);
+        g.line(19, 13 - f, 22, 13 - f, '#ff4848'); // forked tongue
+      } else if (arch === 'golem') {
+        g.box3(10, 22 + f, 5, 6, dk);
+        g.box3(17, 22 - f, 5, 6, dk);
+        g.box3(8, 10, 16, 13, p);
+        g.box3(5, 12, 4, 10, p); // heavy fists
+        g.box3(23, 12, 4, 10, p);
+        g.box3(12, 5, 8, 6, p);
+        // Glowing rune core
+        g.rect(14, 14, 4, 4, '#5ce6ff');
+        g.rect(15, 15, 2, 2, '#e0ffff');
+        g.set(14, 7, '#5ce6ff'); g.set(18, 7, '#5ce6ff');
+      } else if (arch === 'minotaur') {
+        g.box3(10, 21 + f, 4, 7, dk);
+        g.box3(18, 21 - f, 4, 7, dk);
+        g.box3(9, 12, 14, 10, p);
+        g.box3(12, 6, 8, 6, p);
+        // Bull horns
+        g.line(12, 7, 8, 3, bone.hi);
+        g.line(20, 7, 24, 3, bone.hi);
+        g.set(14, 8, redEye); g.set(18, 8, redEye);
+        g.rect(15, 11, 2, 1, '#e8c458'); // nose ring
+        drawWeaponPixels(g, 'axe', 24, 18 - f, 'S', '#d7b45b', 0);
+      } else if (arch === 'crab') {
+        g.ellipse(16, 20, 8, 5, p, true);
+        g.rect(12, 15, 2, 2, '#141013'); g.rect(18, 15, 2, 2, '#141013');
+        g.box3(5, 14 - f, 5, 4, p); // left pincer
+        g.box3(22, 14 + f, 5, 4, p); // right pincer
+        for (let i = 0; i < 3; i++) {
+          g.rect(8 + i * 2, 25, 1, 3, dk.sh);
+          g.rect(20 + i * 2, 25, 1, 3, dk.sh);
+        }
+      } else if (arch === 'bandit') {
+        // Delegate to hooded humanoid style inline
+        const hd = pal3('#5c1e1e');
+        g.box3(12, 21 + f, 3, 7, dk);
+        g.box3(17, 21 - f, 3, 7, dk);
+        g.box3(11, 13, 10, 9, p);
+        g.box3(12, 6, 8, 7, pal3('#e0b48a'));
+        g.box3(11, 4, 10, 5, hd);
+        g.set(14, 9, '#141013'); g.set(17, 9, '#141013');
+        drawWeaponPixels(g, 'dagger', 22, 18 - f, 'S', '#c8a858', 0);
+      } else if (arch === 'pet') {
+        // Cute compact loot pet companion
+        g.rect(11 + f, 23, 2, 4, p.sh);
+        g.rect(19 - f, 23, 2, 4, p.sh);
+        g.ellipse(16, 20, 6, 4, p, true);
+        g.ellipse(16, 14, 4.5, 4, p, true);
+        g.rect(12, 10, 2, 3, p.sh); g.rect(18, 10, 2, 3, p.hi);
+        g.set(14, 14, '#141013'); g.set(18, 14, '#141013');
+        g.rect(13, 17, 6, 1, '#d84a4a'); // collar
+        g.set(16, 18, '#ffd45c'); // gold bell
+        g.line(10, 19, 7, 15 + f, p.hi); // wagging tail
+      } else if (arch === 'mount') {
+        g.rect(9 + f, 22, 2, 7, dk.sh); g.rect(20 - f, 22, 2, 7, dk.sh);
+        g.ellipse(15, 19, 8, 4.5, p, true);
+        g.box3(20, 11, 5, 7, p);
+        g.box3(13, 15, 6, 3, pal3('#6e3a20')); // saddle
+      } else if (arch === 'dragon') {
+        // 48x48 Grand Pixel Dragon / Wyvern / Boss
+        const wingY = f ? 8 : 14;
+        // Massive leathery wings
+        for (let i = 0; i < 12; i++) {
+          g.line(22, 22, 4 + i, wingY + Math.floor(i * 0.7), dk.mid);
+          g.line(26, 22, 44 - i, wingY + Math.floor(i * 0.7), dk.mid);
+        }
+        g.line(22, 20, 4, wingY, p.hi);
+        g.line(26, 20, 44, wingY, p.hi);
+        // Tail
+        g.line(16, 34, 6, 38 + f, p.sh);
+        g.line(16, 35, 7, 39 + f, p.mid);
+        // Scaled body & glowing chest
+        g.ellipse(24, 28, 10, 9, p, true);
+        g.ellipse(24, 30, 6, 6, belly, true);
+        // Claws
+        g.box3(14, 36 + f, 5, 7, p);
+        g.box3(29, 36 - f, 5, 7, p);
+        // Neck & horned dragon head
+        g.box3(20, 12, 8, 10, p);
+        g.box3(18, 7, 12, 8, p);
+        g.line(19, 8, 14, 2, bone.hi);
+        g.line(29, 8, 34, 2, bone.hi);
+        g.rect(20, 10, 2, 2, eye);
+        g.rect(26, 10, 2, 2, eye);
+        g.rect(21, 14, 6, 1, '#ff7b2e'); // fiery maw
+      } else if (arch === 'demon') {
+        // 48x48 Crimson Horned Demon / Balrog
+        const wingY = f ? 10 : 16;
+        g.line(20, 20, 5, wingY, dk.dk); g.line(20, 22, 7, wingY + 5, dk.sh);
+        g.line(28, 20, 43, wingY, dk.dk); g.line(28, 22, 41, wingY + 5, dk.sh);
+        g.box3(15, 33 + f, 6, 10, dk);
+        g.box3(27, 33 - f, 6, 10, dk);
+        g.box3(13, 17, 22, 17, p);
+        g.box3(18, 8, 12, 10, p);
+        // Curved horns
+        g.line(18, 9, 12, 2, bone.mid);
+        g.line(30, 9, 36, 2, bone.mid);
+        g.rect(20, 12, 3, 2, eye); g.rect(26, 12, 3, 2, eye);
+        // Flaming greatsword
+        g.rect(36, 8 - f, 3, 22, '#ff6a1a');
+        g.rect(37, 9 - f, 1, 18, '#ffe066');
+      } else {
+        // 48x48 Titan / Frost Giant / World Boss
+        const trim = pal3('#d7b45b');
+        g.box3(14, 32 + f, 7, 12, dk);
+        g.box3(27, 32 - f, 7, 12, dk);
+        g.box3(11, 15, 26, 19, p);
+        g.box3(7, 15, 6, 14, p);
+        g.box3(35, 15, 6, 14, p);
+        g.box3(17, 6, 14, 10, p);
+        // Crown
+        g.rect(18, 3, 12, 4, trim.mid);
+        g.set(18, 2, trim.hi); g.set(24, 2, trim.hi); g.set(29, 2, trim.hi);
+        g.rect(20, 10, 3, 2, '#68f0ff'); g.rect(26, 10, 3, 2, '#68f0ff');
+        g.rect(21, 20, 6, 6, '#68f0ff');
+      }
+    });
+  }
+
+  // ---------------- Equip & Role Helpers ----------------
+  function playerEquipVisuals() {
+    const out = {
+      armor: '#4a6a9a',
+      cloak: '#8a2c2c',
+      shield: false,
+      shieldColor: '#5b6f92',
+      weapon: 'sword',
+      trim: '#d7b45b',
+      hone: 0,
+      headType: 'helmet',
+      mounted: false,
+      mountColor: '#6e4c30'
+    };
+    try {
+      if (typeof P !== 'undefined' && P && P.equip) {
+        const eq = P.equip;
+        if (eq.armor && typeof ITEMS !== 'undefined' && ITEMS[eq.armor]) {
+          out.armor = ITEMS[eq.armor].c || out.armor;
+          const an = (ITEMS[eq.armor].n || '').toLowerCase();
+          if (/robe|cloak|vestment|mage|druid/.test(an)) out.headType = 'wizhat';
+          else if (/hood|leather|padded|ranger/.test(an)) out.headType = 'hood';
+        }
+        if (eq.weapon && typeof ITEMS !== 'undefined' && ITEMS[eq.weapon]) {
+          const wn = (ITEMS[eq.weapon].n || eq.weapon).toLowerCase();
+          if (/axe|cleaver/.test(wn)) out.weapon = 'axe';
+          else if (/staff|rod/.test(wn)) out.weapon = 'staff';
+          else if (/wand/.test(wn)) out.weapon = 'wand';
+          else if (/bow|crossbow/.test(wn)) out.weapon = 'bow';
+          else if (/dagger|knife|dirk/.test(wn)) out.weapon = 'dagger';
+          else if (/spear|halberd|pike|lance/.test(wn)) out.weapon = 'spear';
+          else if (/hammer|mace|maul/.test(wn)) out.weapon = 'hammer';
+          else out.weapon = 'sword';
+        }
+        if (eq.shield) {
+          out.shield = true;
+          if (typeof ITEMS !== 'undefined' && ITEMS[eq.shield] && ITEMS[eq.shield].c) out.shieldColor = ITEMS[eq.shield].c;
+        }
+      }
+      if (window.TL_DYES && typeof window.TL_DYES.getDyes === 'function') {
+        const d = window.TL_DYES.getDyes() || {};
+        if (d.armor) out.armor = d.armor;
+        if (d.cloak) out.cloak = d.cloak;
+        if (d.shield) out.shieldColor = d.shield;
+        if (d.weapon) out.trim = d.weapon;
+      }
+      if (window.TL_MMO && window.TL_MMO.state) {
+        const st = window.TL_MMO.state;
+        if (st.hone && st.hone.weapon) out.hone = st.hone.weapon;
+        if (st.mounted && st.activeMount) {
+          out.mounted = true;
+          const m = (window.TL_MMO.MOUNTS || []).find(x => x.id === st.activeMount);
+          if (m && m.color) out.mountColor = m.color;
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  function npcVisuals(o) {
+    const nm = ((o.npcRole || '') + ' ' + (o.name || '')).toLowerCase();
+    if (/guard|sheriff|watch|warden/.test(nm)) {
+      return { role: 'guard', armor: '#3b5f9e', cloak: '#243c6b', weapon: 'halberd', shield: true, shieldColor: '#3b5f9e', headType: 'helmet', trim: '#e6c15a' };
+    }
+    if (/bandit|raider|outlaw/.test(nm)) {
+      return { role: 'bandit', armor: '#6d2a2a', cloak: '#3a1616', weapon: 'dagger', shield: false, headType: 'hood', trim: '#a88848' };
+    }
+    if (/wizard|mage|master|trainer|arcane|necro|druid/.test(nm)) {
+      return { role: 'wizard', armor: '#4c3882', cloak: '#2e1f56', weapon: 'staff', shield: false, headType: 'wizhat', trim: '#68e0ff' };
+    }
+    if (/smith|forge|blacksmith/.test(nm)) {
+      return { role: 'blacksmith', armor: '#5a4636', cloak: '#3a2b1e', weapon: 'hammer', shield: false, headType: 'hair', trim: '#d49a4a' };
+    }
+    if (/healer|cleric|priest/.test(nm)) {
+      return { role: 'healer', armor: '#d4d8e2', cloak: '#c9a44b', weapon: 'staff', shield: false, headType: 'hood', trim: '#f2d26b' };
+    }
+    if (/judge|mayor|magistrate|council/.test(nm)) {
+      return { role: 'judge', armor: '#7a222b', cloak: '#4a1218', weapon: 'none', shield: false, headType: 'crown', trim: '#f0cc64' };
+    }
+    if (/merchant|shop|trader|bank|inn|dock/.test(nm)) {
+      return { role: 'merchant', armor: '#6a5838', cloak: '#3b5a42', weapon: 'none', shield: false, headType: 'cap', trim: '#e2bd5a' };
+    }
+    return { role: 'adventurer', armor: o.body || '#5878b4', cloak: o.accent || '#3a4a6e', weapon: 'sword', shield: true, shieldColor: o.body || '#5878b4', headType: 'helmet', trim: '#d7b45b' };
+  }
+
+  function drawSkullIcon(c, x, y, skull) {
+    if (!skull || skull === 'none') return;
+    const fill = skull === 'black' ? '#201c24' : skull === 'red' ? '#e63b3b' : '#f2eee4';
+    const stroke = skull === 'black' ? '#ff4a4a' : '#141013';
+    c.save();
+    c.fillStyle = fill; c.strokeStyle = stroke; c.lineWidth = 1.2;
+    c.beginPath(); c.arc(x, y, 4.5, 0, Math.PI * 2); c.fill(); c.stroke();
+    c.fillStyle = stroke;
+    c.fillRect(x - 2.2, y - 1, 1.4, 1.5);
+    c.fillRect(x + 0.8, y - 1, 1.4, 1.5);
+    c.restore();
+  }
+
+  // ---------------- Override window.drawActor with Tibia Pixel Art ----------------
+  function installPixelActorRenderer() {
+    if (typeof window.drawActor !== 'function' || window.drawActor.__tlTibiaPixel) return;
+    const prevActor = window.drawActor;
+    const tibiaDrawActor = function (sx, sy, o) {
+      try {
+        if (!o) return prevActor.apply(this, arguments);
+        const s = o.size || 1;
+        const z = window.TL_ZOOM || 1;
+        const isMe = !o.beast && o.name && typeof P !== 'undefined' && P && o.name === P.name;
+        let img, drawSz;
+
+        if (o.beast) {
+          let kind = o._kind || '';
+          if (!kind && typeof MOBS !== 'undefined') {
+            kind = Object.keys(MOBS).find(k => MOBS[k].c === o.body) || '';
+          }
+          const arch = detectArchetype(kind, o.name);
+          const isBoss = s >= 1.55 || /boss|dragon|demon|titan|king|lord/.test((kind + ' ' + (o.name || '')).toLowerCase());
+          const frame = Math.floor((o.t || 0) * (o.moving ? 6 : 2.2)) % 2;
+          img = creaturePixelSprite(arch, o.body || '#7a5a48', frame, isBoss);
+          const basePx = isBoss ? 68 : 48;
+          drawSz = Math.round(basePx * Math.max(0.75, Math.min(1.6, s)) * Math.sqrt(z));
+        } else {
+          const frame = walkFrame3(o.moving, o.t);
+          const dir = isMe ? updatePlayerDir() : inferDir(o.name || o.npcRole || (Math.round(sx / 8) + ',' + Math.round(sy / 8)), sx, sy, o.face);
+          const vis = isMe ? playerEquipVisuals() : npcVisuals(o);
+          vis.dir = dir;
+          vis.frame = frame;
+          img = humanoidSprite(vis);
+          drawSz = Math.round(54 * s * Math.sqrt(z));
+        }
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        // Soft elliptical ground shadow beneath boots/paws
+        ctx.fillStyle = 'rgba(0,0,0,0.44)';
+        ctx.beginPath();
+        ctx.ellipse(sx, sy + 2, drawSz * 0.3, drawSz * 0.12, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const dx = Math.round(sx - drawSz / 2);
+        const dy = Math.round(sy - drawSz + 5);
+        ctx.drawImage(img, dx, dy, drawSz, drawSz);
+        ctx.restore();
+
+        // Tibia-style crisp dark-bordered HP bar above head
+        if (o.hpShow && o.maxhp > 0) {
+          const wdt = Math.max(28, Math.round(drawSz * 0.62));
+          const hpf = Math.max(0, Math.min(1, o.hp / o.maxhp));
+          const bx = Math.round(sx - wdt / 2);
+          const by = dy - 3;
+          ctx.fillStyle = '#0d0a0c';
+          ctx.fillRect(bx - 1, by - 1, wdt + 2, 6);
+          ctx.fillStyle = '#2a1818';
+          ctx.fillRect(bx, by, wdt, 4);
+          ctx.fillStyle = hpf > 0.55 ? '#5be068' : hpf > 0.25 ? '#f0c446' : '#e84838';
+          ctx.fillRect(bx, by, Math.round(wdt * hpf), 4);
+        }
+
+        // Crisp outlined name + optional PvP skull
+        if (o.name) {
+          const ny = dy - (o.hpShow ? 8 : 3);
+          ctx.save();
+          ctx.font = '700 11px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(10,8,12,0.92)';
+          ctx.strokeText(o.name, sx, ny);
+          ctx.fillStyle = o.nameCol || (o.beast ? '#ffb09c' : '#f5ebd0');
+          ctx.fillText(o.name, sx, ny);
+          // Player skull badge
+          let skull = o.skull;
+          if (!skull && isMe && window.TL_COURT && typeof window.TL_COURT.getCurrentSkull === 'function') {
+            skull = window.TL_COURT.getCurrentSkull();
+          }
+          if (skull && skull !== 'none') {
+            const tw = ctx.measureText(o.name).width;
+            drawSkullIcon(ctx, sx + tw / 2 + 8, ny - 4, skull);
+          }
+          ctx.restore();
+        }
+        return;
+      } catch (e) {
+        if (!window.__tlTibiaActorErr) window.__tlTibiaActorErr = String(e && e.stack || e);
+      }
+      return prevActor.apply(this, arguments);
+    };
+    tibiaDrawActor.__tlTibiaPixel = true;
+    window.drawActor = tibiaDrawActor;
+  }
+
+  // Also upgrade Loot Pet rendering on VFX overlay so pets use crisp pixel art
+  const prevVfxExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, project, scaleFn) {
+    if (typeof prevVfxExtra === 'function') prevVfxExtra(c, project, scaleFn);
+    try {
+      if (typeof S === 'undefined' || !S.running || !window.TL_PET_POS || !window.TL_PET_POS.pet) return;
+      const pp = window.TL_PET_POS;
+      const p = project(pp.x, pp.y, 0);
+      const s = scaleFn();
+      const f = Math.floor((S.t || 0) * 5) % 2;
+      const img = creaturePixelSprite('pet', pp.pet.color || '#d4a65a', f, false);
+      const sz = Math.round(36 * s);
+      c.save();
+      c.imageSmoothingEnabled = false;
+      c.fillStyle = 'rgba(0,0,0,0.35)';
+      c.beginPath(); c.ellipse(p[0], p[1] + 2, sz * 0.28, sz * 0.11, 0, 0, Math.PI * 2); c.fill();
+      c.drawImage(img, Math.round(p[0] - sz / 2), Math.round(p[1] - sz + 4), sz, sz);
+      c.restore();
+    } catch (_) {}
+  };
+
+  installPixelActorRenderer();
+  setTimeout(installPixelActorRenderer, 200);
+  setTimeout(installPixelActorRenderer, 900);
+
+  // ============================================================================
+  //  PART 2: CRYSTAL-CLEAR 7-BUTTON RPG BOTTOM DOCK + ORGANIZED MENU DRAWER
+  // ============================================================================
+  const dockStyle = document.createElement('style');
+  dockStyle.id = 'tlTibiaDockCss';
+  dockStyle.textContent = [
+    /* Hide cluttery stray left-side Bag text & bottom-left Fish button (moved into Dock & Menu!) */
+    '#abFishHunt{display:none!important}',
+    /* Dock container: modern-classic dark stone & gold RPG frame */
+    '#actionbar{position:fixed!important;bottom:calc(10px + env(safe-area-inset-bottom))!important;left:50%!important;transform:translateX(-50%)!important;display:flex!important;align-items:stretch!important;justify-content:center!important;gap:6px!important;padding:7px 10px!important;background:linear-gradient(180deg,rgba(28,24,22,0.96),rgba(14,12,11,0.98))!important;border:1.5px solid #c9a44b!important;border-radius:14px!important;box-shadow:0 10px 30px rgba(0,0,0,0.72),inset 0 1px 0 rgba(255,235,175,0.22)!important;max-width:calc(100vw - 14px)!important;overflow:visible!important;z-index:9990!important;backdrop-filter:blur(10px)!important}',
+    /* Individual Dock Buttons: generous, high contrast, icon + clear bold label */
+    '#actionbar .tl-dock-btn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:68px;padding:7px 10px;border-radius:10px;border:1px solid rgba(215,180,91,0.28);background:linear-gradient(180deg,rgba(46,40,36,0.92),rgba(24,20,18,0.95));color:#f3e7c8;cursor:pointer;transition:transform .12s ease,border-color .15s ease,background .15s ease,box-shadow .15s ease;user-select:none;-webkit-tap-highlight-color:transparent}',
+    '#actionbar .tl-dock-btn:hover,#actionbar .tl-dock-btn:focus-visible{border-color:#e8c86e;background:linear-gradient(180deg,rgba(68,56,42,0.96),rgba(34,28,22,0.98));color:#fff7de;transform:translateY(-2px);box-shadow:0 4px 14px rgba(215,180,91,0.28);outline:none}',
+    '#actionbar .tl-dock-btn:active{transform:translateY(0)}',
+    '#actionbar .tl-dock-btn .tl-di{font-size:19px;line-height:1;display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.65))}',
+    '#actionbar .tl-dock-btn .tl-dl{font-size:11.5px;font-weight:700;letter-spacing:0.02em;text-transform:none;line-height:1.1;color:#f5ebd0;white-space:nowrap}',
+    '#actionbar .tl-dock-btn .tl-badge{position:absolute;top:-5px;right:-4px;background:#2b231b;border:1px solid #d7b45b;color:#ffe69b;font-size:9.5px;font-weight:800;padding:1px 5px;border-radius:999px;line-height:1.2;pointer-events:none;box-shadow:0 2px 6px rgba(0,0,0,0.6)}',
+    /* Auto-Attack active green glow */
+    '#actionbar #abAuto.aa-on{border-color:#4ee87a!important;background:linear-gradient(180deg,rgba(28,96,52,0.96),rgba(16,58,32,0.98))!important;box-shadow:0 0 16px rgba(78,232,122,0.55)!important}',
+    '#actionbar #abAuto.aa-on .tl-dl{color:#9dffb8!important}',
+    /* Menu button highlighted when open */
+    '#actionbar #abMenu.menu-open{border-color:#ffd86b!important;background:linear-gradient(180deg,rgba(116,86,32,0.96),rgba(66,48,18,0.98))!important;box-shadow:0 0 16px rgba(240,196,86,0.45)!important}',
+    /* Quick Heal button neatly positioned on bottom-right above/beside dock without overlap */
+    '#tlQuickHealBtn{bottom:calc(82px + env(safe-area-inset-bottom))!important;right:14px!important;z-index:9988!important}',
+    /* Enter Prompt & Skill Hotbar above dock */
+    '#enterPrompt{bottom:calc(86px + env(safe-area-inset-bottom))!important}',
+    '#skillHotbar{bottom:calc(84px + env(safe-area-inset-bottom))!important}',
+    /* Categorized Menu Drawer */
+    '#tlMenuDrawer{position:fixed;bottom:calc(84px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(760px,calc(100vw - 18px));max-height:min(70vh,520px);overflow-y:auto;display:none;flex-direction:column;gap:12px;padding:16px 18px;background:linear-gradient(180deg,rgba(26,22,20,0.98),rgba(14,12,11,0.99));border:1.5px solid #d7b45b;border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,0.82),inset 0 1px 0 rgba(255,235,175,0.2);z-index:9995;color:#f3e7c8;backdrop-filter:blur(12px)}',
+    '#tlMenuDrawer.open{display:flex;animation:tlMenuPop .15s ease-out}',
+    '@keyframes tlMenuPop{from{opacity:0;transform:translate(-50%,10px)}to{opacity:1;transform:translate(-50%,0)}}',
+    '.tl-menu-head{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(215,180,91,0.28);padding-bottom:8px}',
+    '.tl-menu-head h3{margin:0;font-size:15px;font-weight:800;color:#f5d57a;letter-spacing:0.03em;display:flex;align-items:center;gap:8px}',
+    '.tl-menu-close{background:rgba(255,255,255,0.08);border:1px solid rgba(215,180,91,0.35);color:#f3e7c8;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer}',
+    '.tl-menu-close:hover{background:rgba(215,180,91,0.22);border-color:#ffd86b}',
+    '.tl-menu-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}',
+    '.tl-menu-col{display:flex;flex-direction:column;gap:6px}',
+    '.tl-menu-cat{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.09em;color:#d7b45b;padding:0 4px 4px;border-bottom:1px solid rgba(215,180,91,0.18)}',
+    '.tl-menu-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:10px;border:1px solid rgba(215,180,91,0.18);background:rgba(40,34,30,0.85);color:#f5ebd0;cursor:pointer;transition:background .12s,border-color .12s,transform .1s}',
+    '.tl-menu-item:hover,.tl-menu-item:focus-visible{background:rgba(76,62,44,0.92);border-color:#e8c86e;transform:translateX(2px);outline:none}',
+    '.tl-menu-item .mi-ic{font-size:18px;width:24px;text-align:center;flex-shrink:0}',
+    '.tl-menu-item .mi-tx{display:flex;flex-direction:column;min-width:0}',
+    '.tl-menu-item .mi-t{font-size:12.5px;font-weight:700;color:#fff5d8;line-height:1.15}',
+    '.tl-menu-item .mi-s{font-size:10.5px;color:#bfb298;line-height:1.2;margin-top:1px}',
+    /* Controls & Help modal */
+    '#tlHelpModal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,14,0.75);z-index:10050;padding:16px}',
+    '#tlHelpModal.open{display:flex}',
+    '#tlHelpCard{width:min(460px,100%);background:#191614;border:1.5px solid #d7b45b;border-radius:14px;padding:18px 20px;color:#f3e7c8;box-shadow:0 18px 50px rgba(0,0,0,0.8)}',
+    /* Responsive mobile (390x844) */
+    '@media (max-width:640px){',
+    '  #actionbar{gap:4px!important;padding:5px 6px!important;width:calc(100vw - 12px)!important}',
+    '  #actionbar .tl-dock-btn{min-width:0!important;flex:1 1 0!important;padding:6px 2px!important;gap:2px!important}',
+    '  #actionbar .tl-dock-btn .tl-di{font-size:16px!important}',
+    '  #actionbar .tl-dock-btn .tl-dl{font-size:10px!important}',
+    '  .tl-menu-cols{grid-template-columns:1fr!important;gap:10px!important}',
+    '  #tlMenuDrawer{padding:12px 14px!important;max-height:66vh!important}',
+    '}'
+  ].join('\n');
+  document.head.appendChild(dockStyle);
+
+  // Help / Controls modal
+  const helpModal = document.createElement('div');
+  helpModal.id = 'tlHelpModal';
+  helpModal.innerHTML =
+    '<div id="tlHelpCard">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;border-bottom:1px solid rgba(215,180,91,0.28);padding-bottom:8px">' +
+        '<h3 style="margin:0;color:#f5d57a;font-size:16px">📖 Controls &amp; Quick Guide</h3>' +
+        '<button type="button" class="tl-menu-close" id="tlHelpClose">✕ Close</button>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:12.5px;line-height:1.45">' +
+        '<b>WASD / Arrows</b><span>Move your hero in 4 directions</span>' +
+        '<b>Click / Tap Ground</b><span>Walk to location or interact</span>' +
+        '<b>E</b><span>Enter nearby building or dungeon</span>' +
+        '<b>Q</b><span>Quick-Heal with best potion or food</span>' +
+        '<b>B / I</b><span>Open Bag &amp; Equipment</span>' +
+        '<b>C</b><span>Open Character &amp; Stats</span>' +
+        '<b>M</b><span>Open World Map</span>' +
+        '<b>L</b><span>Open Ledger &amp; History</span>' +
+        '<b>Esc</b><span>Close open Menu or Window</span>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(helpModal);
+  helpModal.addEventListener('click', e => { if (e.target === helpModal) helpModal.classList.remove('open'); });
+  helpModal.querySelector('#tlHelpClose').addEventListener('click', () => helpModal.classList.remove('open'));
+
+  // Build Categorized Menu Drawer
+  const drawer = document.createElement('div');
+  drawer.id = 'tlMenuDrawer';
+  drawer.setAttribute('role', 'dialog');
+  drawer.setAttribute('aria-label', 'Game Menu');
+
+  function closeDrawer() {
+    drawer.classList.remove('open');
+    const mb = document.getElementById('abMenu');
+    if (mb) mb.classList.remove('menu-open');
+  }
+  function hideAutoPop() { const p = document.getElementById('autoAtkPop'); if (p) p.style.display = 'none'; }
+  function toggleDrawer() {
+    hideAutoPop();
+    const isOpen = drawer.classList.toggle('open');
+    const mb = document.getElementById('abMenu');
+    if (mb) mb.classList.toggle('menu-open', isOpen);
+    if (isOpen) updateDynamicMenuLabels();
+  }
+
+  function safeOpenPanel(key) {
+    closeDrawer();
+    if (typeof openPanel === 'function') openPanel(key);
+  }
+
+  const MENU_GROUPS = [
+    {
+      title: 'Town & Growth',
+      items: [
+        { id: 'miSchool', icon: '🎓', title: 'School', sub: 'Classes & skill lessons', fn: () => { closeDrawer(); if (typeof window.openSchool === 'function') window.openSchool(); else safeOpenPanel('school'); } },
+        { id: 'miMasters', icon: '🏛️', title: 'Class Masters', sub: 'Mastery exams & tiers', fn: () => {
+          closeDrawer();
+          if (window.TL_CLASSMASTER && typeof window.TL_CLASSMASTER.openMaster === 'function') {
+            window.TL_CLASSMASTER.openMaster('beast');
+          } else safeOpenPanel('skills');
+        }},
+        { id: 'miEmployees', icon: '👷', title: 'Employees', sub: 'Hire & manage staff', fn: () => { closeDrawer(); if (typeof window.openEmployees === 'function') window.openEmployees(); else safeOpenPanel('employees'); } },
+        { id: 'miHousing', icon: '🏠', title: 'Housing', sub: 'Homes, herbs & chests', fn: () => {
+          closeDrawer();
+          if (window.TL_MMO && window.TL_MMO.openRealmHub) window.TL_MMO.openRealmHub('houses');
+        }},
+        { id: 'miCrafting', icon: '⚒️', title: 'Crafting', sub: 'Forge, gear & recipes', fn: () => safeOpenPanel('craft') },
+        { id: 'miFishHunt', icon: '🎣', title: 'Fishing & Hunting', sub: 'Cast rod & place traps', fn: () => {
+          closeDrawer();
+          if (window.TL_WORLD && window.TL_WORLD.openPanel) window.TL_WORLD.openPanel();
+        }}
+      ]
+    },
+    {
+      title: 'Economy & World',
+      items: [
+        { id: 'miAuction', icon: '🏛️', title: 'Auction House', sub: 'Bid & sell to players', fn: () => {
+          closeDrawer();
+          if (window.TL_MMO && window.TL_MMO.openRealmHub) window.TL_MMO.openRealmHub('auction');
+        }},
+        { id: 'miStalls', icon: '🏪', title: 'Stalls & Trade', sub: 'Local market stalls', fn: () => safeOpenPanel('market') },
+        { id: 'abRealm', icon: '👑', title: 'Bounties & Bosses', sub: 'World bosses & mounts', fn: () => {
+          closeDrawer();
+          if (window.TL_MMO && window.TL_MMO.openRealmHub) window.TL_MMO.openRealmHub('boss');
+        }},
+        { id: 'miCourt', icon: '⚖️', title: 'Court & Skulls', sub: 'Hearings, laws & pardons', fn: () => {
+          closeDrawer();
+          if (window.TL_COURT && window.TL_COURT.openCourtHearings) window.TL_COURT.openCourtHearings();
+        }},
+        { id: 'abCyc', icon: '📚', title: 'Encyclopedia', sub: 'All items, mobs & lore', fn: () => {
+          closeDrawer();
+          if (window.TL_CYCLOPEDIA && window.TL_CYCLOPEDIA.openCyclopedia) window.TL_CYCLOPEDIA.openCyclopedia('items');
+        }},
+        { id: 'miDyes', icon: '🎨', title: 'Dyes & Gear', sub: 'Recolor armor & cloak', fn: () => safeOpenPanel('bag') }
+      ]
+    },
+    {
+      title: 'Game & System',
+      items: [
+        { id: 'miChar', icon: '🛡️', title: 'Character / Stats', sub: 'Hero stats & combat', fn: () => safeOpenPanel('char') },
+        { id: 'miCombat', icon: '⚔️', title: 'Combat & Ledger', sub: 'Battle log & history', fn: () => safeOpenPanel('combat') },
+        { id: 'miLedger', icon: '📜', title: 'Realm Ledger', sub: 'Transactions & journal', fn: () => safeOpenPanel('log') },
+        { id: 'miSettings', icon: '⚙️', title: 'Settings', sub: 'Audio, 2.5D/3D & options', fn: () => {
+          closeDrawer();
+          const b = document.getElementById('btnSys');
+          if (b) b.click();
+        }},
+        { id: 'miWinMode', icon: '🖥️', title: 'Window Mode', sub: 'Switch panel layout', fn: () => {
+          if (window.TL_QOL && window.TL_QOL.setWindowMode && window.TL_QOL.getWindowMode) {
+            const cur = window.TL_QOL.getWindowMode();
+            const order = ['normal', 'windowed', 'fullscreen'];
+            const next = order[(order.indexOf(cur) + 1) % order.length];
+            window.TL_QOL.setWindowMode(next);
+            updateDynamicMenuLabels();
+            if (typeof toast === 'function') toast('Window Mode: ' + next.toUpperCase(), 'good');
+          }
+        }},
+        { id: 'miSave', icon: '💾', title: 'Save Now', sub: 'Save character progress', fn: () => {
+          closeDrawer();
+          try { if (typeof save === 'function') save(); } catch (_) {}
+          try { if (typeof saveHTML === 'function') saveHTML(); } catch (_) {}
+          if (typeof toast === 'function') toast('Game saved!', 'good');
+        }},
+        { id: 'miHelp', icon: '❓', title: 'Help / Controls', sub: 'Keyboard & touch guide', fn: () => {
+          closeDrawer();
+          helpModal.classList.add('open');
+        }}
+      ]
+    }
+  ];
+
+  drawer.innerHTML =
+    '<div class="tl-menu-head">' +
+      '<h3>🏰 Game Menu</h3>' +
+      '<button type="button" class="tl-menu-close" id="tlMenuCloseBtn">✕ Close</button>' +
+    '</div>' +
+    '<div class="tl-menu-cols">' +
+      MENU_GROUPS.map(g =>
+        '<div class="tl-menu-col">' +
+          '<div class="tl-menu-cat">' + g.title + '</div>' +
+          g.items.map(it =>
+            '<button type="button" class="tl-menu-item" id="' + it.id + '">' +
+              '<span class="mi-ic">' + it.icon + '</span>' +
+              '<span class="mi-tx"><span class="mi-t">' + it.title + '</span><span class="mi-s">' + it.sub + '</span></span>' +
+            '</button>'
+          ).join('') +
+        '</div>'
+      ).join('') +
+    '</div>';
+  document.body.appendChild(drawer);
+
+  drawer.querySelector('#tlMenuCloseBtn').addEventListener('click', closeDrawer);
+  for (const g of MENU_GROUPS) {
+    for (const it of g.items) {
+      const el = drawer.querySelector('#' + it.id);
+      if (el) el.addEventListener('click', e => { e.stopPropagation(); it.fn(); });
+    }
+  }
+
+  function updateDynamicMenuLabels() {
+    try {
+      const wm = drawer.querySelector('#miWinMode .mi-s');
+      if (wm && window.TL_QOL && window.TL_QOL.getWindowMode) {
+        wm.textContent = 'Current: ' + String(window.TL_QOL.getWindowMode()).toUpperCase() + ' (click to cycle)';
+      }
+    } catch (_) {}
+  }
+
+  // Close drawer on outside click or Esc
+  document.addEventListener('click', e => {
+    if (!drawer.classList.contains('open')) return;
+    if (drawer.contains(e.target)) return;
+    const mb = document.getElementById('abMenu');
+    if (mb && mb.contains(e.target)) return;
+    closeDrawer();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      closeDrawer();
+      helpModal.classList.remove('open');
+    }
+  });
+
+  // Rebuild #actionbar into the 7-Button Crystal-Clear Core Dock
+  function rebuildCoreDock() {
+    const ab = document.getElementById('actionbar');
+    if (!ab || ab.dataset.tlDockV2 === '1') return;
+    ab.dataset.tlDockV2 = '1';
+
+    // Preserve existing #abAuto element so mod4's click listener & aa-on sync stay 100% wired!
+    const existingAuto = document.getElementById('abAuto');
+    ab.innerHTML = '';
+
+    function mkDockBtn(id, icon, label, onClick, badgeId) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tl-dock-btn';
+      if (id) b.id = id;
+      b.innerHTML =
+        '<span class="tl-di">' + icon + '</span>' +
+        '<span class="tl-dl">' + label + '</span>' +
+        (badgeId ? '<span class="tl-badge" id="' + badgeId + '"></span>' : '');
+      if (onClick) b.addEventListener('click', e => { e.stopPropagation(); closeDrawer(); hideAutoPop(); onClick(e); });
+      return b;
+    }
+
+    // 1. Auto (reuse existingAuto so mod4-ux-combat listener works seamlessly!)
+    if (existingAuto) {
+      existingAuto.className = 'tl-dock-btn';
+      existingAuto.innerHTML = '<span class="tl-di">⚔️</span><span class="tl-dl">Auto</span>';
+      ab.appendChild(existingAuto);
+    } else {
+      ab.appendChild(mkDockBtn('abAuto', '⚔️', 'Auto', () => {
+        if (window.TL_AUTO && window.TL_AUTO.toggle) window.TL_AUTO.toggle();
+      }));
+    }
+
+    // 2. Bag (with live slot badge)
+    ab.appendChild(mkDockBtn('abBag', '🎒', 'Bag', () => {
+      if (typeof openPanel === 'function') openPanel('bag');
+    }, 'tlBagBadge'));
+
+    // 3. Skills
+    ab.appendChild(mkDockBtn('abSkills', '✨', 'Skills', () => {
+      if (typeof openPanel === 'function') openPanel('skills');
+    }));
+
+    // 4. Summons
+    ab.appendChild(mkDockBtn('abSummons', '🐾', 'Summons', () => {
+      if (window.TL_TAME && typeof window.TL_TAME.open === 'function') window.TL_TAME.open();
+      else if (typeof openPanel === 'function') openPanel('char');
+    }));
+
+    // 5. Map
+    ab.appendChild(mkDockBtn('abMap', '🗺️', 'Map', () => {
+      if (typeof openPanel === 'function') openPanel('map');
+    }));
+
+    // 6. Social
+    ab.appendChild(mkDockBtn('abSocial', '👥', 'Social', () => {
+      if (typeof window.openSocial === 'function') window.openSocial();
+      else if (typeof openPanel === 'function') openPanel('social');
+    }));
+
+    // 7. Menu (toggles categorized Menu Drawer)
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.id = 'abMenu';
+    menuBtn.className = 'tl-dock-btn';
+    menuBtn.innerHTML = '<span class="tl-di">📜</span><span class="tl-dl">Menu</span>';
+    menuBtn.addEventListener('click', e => { e.stopPropagation(); toggleDrawer(); });
+    ab.appendChild(menuBtn);
+  }
+
+  // Move stray floating "Bag X/Y" left-side tag into the Bag dock badge and hide the stray element
+  function syncBagBadgeAndCleanLeft() {
+    try {
+      const badge = document.getElementById('tlBagBadge');
+      // Find the base HTML's floating "Bag X/Y" tag on the left and pull its text into the badge
+      const divs = document.querySelectorAll('body > div');
+      for (const el of divs) {
+        if (el.id) continue;
+        const txt = (el.textContent || '').trim();
+        if (/^Bag\s+\d+\/\d+$/.test(txt)) {
+          if (badge) badge.textContent = txt.replace(/^Bag\s+/, '');
+          el.style.display = 'none';
+        }
+      }
+      // Keep Auto button label synced with mod4's span expectation
+      const autoBtn = document.getElementById('abAuto');
+      if (autoBtn) {
+        const lbl = autoBtn.querySelector('.tl-dl');
+        if (lbl) lbl.textContent = autoBtn.classList.contains('aa-on') ? 'Auto ON' : 'Auto';
+      }
+    } catch (_) {}
+  }
+
+  rebuildCoreDock();
+  setTimeout(rebuildCoreDock, 250);
+  setInterval(syncBagBadgeAndCleanLeft, 500);
+
+  window.TL_TIBIA_UI = {
+    version: '1.0',
+    humanoidSprite,
+    creaturePixelSprite,
+    detectArchetype,
+    toggleMenu: toggleDrawer,
+    closeMenu: closeDrawer,
+    cacheSize: () => PIXEL_CACHE.size
+  };
 })();
 
 </script>
