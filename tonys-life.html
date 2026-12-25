@@ -6752,6 +6752,8 @@ setInterval(() => {
 
 
 
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "25d";</script>
 <style id="tlTitleBgCss">
@@ -22042,6 +22044,161 @@ setInterval(() => {
     fitVisibleViewport,
     popMap: { get: () => Object.assign({}, pop), open: () => setPopOpen(true), close: () => setPopOpen(false), toggle: togglePop, cycleSize: cyclePopSize, relayout: applyPopLayout }
   };
+})();
+
+/* tony juice 420 — Module 22c: Pop-Out Map stays under every window + universal bottom ✕ Close button */
+(() => {
+  'use strict';
+
+  const css = document.createElement('style');
+  css.id = 'tlBottomCloseCss';
+  css.textContent = [
+    '/* Pop-out map: always below panels (41), scrim (40) and every modal (60+) */',
+    '#tlHudMiniWrap.tl-popmap{z-index:15!important}',
+    '#tlHudMiniWrap.tl-popmap.tl-popmap-under{z-index:11!important;visibility:hidden!important;pointer-events:none!important}',
+    '.tlBottomCloseBar{position:sticky;bottom:0;z-index:8;flex:0 0 auto;display:flex;justify-content:center;align-items:center;box-sizing:border-box;width:auto;margin:10px -2px 0;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(14,18,30,.94),rgba(9,12,20,.98));border-top:1px solid rgba(215,180,91,.5);box-shadow:0 -6px 14px rgba(0,0,0,.35)}',
+    '#panel > .tlBottomCloseBar,#sheet > .tlBottomCloseBar,#tlRealmModal > .tlBottomCloseBar,#tlCycModal > .tlBottomCloseBar{margin:0;padding:8px 12px calc(8px + env(safe-area-inset-bottom))}',
+    '.tlBottomCloseBar > button.tlBottomCloseBtn{display:flex;align-items:center;justify-content:center;gap:8px;width:min(100%,420px);min-height:44px;margin:0;padding:9px 18px;border-radius:10px;border:1.5px solid #d7b45b;background:linear-gradient(180deg,#3a2f17,#221b0d);color:#ffe9a8;font:800 15px Inter,system-ui,sans-serif;letter-spacing:.04em;cursor:pointer;touch-action:manipulation;text-shadow:0 1px 3px rgba(0,0,0,.9);box-shadow:0 3px 10px rgba(0,0,0,.45)}',
+    '.tlBottomCloseBar > button.tlBottomCloseBtn:active{background:linear-gradient(180deg,#5a4820,#2e2410)}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  // ---------- Which elements are "windows" ----------
+  const WINDOW_IDS = ['tlSchoolModal','tlLootModal','tlPvpModal','tlSocialModal','tlRealmModal','tlCourtModal','tlAuthModal','tlInspectWrap','tlCycModal','tlTameModal','tlClassModal','tlHelpModal','tlMenuDrawer','tlFHModal','tlInvitePrompt','autoAtkPop'];
+  const CARD_OF = { tlAuthModal: '#tlAuthCard', tlInspectWrap: '#tlInspectCard', tlTameModal: '.tm-box', tlClassModal: '.cm-box', tlHelpModal: '#tlHelpCard', tlInvitePrompt: ':scope > *' };
+
+  function isShown(el) {
+    if (!el || !el.isConnected) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  function isSettingsBox(el) {
+    return el && el.nodeType === 1 && el.classList && el.classList.contains('tlSettingsBox');
+  }
+  function settingsBoxes() {
+    const out = Array.from(document.querySelectorAll('.tlSettingsBox'));
+    // Fallback: settings box has no id; find it by its <h3>Settings</h3>
+    for (const d of document.querySelectorAll('body > div')) {
+      if (out.includes(d)) continue;
+      const h3 = d.querySelector(':scope > h3');
+      if (h3 && h3.textContent.trim() === 'Settings' && getComputedStyle(d).position === 'fixed') out.push(d);
+    }
+    return out;
+  }
+  function openWindows() {
+    const out = [];
+    const panel = document.getElementById('panel');
+    if (panel && panel.classList.contains('on') && isShown(panel)) out.push(panel);
+    const sheet = document.getElementById('sheetWrap');
+    if (sheet && sheet.classList.contains('on') && isShown(sheet)) out.push(sheet);
+    for (const id of WINDOW_IDS) { const el = document.getElementById(id); if (isShown(el)) out.push(el); }
+    for (const m of document.querySelectorAll('.tl-modal')) { if (!out.includes(m) && isShown(m)) out.push(m); }
+    for (const s of settingsBoxes()) { if (isShown(s)) out.push(s); }
+    // Any other fixed dialog that carries a close control (future windows)
+    for (const d of document.body.children) {
+      if (out.includes(d) || d.id === 'tlHudMiniWrap' || d.id === 'boot' || d.id === 'hud') continue;
+      const cs = getComputedStyle(d);
+      if (cs.position !== 'fixed' || !isShown(d)) continue;
+      const r = d.getBoundingClientRect();
+      if (r.width < 180 || r.height < 120) continue;
+      if (findCloseControl(d)) out.push(d);
+    }
+    return out;
+  }
+
+  // ---------- Pop-out map dips under any open window ----------
+  function syncPopUnder() {
+    const wrap = document.getElementById('tlHudMiniWrap');
+    if (!wrap) return;
+    const any = openWindows().length > 0;
+    wrap.classList.toggle('tl-popmap-under', any);
+  }
+
+  // ---------- Close control discovery ----------
+  const CLOSE_TEXT = /^\s*(✕|✖|×|x|╳)?\s*(close|hide|dismiss|done|back)?\s*(✕|✖|×)?\s*$/i;
+  function looksLikeClose(b) {
+    if (!b || b.classList.contains('tlBottomCloseBtn')) return false;
+    const id = b.id || '', cls = typeof b.className === 'string' ? b.className : '';
+    const da = b.dataset ? (b.dataset.a || b.dataset.act || b.dataset.close || '') : '';
+    if (/close/i.test(id) || /(^|[\s-])close/i.test(cls) || /^close$/i.test(da) || b.hasAttribute('data-close')) return true;
+    const t = (b.textContent || '').trim();
+    if (/^(✕|✖|×|x|╳)$/i.test(t)) return true;
+    if (/^(✕|✖|×)?\s*close$/i.test(t) || /^close\s*(✕|✖|×)?$/i.test(t)) return true;
+    return false;
+  }
+  function findCloseControl(root) {
+    if (!root) return null;
+    const pref = ['#pclose', '#shClose', '#rmClose', '#cyClose', '#tlTameClose', '#tlCmClose', '#tlCourtClose', '#tlAuthClose', '#tlInspClose', '#tlHelpClose', '#tlMenuCloseBtn', 'button[data-a="close"]'];
+    for (const sel of pref) { const b = root.querySelector(sel); if (b && !b.classList.contains('tlBottomCloseBtn')) return b; }
+    for (const b of root.querySelectorAll('button, [role="button"], a')) { if (looksLikeClose(b)) return b; }
+    return null;
+  }
+
+  function closeWindow(host, root) {
+    const ctl = findCloseControl(root) || (root !== host ? findCloseControl(host) : null);
+    if (ctl) { try { ctl.click(); } catch (_) {} }
+    // Make sure it really closed (and gameplay state is cleared)
+    setTimeout(() => {
+      if (host.id === 'panel') { if (host.classList.contains('on') && typeof closePanel === 'function') closePanel(); return; }
+      if (host.id === 'sheetWrap') { if (host.classList.contains('on') && typeof closeSheet === 'function') closeSheet(); return; }
+      if (!isShown(host)) return;
+      if (host.id === 'tlInvitePrompt') { const no = host.querySelector('#ipNo'); if (no) { no.click(); return; } host.classList.remove('on'); }
+      host.classList.remove('open');
+      host.classList.remove('on');
+      host.style.display = 'none';
+    }, 30);
+  }
+
+  function footerHostFor(win) {
+    if (win.id === 'sheetWrap') return win.querySelector('#sheet') || win;
+    if (CARD_OF[win.id]) { const c = win.querySelector(CARD_OF[win.id]); if (c) return c; }
+    return win;
+  }
+
+  function ensureFooter(win) {
+    const host = footerHostFor(win);
+    if (!host) return;
+    const existing = host.querySelectorAll('.tlBottomCloseBar');
+    let bar = null;
+    existing.forEach((b, i) => { if (b.parentElement !== host || i > 0) b.remove(); else bar = b; });
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'tlBottomCloseBar';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tlBottomCloseBtn';
+      btn.textContent = '✕ Close';
+      btn.setAttribute('aria-label', 'Close this window');
+      btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); closeWindow(win, host); });
+      ['pointerdown', 'mousedown', 'touchstart'].forEach(t => bar.addEventListener(t, (e) => e.stopPropagation()));
+      bar.appendChild(btn);
+    }
+    if (host.lastElementChild !== bar) host.appendChild(bar);
+  }
+
+  let scheduled = false;
+  function refresh() {
+    scheduled = false;
+    try {
+      const wins = openWindows();
+      for (const w of wins) ensureFooter(w);
+      const wrap = document.getElementById('tlHudMiniWrap');
+      if (wrap) wrap.classList.toggle('tl-popmap-under', wins.length > 0);
+    } catch (_) {}
+  }
+  function schedule() { if (scheduled) return; scheduled = true; setTimeout(refresh, 40); }
+
+  const mo = new MutationObserver(schedule);
+  function start() {
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+    refresh();
+    setInterval(refresh, 600);
+  }
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+
+  window.TL_BOTTOM_CLOSE = { refresh, openWindows, syncPopUnder };
 })();
 
 </script>
