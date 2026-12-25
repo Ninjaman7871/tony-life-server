@@ -6750,6 +6750,8 @@ setInterval(() => {
 
 
 
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "25d";</script>
 <style id="tlTitleBgCss">
@@ -21790,6 +21792,245 @@ setInterval(() => {
   window.addEventListener('orientationchange', () => setTimeout(syncDefaultToViewport, 250));
   ensureToggle();
 
+
+  // ---------- tony juice 420 — Movable Floating Pop-Out Map Window ----------
+  const LS_POPMAP = 'tlPopMapV5';
+  const POP_SIZES = { S: 120, M: 176, L: 240 };
+  const POP_ORDER = ['S', 'M', 'L'];
+  let pop = { left: null, top: null, size: 'M', open: true };
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_POPMAP) || 'null');
+    if (s && typeof s === 'object') {
+      if (Number.isFinite(s.left)) pop.left = s.left;
+      if (Number.isFinite(s.top)) pop.top = s.top;
+      if (POP_SIZES[s.size]) pop.size = s.size;
+      if (typeof s.open === 'boolean') pop.open = s.open;
+    }
+  } catch (_) {}
+  function savePop() { try { localStorage.setItem(LS_POPMAP, JSON.stringify(pop)); } catch (_) {} }
+
+  const popCss = document.createElement('style');
+  popCss.id = 'tlPopMapCss';
+  popCss.textContent = [
+    '#tlHudMiniWrap.tl-popmap{position:fixed!important;right:auto!important;z-index:34!important;flex-direction:column!important;align-items:stretch!important;width:max-content!important;max-width:none!important;padding:0!important;border-radius:12px!important;overflow:hidden!important;background:rgba(12,14,20,var(--tl-hud-opacity,.82))!important;border:1px solid rgba(255,233,168,.5)!important;box-shadow:0 8px 24px rgba(0,0,0,.5)!important;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}',
+    '#tlHudMiniWrap.tl-popmap.tl-popmap-closed{display:none!important}',
+    '#tlPopMapBar{display:flex;align-items:center;gap:4px;height:32px;padding:3px 4px 3px 8px;box-sizing:border-box;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;background:rgba(255,233,168,.14);border-bottom:1px solid rgba(255,233,168,.3);color:#ffe9a8;font:800 12.5px Inter,system-ui,sans-serif;text-shadow:0 1px 3px rgba(0,0,0,.95)}',
+    '#tlPopMapBar.tl-popmap-dragging{cursor:grabbing}',
+    '#tlPopMapTitle{flex:1 1 auto;white-space:nowrap;pointer-events:none;padding-right:4px}',
+    '#tlPopMapBar button{flex:0 0 auto;min-width:28px;height:26px;margin:0;padding:0 6px;border-radius:7px;border:1px solid rgba(255,233,168,.5);background:rgba(12,14,20,.6);color:#ffffff;font-weight:800;font-size:12px;line-height:1;cursor:pointer;touch-action:manipulation;text-shadow:0 1px 3px rgba(0,0,0,.95)}',
+    '#tlPopMapBar button:active{background:rgba(255,233,168,.25)}',
+    '#tlPopMapClose{font-size:16px!important}',
+    '#tlPopMapBody{position:relative;padding:4px;line-height:0;box-sizing:content-box}',
+    '#tlHudMiniWrap.tl-popmap #tlPopMapBody > canvas#tlHudMini{position:relative!important;inset:auto!important;display:block;width:var(--tl-popmap-size,176px)!important;height:var(--tl-popmap-size,176px)!important;max-width:none!important;max-height:none!important;cursor:pointer}',
+    '#tlHudMiniWrap.tl-popmap canvas#tlHudMiniRaid{position:absolute!important;inset:auto!important;left:4px!important;top:4px!important;right:auto!important;bottom:auto!important;width:var(--tl-popmap-size,176px)!important;height:var(--tl-popmap-size,176px)!important;pointer-events:none!important}',
+    '#abMap.tl-popmap-on{border-color:#ffe9a8!important;background:rgba(116,86,32,0.42)!important}'
+  ].join('\n');
+  document.head.appendChild(popCss);
+
+  const popWrap = () => document.getElementById('tlHudMiniWrap');
+  function vp() {
+    const vv = window.visualViewport;
+    if (vv && vv.width && vv.height) return { x: vv.offsetLeft || 0, y: vv.offsetTop || 0, w: vv.width, h: vv.height };
+    return { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+  }
+  function popMapPx() {
+    const v = vp();
+    return Math.max(80, Math.floor(Math.min(POP_SIZES[pop.size] || 176, v.w - 24, v.h - 180)));
+  }
+  function gameRunning() { return typeof S !== 'undefined' && S && S.running && typeof W !== 'undefined' && W && W.biome; }
+
+  function ensurePopDom() {
+    const wrap = popWrap();
+    if (!wrap) return null;
+    wrap.classList.add('tl-popmap');
+    let body = wrap.querySelector('#tlPopMapBody');
+    if (!body) {
+      body = document.createElement('div');
+      body.id = 'tlPopMapBody';
+      const mini = wrap.querySelector('#tlHudMini');
+      wrap.appendChild(body);
+      if (mini) body.appendChild(mini);
+    }
+    if (!wrap.querySelector('#tlPopMapBar')) {
+      const bar = document.createElement('div');
+      bar.id = 'tlPopMapBar';
+      bar.title = 'Drag to move the Map';
+      bar.innerHTML = '<span id="tlPopMapTitle">🗺️ Map</span>' +
+        '<button type="button" id="tlPopMapSize" title="Map size (Small / Medium / Large)" aria-label="Change map size">M</button>' +
+        '<button type="button" id="tlPopMapFull" title="Open full World Map" aria-label="Open full World Map">⛶</button>' +
+        '<button type="button" id="tlPopMapClose" title="Hide Map" aria-label="Hide Map">×</button>';
+      wrap.insertBefore(bar, body);
+      wirePopBar(bar);
+      bar.querySelector('#tlPopMapSize').addEventListener('click', (e) => { e.stopPropagation(); cyclePopSize(); });
+      bar.querySelector('#tlPopMapFull').addEventListener('click', (e) => { e.stopPropagation(); if (typeof openPanel === 'function') openPanel('map'); });
+      bar.querySelector('#tlPopMapClose').addEventListener('click', (e) => { e.stopPropagation(); setPopOpen(false); });
+      ['pointerdown', 'mousedown', 'touchstart', 'click'].forEach(t => bar.addEventListener(t, (e) => { if (e.target.closest('button')) e.stopPropagation(); }));
+    }
+    // Raid beacon overlay must sit over the map canvas, not the title bar
+    const raid = wrap.querySelector('#tlHudMiniRaid');
+    if (raid && raid.parentElement !== body) body.appendChild(raid);
+    return wrap;
+  }
+
+  function popBounds(wrap) {
+    const v = vp();
+    const r = wrap.getBoundingClientRect();
+    const w = r.width || (popMapPx() + 10), h = r.height || (popMapPx() + 42);
+    let bottom = v.y + v.h - 8;
+    const ab = document.getElementById('actionbar');
+    if (ab && getComputedStyle(ab).display !== 'none') {
+      const ar = ab.getBoundingClientRect();
+      if (ar.height > 0 && ar.top > v.y + v.h * 0.5) bottom = Math.min(bottom, ar.top - 6);
+    }
+    const minL = v.x + 8, minT = v.y + 8;
+    const maxL = Math.max(minL, v.x + v.w - 8 - w);
+    const maxT = Math.max(minT, bottom - h);
+    return { minL, minT, maxL, maxT, w, h };
+  }
+  function applyPopLayout() {
+    const wrap = ensurePopDom();
+    if (!wrap) return;
+    const px = popMapPx();
+    wrap.style.setProperty('--tl-popmap-size', px + 'px');
+    const sb = wrap.querySelector('#tlPopMapSize');
+    if (sb && sb.textContent !== pop.size) { sb.textContent = pop.size; sb.title = 'Map size: ' + ({ S: 'Small', M: 'Medium', L: 'Large' })[pop.size] + ' — tap to change'; }
+    wrap.classList.toggle('tl-popmap-closed', !pop.open);
+    const mb = document.getElementById('abMap');
+    if (mb) mb.classList.toggle('tl-popmap-on', !!pop.open && !!gameRunning());
+    if (!pop.open || !gameRunning()) return;
+    if (getComputedStyle(wrap).display === 'none') return;
+    const b = popBounds(wrap);
+    let L = pop.left, T = pop.top;
+    if (!Number.isFinite(L) || !Number.isFinite(T)) { const v = vp(); L = v.x + v.w - b.w - 10; T = v.y + 10; }
+    L = Math.min(Math.max(L, b.minL), b.maxL);
+    T = Math.min(Math.max(T, b.minT), b.maxT);
+    const ls = Math.round(L) + 'px', ts = Math.round(T) + 'px';
+    if (wrap.style.getPropertyValue('left') !== ls) wrap.style.setProperty('left', ls, 'important');
+    if (wrap.style.getPropertyValue('top') !== ts) wrap.style.setProperty('top', ts, 'important');
+    if (wrap.style.getPropertyValue('right') !== 'auto') wrap.style.setProperty('right', 'auto', 'important');
+  }
+  function setPopOpen(v) {
+    pop.open = !!v;
+    if (pop.open) {
+      // bring it back inside the visible screen
+      const wrap = popWrap();
+      if (wrap) { wrap.classList.remove('tl-popmap-closed'); }
+    }
+    savePop();
+    applyPopLayout();
+    if (pop.open) { applyPopLayout(); redrawPopMap(); }
+  }
+  function togglePop() { setPopOpen(!pop.open); }
+  function cyclePopSize() {
+    pop.size = POP_ORDER[(POP_ORDER.indexOf(pop.size) + 1) % POP_ORDER.length];
+    savePop();
+    applyPopLayout();
+    redrawPopMap();
+  }
+
+  function wirePopBar(bar) {
+    let drag = null;
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const wrap = popWrap();
+      const r = wrap.getBoundingClientRect();
+      drag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+      try { bar.setPointerCapture(e.pointerId); } catch (_) {}
+      bar.classList.add('tl-popmap-dragging');
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      pop.left = e.clientX - drag.dx;
+      pop.top = e.clientY - drag.dy;
+      applyPopLayout();
+      e.preventDefault();
+    });
+    const end = (e) => {
+      if (!drag || (e && e.pointerId !== drag.id)) return;
+      drag = null;
+      bar.classList.remove('tl-popmap-dragging');
+      const wrap = popWrap();
+      if (wrap) { const r = wrap.getBoundingClientRect(); pop.left = Math.round(r.left); pop.top = Math.round(r.top); }
+      savePop();
+    };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
+    bar.addEventListener('lostpointercapture', end);
+  }
+
+  // Bottom dock Map button toggles the pop-out (Full World Map stays on the ⛶ button / tapping the map)
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('#abMap') : null;
+    if (!b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    togglePop();
+  }, true);
+
+  // Redraw the live minimap at the pop-out's chosen size (base drawer uses a fixed 116px)
+  const POP_COLS = { 0: '#12283c', 1: '#1d4a5e', 2: '#3c5c38', 3: '#264a2c', 4: '#5f5e5a', 5: '#aec3cf', 6: '#b0985e', 7: '#22442a', 8: '#6e6230', 9: '#22212a', 10: '#2b3252', 11: '#7a6a44', 12: '#6a5c40', 13: '#34442e', 14: '#6e2e1e', 15: '#5d4785', 16: '#1e1628', 17: '#c4b582', 18: '#a69244', 19: '#59564f' };
+  function redrawPopMap() {
+    const wrap = popWrap();
+    const c = document.getElementById('tlHudMini');
+    if (!wrap || !c || !wrap.classList.contains('tl-popmap')) return;
+    if (!pop.open || !gameRunning() || getComputedStyle(wrap).display === 'none') return;
+    const size = popMapPx();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.round(size * dpr);
+    if (c.width !== pw || c.height !== pw) { c.width = pw; c.height = pw; }
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#0a0e18'; g.fillRect(0, 0, size, size);
+    const sc = Math.min(size / W.w, size / W.h);
+    const ox = (size - W.w * sc) / 2, oy = (size - W.h * sc) / 2;
+    const step = size > 180 ? 1 : 2;
+    for (let y = 0; y < W.h; y += step) for (let x = 0; x < W.w; x += step) {
+      g.fillStyle = POP_COLS[W.biome[IDX(x, y)]] || '#333';
+      g.fillRect(ox + x * sc, oy + y * sc, sc * (step + 0.1), sc * (step + 0.1));
+    }
+    // Group / Clan / loot bag markers + waypoint
+    try {
+      if (window.TL_SOCIAL && window.TL_SOCIAL.collectMapMarkers) {
+        const { markers, bags } = window.TL_SOCIAL.collectMapMarkers();
+        for (const b of (bags || [])) {
+          g.fillStyle = b.mine ? '#ff4d6d' : '#ff9f43'; g.strokeStyle = '#ffffff'; g.lineWidth = 1.4;
+          const bx = ox + b.x * sc, by = oy + b.y * sc;
+          g.beginPath(); g.rect(bx - 4, by - 4, 8, 8); g.fill(); g.stroke();
+        }
+        for (const m of (markers || [])) {
+          const mx = ox + m.x * sc, my = oy + m.y * sc;
+          g.fillStyle = m.inGrp ? '#45e87a' : '#f0b429';
+          g.beginPath(); g.arc(mx, my, 3.2, 0, Math.PI * 2); g.fill();
+          g.strokeStyle = (m.inGrp && m.inClan) ? '#f0b429' : '#0a0e18';
+          g.lineWidth = (m.inGrp && m.inClan) ? 2 : 1.2;
+          g.stroke();
+        }
+      }
+    } catch (_) {}
+    if (window.TL_WAYPOINT) {
+      const wx = ox + window.TL_WAYPOINT.x * sc, wy = oy + window.TL_WAYPOINT.y * sc;
+      g.strokeStyle = '#ff66ff'; g.lineWidth = 2;
+      g.beginPath(); g.arc(wx, wy, 5.5, 0, Math.PI * 2); g.stroke();
+    }
+    g.fillStyle = '#68e0ff';
+    g.beginPath(); g.arc(ox + P.x * sc, oy + P.y * sc, size > 180 ? 4 : 3, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.2; g.stroke();
+  }
+  function popFrame() {
+    try { applyPopLayout(); redrawPopMap(); } catch (_) {}
+    requestAnimationFrame(popFrame);
+  }
+  requestAnimationFrame(popFrame);
+  const reclampPop = () => setTimeout(applyPopLayout, 60);
+  window.addEventListener('resize', reclampPop);
+  window.addEventListener('orientationchange', () => setTimeout(applyPopLayout, 250));
+  if (window.visualViewport) { window.visualViewport.addEventListener('resize', reclampPop); window.visualViewport.addEventListener('scroll', reclampPop); }
+
+
   window.TL_HUD22 = {
     setCompact: (v) => setCompact(v, true),
     isCompact: () => !!compact,
@@ -21798,7 +22039,8 @@ setInterval(() => {
     getHudOpacity: () => hudOpacity,
     setRenderScale,
     getRenderScale: () => renderScale,
-    fitVisibleViewport
+    fitVisibleViewport,
+    popMap: { get: () => Object.assign({}, pop), open: () => setPopOpen(true), close: () => setPopOpen(false), toggle: togglePop, cycleSize: cyclePopSize, relayout: applyPopLayout }
   };
 })();
 
