@@ -6778,6 +6778,13 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -10289,7 +10296,7 @@ setInterval(() => {
     if (!show) return;
     const dpr = Math.min(devicePixelRatio || 1, 2);
     const w = 116, h = 116;
-    if (hudMini.width !== w * dpr) { hudMini.width = w * dpr; hudMini.height = h * dpr; }
+    if (!hudMiniWrap.classList.contains('tl-popmap') && (hudMini.width !== w * dpr)) { hudMini.width = w * dpr; hudMini.height = h * dpr; }
     const g = hudMini.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#0a0e18'; g.fillRect(0, 0, w, h);
@@ -20248,7 +20255,7 @@ setInterval(() => {
   // Spawn clearance: wild creatures spawn at least SPAWN_CLEAR_TILES tiles OUTSIDE every town/village border (radius r).
   const SPAWN_CLEAR_TILES = 12;
   function isInSpawnClearance(x, y) {
-    if (!TOWN_SAFE_ZONES.length) rebuildTownSafeZones();
+    rebuildTownSafeZones(); // tony juice 420 — pick up expanded town wall boundaries
     for (const z of TOWN_SAFE_ZONES) {
       if (Math.hypot(x - z.x, y - z.y) < z.r + SPAWN_CLEAR_TILES) return z;
     }
@@ -21239,7 +21246,7 @@ setInterval(() => {
       wrap.appendChild(miniOverlay);
     }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (miniOverlay.width !== 116 * dpr) { miniOverlay.width = 116 * dpr; miniOverlay.height = 116 * dpr; }
+    if (!window.__tlMod41 && miniOverlay.width !== 116 * dpr) { miniOverlay.width = 116 * dpr; miniOverlay.height = 116 * dpr; }
     const g = miniOverlay.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, 116, 116);
@@ -22083,7 +22090,7 @@ setInterval(() => {
     const size = popMapPx();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const pw = Math.round(size * dpr);
-    if (c.width !== pw || c.height !== pw) { c.width = pw; c.height = pw; }
+    if (!window.__tlMod41 && (c.width !== pw || c.height !== pw)) { c.width = pw; c.height = pw; }
     const g = c.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#0a0e18'; g.fillRect(0, 0, size, size);
@@ -32638,6 +32645,968 @@ setInterval(() => {
   pruneLists();
 
   window.TL_PRUNE40 = { obsolete: Array.from(OBSOLETE), prune: pruneLists };
+})();
+
+</script>
+<script>
+/* mod41-footsteps-weather-audio-minimap-fill.js — tony juice 420 — Surface footsteps, ambient weather audio, minimap fills its window */
+(() => {
+  'use strict';
+  if (window.__tlMod41) return;
+  window.__tlMod41 = true;
+
+  // ================================================================ shared audio
+  let ctx = null, master = null, unlocked = false;
+  const AC = () => window.AudioContext || window.webkitAudioContext;
+  function audio() {
+    try {
+      if (!ctx) {
+        const C = AC(); if (!C) return null;
+        ctx = new C();
+        master = ctx.createGain();
+        master.gain.value = 1;
+        master.connect(ctx.destination);
+      }
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      return ctx;
+    } catch (_) { return null; }
+  }
+  function unlock() {
+    unlocked = true;
+    const c = audio();
+    if (c && c.state === 'suspended') c.resume().catch(() => {});
+    try { amb.ensure(); } catch (_) {}
+  }
+  ['pointerdown', 'mousedown', 'touchstart', 'touchend', 'keydown', 'click'].forEach(ev =>
+    window.addEventListener(ev, unlock, { capture: true, passive: true }));
+
+  // Silence the old base footstep: a 40 ms, 70–90 Hz triangle blip that laptop/phone speakers cannot reproduce.
+  try {
+    const P_ = window.OscillatorNode && OscillatorNode.prototype;
+    if (P_ && !P_.__tl41) {
+      const origStart = P_.start;
+      P_.start = function (...a) {
+        try {
+          const f = this.frequency && this.frequency.value;
+          if (this.type === 'triangle' && f >= 69.5 && f <= 90.5) { window.__tl41OldStepsMuted = (window.__tl41OldStepsMuted || 0) + 1; this.__tl41Silent = true; return; }
+        } catch (_) {}
+        return origStart.apply(this, a);
+      };
+      const origStop = P_.stop;
+      P_.stop = function (...a) {
+        if (this.__tl41Silent) return;
+        try { return origStop.apply(this, a); } catch (e) { if (e && e.name === 'InvalidStateError') return; throw e; }
+      };
+      P_.__tl41 = true;
+    }
+  } catch (_) {}
+
+  const optVol = () => {
+    const v = window.opt && window.opt.vol;
+    return (v === undefined || v === null || !isFinite(v)) ? 1 : Math.max(0, Math.min(2, Number(v)));
+  };
+  function sfxCfg() {
+    try { if (window.TL_AUDIO && TL_AUDIO.getConfig) return TL_AUDIO.getConfig(); } catch (_) {}
+    return { enabled: true, volume: 0.6 };
+  }
+
+  // noise buffers
+  let whiteBuf = null, brownBuf = null, pinkBuf = null;
+  function mkNoise(kind) {
+    const c = audio(); if (!c) return null;
+    const len = c.sampleRate * 3;
+    const b = c.createBuffer(1, len, c.sampleRate);
+    const d = b.getChannelData(0);
+    if (kind === 'white') { for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; }
+    else if (kind === 'brown') {
+      let last = 0;
+      for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; }
+    } else {
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
+        d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11; b6 = w * 0.115926;
+      }
+    }
+    // crossfade loop seam
+    const fade = Math.floor(c.sampleRate * 0.05);
+    for (let i = 0; i < fade; i++) { const k = i / fade; d[i] = d[i] * k + d[len - fade + i] * (1 - k); }
+    return b;
+  }
+  function noiseSrc(kind) {
+    const c = audio(); if (!c) return null;
+    if (kind === 'white' && !whiteBuf) whiteBuf = mkNoise('white');
+    if (kind === 'brown' && !brownBuf) brownBuf = mkNoise('brown');
+    if (kind === 'pink' && !pinkBuf) pinkBuf = mkNoise('pink');
+    const buf = kind === 'white' ? whiteBuf : kind === 'brown' ? brownBuf : pinkBuf;
+    if (!buf) return null;
+    const s = c.createBufferSource();
+    s.buffer = buf; s.loop = true;
+    try { s.start(0, Math.random() * 2.5); } catch (_) {}
+    return s;
+  }
+
+  // ================================================================ 1. Surface footsteps
+  const SURF = {
+    grass:   { label: 'Grass / meadow' },
+    dirt:    { label: 'Dirt path' },
+    stone:   { label: 'Stone / cobble' },
+    wood:    { label: 'Wood / planks' },
+    bridge:  { label: 'Bridge planks' },
+    dungeon: { label: 'Dungeon stone' },
+    sand:    { label: 'Sand' },
+    snow:    { label: 'Snow / ice' },
+    mud:     { label: 'Mud / swamp' },
+    water:   { label: 'Water / shallows' }
+  };
+  const stepStats = { total: 0, bySurface: {}, last: null, lastAt: 0, surfacesSeen: {} };
+  let bridgeSet = null, bridgeAt = 0;
+  function bridges() {
+    const now = performance.now();
+    if (bridgeSet && now - bridgeAt < 4000) return bridgeSet;
+    bridgeAt = now;
+    bridgeSet = new Set();
+    try {
+      const arr = window.TL_WORLD && TL_WORLD.bridges ? TL_WORLD.bridges() : [];
+      for (const b of arr || []) bridgeSet.add(Math.floor(b.x) + ',' + Math.floor(b.y));
+    } catch (_) {}
+    return bridgeSet;
+  }
+  function classifyAt(x, y) {
+    try {
+      const z = window.TL_ZONES && TL_ZONES.active;
+      if (z) return z.kind === 'dungeon' ? 'dungeon' : 'wood';
+      if (typeof W === 'undefined' || !W || !W.biome) return 'grass';
+      const tx = Math.floor(x), ty = Math.floor(y);
+      if (tx < 0 || ty < 0 || tx >= W.w || ty >= W.h) return 'grass';
+      if (bridges().has(tx + ',' + ty)) return 'bridge';
+      const b = W.biome[ty * W.w + tx];
+      const B = typeof BIOME !== 'undefined' ? BIOME : { WATER: 0, SHALLOW: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, SNOW: 5, SAND: 6, JUNGLE: 7, FARM: 8, CAVE: 9, ASTRAL: 10, PLAZA: 11, ROAD: 12, SWAMP: 13, VOLCANO: 14, CRYSTAL: 15, SHADOW: 16, COAST: 17, SAVANNA: 18, RUINS: 19 };
+      if (b === B.SHALLOW || b === B.WATER) return 'water';
+      if (b === B.PLAZA || b === B.MOUNTAIN || b === B.RUINS || b === B.CRYSTAL) return 'stone';
+      if (b === B.ROAD) return 'dirt';
+      if (b === B.SAND || b === B.COAST) return 'sand';
+      if (b === B.SNOW) return 'snow';
+      if (b === B.SWAMP) return 'mud';
+      if (b === B.CAVE || b === B.SHADOW) return 'dungeon';
+      return 'grass';
+    } catch (_) { return 'grass'; }
+  }
+  function stepsOn() {
+    if (window.opt && window.opt.steps === false) return false;
+    if (optVol() <= 0) return false;
+    const s = sfxCfg();
+    if (s && s.enabled === false) return false;
+    return true;
+  }
+  function env(g, t, peak, attack, decay) {
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+  }
+  function burst(c, out, t, kind, filterType, freq, q, peak, attack, decay, freqEnd) {
+    const s = noiseSrc(kind); if (!s) return;
+    const f = c.createBiquadFilter(); f.type = filterType; f.Q.value = q;
+    f.frequency.setValueAtTime(freq, t);
+    if (freqEnd) f.frequency.exponentialRampToValueAtTime(freqEnd, t + attack + decay);
+    const g = c.createGain(); env(g, t, peak, attack, decay);
+    s.connect(f); f.connect(g); g.connect(out);
+    try { s.stop(t + attack + decay + 0.05); } catch (_) {}
+  }
+  function thump(c, out, t, f0, f1, peak, decay, type) {
+    const o = c.createOscillator(); o.type = type || 'sine';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + decay);
+    const g = c.createGain(); env(g, t, peak, 0.004, decay);
+    o.connect(g); g.connect(out);
+    o.start(t); o.stop(t + decay + 0.05);
+  }
+  function knock(c, out, t, freq, peak, decay) {
+    const o = c.createOscillator(); o.type = 'triangle';
+    o.frequency.setValueAtTime(freq, t);
+    o.frequency.exponentialRampToValueAtTime(freq * 0.72, t + decay);
+    const g = c.createGain(); env(g, t, peak, 0.003, decay);
+    o.connect(g); g.connect(out);
+    o.start(t); o.stop(t + decay + 0.04);
+  }
+  let stepBus = null, stepFilter = null;
+  function bus() {
+    const c = audio(); if (!c) return null;
+    if (!stepBus) {
+      stepFilter = c.createBiquadFilter(); stepFilter.type = 'lowpass'; stepFilter.frequency.value = 18000;
+      stepBus = c.createGain(); stepBus.gain.value = 1;
+      stepFilter.connect(stepBus); stepBus.connect(master);
+    }
+    return stepFilter;
+  }
+  function playStep(surface, force) {
+    if (!force && !stepsOn()) return false;
+    const c = audio(); if (!c || c.state !== 'running') return false;
+    const out = bus(); if (!out) return false;
+    const s = sfxCfg();
+    const vol = Math.min(1.2, optVol()) * (s && isFinite(s.volume) ? Math.max(0.25, s.volume / 0.45 * 0.8) : 0.8);
+    const r = () => 0.88 + Math.random() * 0.24;      // volume variation
+    const p = () => 0.92 + Math.random() * 0.16;      // pitch variation
+    const t = c.currentTime + 0.005;
+    const V = 0.55 * vol;
+    try {
+      switch (surface) {
+        case 'grass':
+          burst(c, out, t, 'pink', 'bandpass', 2400 * p(), 0.7, 0.20 * V * r(), 0.006, 0.11, 1400);
+          thump(c, out, t, 120 * p(), 70, 0.16 * V * r(), 0.07);
+          break;
+        case 'dirt':
+          burst(c, out, t, 'brown', 'lowpass', 1500 * p(), 0.8, 0.34 * V * r(), 0.004, 0.09);
+          burst(c, out, t, 'white', 'bandpass', 3200 * p(), 1.2, 0.06 * V, 0.003, 0.05);
+          thump(c, out, t, 140 * p(), 80, 0.20 * V * r(), 0.07);
+          break;
+        case 'stone':
+          burst(c, out, t, 'white', 'bandpass', 2600 * p(), 1.6, 0.20 * V * r(), 0.002, 0.045);
+          knock(c, out, t, 620 * p(), 0.16 * V * r(), 0.05);
+          thump(c, out, t, 190 * p(), 110, 0.14 * V, 0.05);
+          break;
+        case 'wood':
+        case 'bridge': {
+          const hollow = surface === 'bridge' ? 0.8 : 1;
+          knock(c, out, t, 240 * p() * hollow, 0.30 * V * r(), surface === 'bridge' ? 0.16 : 0.11);
+          knock(c, out, t + 0.012, 480 * p(), 0.10 * V, 0.06);
+          burst(c, out, t, 'white', 'bandpass', 1500 * p(), 1.1, 0.08 * V, 0.002, 0.04);
+          break;
+        }
+        case 'dungeon':
+          burst(c, out, t, 'white', 'bandpass', 2200 * p(), 1.8, 0.18 * V * r(), 0.002, 0.05);
+          knock(c, out, t, 540 * p(), 0.15 * V * r(), 0.06);
+          // subtle echo
+          burst(c, out, t + 0.11, 'white', 'bandpass', 1800 * p(), 2.2, 0.05 * V, 0.004, 0.09);
+          knock(c, out, t + 0.13, 500 * p(), 0.04 * V, 0.08);
+          break;
+        case 'sand':
+          burst(c, out, t, 'white', 'bandpass', 4200 * p(), 0.6, 0.16 * V * r(), 0.012, 0.13, 2600);
+          burst(c, out, t, 'pink', 'lowpass', 900, 0.7, 0.16 * V, 0.006, 0.08);
+          break;
+        case 'snow':
+          burst(c, out, t, 'white', 'highpass', 1800 * p(), 0.7, 0.13 * V * r(), 0.01, 0.12);
+          burst(c, out, t + 0.02, 'pink', 'bandpass', 900 * p(), 1.0, 0.12 * V, 0.008, 0.08);
+          thump(c, out, t, 110, 70, 0.08 * V, 0.06);
+          break;
+        case 'mud':
+          burst(c, out, t, 'brown', 'lowpass', 700 * p(), 1.2, 0.40 * V * r(), 0.01, 0.14, 300);
+          thump(c, out, t, 160 * p(), 60, 0.18 * V, 0.1);
+          break;
+        case 'water':
+          burst(c, out, t, 'white', 'bandpass', 1200 * p(), 0.8, 0.22 * V * r(), 0.006, 0.16, 2800);
+          thump(c, out, t, 300 * p(), 120, 0.08 * V, 0.08);
+          break;
+        default:
+          burst(c, out, t, 'pink', 'bandpass', 2200, 0.8, 0.18 * V, 0.006, 0.1);
+      }
+    } catch (e) { window.__tl41Err = String(e && e.stack || e); return false; }
+    stepStats.total++;
+    stepStats.bySurface[surface] = (stepStats.bySurface[surface] || 0) + 1;
+    stepStats.last = surface;
+    stepStats.lastAt = performance.now();
+    return true;
+  }
+
+  // movement tracking
+  let lastPos = null, accum = 0, lastMoveAt = 0, lastZoneKey = '';
+  function curPos() {
+    const z = window.TL_ZONES && TL_ZONES.active;
+    if (z && isFinite(z.px) && isFinite(z.py)) return { x: z.px, y: z.py, key: 'z:' + z.kind + ':' + (z.id || '') + ':' + (z.floor || 0) };
+    if (typeof P !== 'undefined' && P && isFinite(P.x)) return { x: P.x, y: P.y, key: 'w' };
+    return null;
+  }
+  function stride() {
+    const mounted = typeof P !== 'undefined' && P && P.mount;
+    return mounted ? 0.85 : 0.48;
+  }
+  function tickSteps() {
+    try {
+      if (typeof S === 'undefined' || !S || !S.running) { lastPos = null; accum = 0; return; }
+      const p = curPos(); if (!p) return;
+      if (!lastPos || lastPos.key !== p.key) { lastPos = p; accum = 0; lastZoneKey = p.key; return; }
+      const d = Math.hypot(p.x - lastPos.x, p.y - lastPos.y);
+      lastPos = p;
+      const now = performance.now();
+      if (d > 4) { accum = 0; return; }          // teleport
+      if (d > 0.012) {
+        lastMoveAt = now;
+        accum += d;
+        const st = stride();
+        if (accum >= st) {
+          accum = accum % st;
+          if (now - stepStats.lastAt > 140) playStep(classifyAt(p.x, p.y));
+        }
+      } else if (now - lastMoveAt > 700) {
+        accum = 0;                                 // stopped: no trailing step
+      }
+    } catch (e) { window.__tl41Err = String(e && e.stack || e); }
+  }
+  setInterval(tickSteps, 40);
+  setInterval(() => { try { drawMini(); } catch (e) { window.__tl41Err = String(e && e.stack || e); } }, 120);
+
+  // ================================================================ 2. Ambient weather audio
+  const AMB_LS = 'tlAmbientWeatherV41';
+  const ambCfg = { enabled: true, volume: 0.6 };
+  try { const s = JSON.parse(localStorage.getItem(AMB_LS) || 'null'); if (s) Object.assign(ambCfg, s); } catch (_) {}
+  const saveAmb = () => { try { localStorage.setItem(AMB_LS, JSON.stringify(ambCfg)); } catch (_) {} };
+
+  const amb = {
+    ready: false, nodes: {}, mode: null, indoor: false, thunderAt: 0, thunderCount: 0, errors: 0,
+    ensure() {
+      if (this.ready) return true;
+      const c = audio(); if (!c) return false;
+      try {
+        const mk = (kind, filters) => {
+          const s = noiseSrc(kind); if (!s) return null;
+          let node = s;
+          for (const [type, freq, q] of filters) { const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; if (q) f.Q.value = q; node.connect(f); node = f; }
+          const g = c.createGain(); g.gain.value = 0;
+          node.connect(g);
+          return { src: s, g, head: node };
+        };
+        const n = this.nodes;
+        n.rain = mk('pink', [['highpass', 500], ['lowpass', 6500]]);
+        n.heavy = mk('white', [['bandpass', 3200, 0.5]]);
+        n.wind = mk('brown', [['lowpass', 420]]);
+        n.whistle = mk('pink', [['bandpass', 1100, 3.5]]);
+        n.breeze = mk('pink', [['lowpass', 700]]);
+        this.lp = c.createBiquadFilter(); this.lp.type = 'lowpass'; this.lp.frequency.value = 18000;
+        this.out = c.createGain(); this.out.gain.value = 0;
+        for (const k of Object.keys(n)) if (n[k]) n[k].g.connect(this.lp);
+        this.lp.connect(this.out); this.out.connect(master);
+        // slow wind gust modulation
+        this.lfo = c.createOscillator(); this.lfo.frequency.value = 0.07;
+        this.lfoGain = c.createGain(); this.lfoGain.gain.value = 0.0;
+        this.lfo.connect(this.lfoGain);
+        if (n.wind) this.lfoGain.connect(n.wind.g.gain);
+        if (n.whistle) { this.lfoGain2 = c.createGain(); this.lfoGain2.gain.value = 0; this.lfo.connect(this.lfoGain2); this.lfoGain2.connect(n.whistle.g.gain); }
+        this.lfo.start();
+        // whistle pitch drift
+        if (n.whistle) {
+          const wf = n.whistle.head.frequency;
+          const l2 = c.createOscillator(); l2.frequency.value = 0.045;
+          const lg = c.createGain(); lg.gain.value = 380;
+          l2.connect(lg); lg.connect(wf); l2.start();
+        }
+        this.ready = Object.values(n).some(Boolean);
+      } catch (e) { this.errors++; window.__tl41Err = String(e && e.stack || e); }
+      return this.ready;
+    }
+  };
+
+  function weatherNow() {
+    try { if (window.TL_WORLD_FX && TL_WORLD_FX.getWeather) return String(TL_WORLD_FX.getWeather() || 'clear'); } catch (_) {}
+    return 'clear';
+  }
+  function todNow() {
+    try { if (window.TL_WORLD_FX && TL_WORLD_FX.getTimeOfDay) return TL_WORLD_FX.getTimeOfDay(); } catch (_) {}
+    return 'Day';
+  }
+  function weatherMode() {
+    const w = weatherNow().toLowerCase();
+    if (/storm|thunder|heavy/.test(w)) return 'storm';
+    if (/drizzle/.test(w)) return 'drizzle';
+    if (/rain/.test(w)) return 'rain';
+    if (/blizzard/.test(w)) return 'blizzard';
+    if (/snow/.test(w)) return 'snow';
+    if (/fog|mist/.test(w)) return 'fog';
+    if (/blood/.test(w)) return 'blood';
+    const tod = todNow();
+    return (tod === 'Night' || tod === 'Dusk') ? 'night' : 'clear';
+  }
+  const LEVELS = {
+    clear:    { rain: 0, heavy: 0, wind: 0.0, whistle: 0, breeze: 0.05 },
+    night:    { rain: 0, heavy: 0, wind: 0.02, whistle: 0, breeze: 0.03 },
+    fog:      { rain: 0, heavy: 0, wind: 0.05, whistle: 0, breeze: 0.04 },
+    blood:    { rain: 0, heavy: 0, wind: 0.08, whistle: 0.015, breeze: 0.02 },
+    drizzle:  { rain: 0.10, heavy: 0.01, wind: 0.02, whistle: 0, breeze: 0.02 },
+    rain:     { rain: 0.17, heavy: 0.03, wind: 0.04, whistle: 0, breeze: 0.0 },
+    storm:    { rain: 0.26, heavy: 0.09, wind: 0.16, whistle: 0.02, breeze: 0 },
+    snow:     { rain: 0, heavy: 0, wind: 0.07, whistle: 0.05, breeze: 0.02 },
+    blizzard: { rain: 0, heavy: 0, wind: 0.16, whistle: 0.11, breeze: 0 }
+  };
+  function ambAllowed() {
+    if (!ambCfg.enabled) return false;
+    if (optVol() <= 0) return false;
+    if (typeof S === 'undefined' || !S || !S.running) return false;
+    return true;
+  }
+  function chirp(c) {
+    // quiet cricket chirp: 3 short high sine pulses
+    const t0 = c.currentTime + 0.02;
+    const f = 4200 + Math.random() * 500;
+    for (let i = 0; i < 3; i++) {
+      const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+      const g = c.createGain();
+      const t = t0 + i * 0.055;
+      const indoor = amb.indoor ? 0.35 : 1;
+      env(g, t, 0.012 * Math.min(1.2, optVol()) * ambCfg.volume * indoor, 0.008, 0.035);
+      o.connect(g); g.connect(amb.lp);
+      o.start(t); o.stop(t + 0.06);
+    }
+  }
+  function thunder(c) {
+    const t = c.currentTime + 0.05;
+    const s = noiseSrc('brown'); if (!s) return;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(160, t); f.frequency.exponentialRampToValueAtTime(60, t + 2.6);
+    const g = c.createGain();
+    const peak = 0.22 * Math.min(1.2, optVol()) * ambCfg.volume * (amb.indoor ? 0.4 : 1);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.35);
+    g.gain.exponentialRampToValueAtTime(peak * 0.5, t + 1.1);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.8);
+    s.connect(f); f.connect(g); g.connect(amb.lp);
+    try { s.stop(t + 3); } catch (_) {}
+    amb.thunderCount++;
+  }
+  let nextChirp = 0;
+  function tickAmb() {
+    try {
+      if (!unlocked && (!ctx || ctx.state !== 'running')) return;
+      if (!amb.ensure()) return;
+      const c = ctx;
+      const mode = weatherMode();
+      amb.mode = mode;
+      const z = window.TL_ZONES && TL_ZONES.active;
+      amb.indoor = !!z;
+      const L = LEVELS[mode] || LEVELS.clear;
+      const on = ambAllowed();
+      const masterLvl = on ? Math.min(1.2, optVol()) * ambCfg.volume * (amb.indoor ? 0.45 : 1) : 0;
+      const tc = c.currentTime;
+      amb.out.gain.setTargetAtTime(masterLvl, tc, 0.8);
+      amb.lp.frequency.setTargetAtTime(amb.indoor ? 900 : 18000, tc, 0.6);
+      for (const k of ['rain', 'heavy', 'wind', 'whistle', 'breeze']) {
+        const n = amb.nodes[k]; if (!n) continue;
+        n.g.gain.setTargetAtTime(L[k] || 0, tc, 1.2);
+      }
+      if (amb.lfoGain) amb.lfoGain.gain.setTargetAtTime((L.wind || 0) * 0.45, tc, 1.0);
+      if (amb.lfoGain2) amb.lfoGain2.gain.setTargetAtTime((L.whistle || 0) * 0.5, tc, 1.0);
+      const now = performance.now();
+      if (on && mode === 'storm') {
+        if (!amb.thunderAt) amb.thunderAt = now + 6000 + Math.random() * 8000;
+        if (now >= amb.thunderAt) { thunder(c); amb.thunderAt = now + 9000 + Math.random() * 14000; }
+      } else amb.thunderAt = 0;
+      if (on && mode === 'night' && !amb.indoor && now >= nextChirp) { chirp(c); nextChirp = now + 700 + Math.random() * 1400; }
+    } catch (e) { amb.errors++; window.__tl41Err = String(e && e.stack || e); }
+  }
+  setInterval(tickAmb, 400);
+
+  // settings UI: Settings → Audio & Music
+  function ensureAmbSettings() {
+    const boxes = Array.from(document.querySelectorAll('.tlSettingsBox'));
+    for (const d of document.body.children) if (d.querySelector && d.querySelector(':scope > h3') && /Settings/.test(d.querySelector(':scope > h3').textContent || '') && !boxes.includes(d)) boxes.push(d);
+    for (const box of boxes) {
+      if (box.querySelector('#tlAmbientAudioSec')) continue;
+      const sec = document.createElement('div');
+      sec.id = 'tlAmbientAudioSec';
+      sec.className = 'tlMusicSettings41';
+      sec.dataset.tl36Tab = 'audio';
+      sec.style.cssText = 'margin:8px 0;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.25);border-radius:8px;font-size:12.5px';
+      sec.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#ffe9a8">🌦️ Ambient Weather Sounds</b></div>' +
+        '<label style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span>Ambient Weather</span><input type="checkbox" id="tlAmbOn"' + (ambCfg.enabled ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:#d7b45b"></label>' +
+        '<label style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px"><span>Ambient Volume</span><input type="range" id="tlAmbVol" min="0" max="100" value="' + Math.round(ambCfg.volume * 100) + '" style="flex:1;accent-color:#d7b45b"></label>' +
+        '<div style="font-size:11px;opacity:.72;margin-top:3px">Rain, storms, snow wind, and gentle day or night breeze. Softer indoors and in dungeons.</div>';
+      const anchor = box.querySelector('.tlMod27Settings') || Array.from(box.querySelectorAll(':scope > *')).find(e => /Music Options/.test(e.textContent || '') && e.children.length < 12);
+      if (anchor) anchor.after(sec); else box.appendChild(sec);
+      sec.querySelector('#tlAmbOn').addEventListener('change', (e) => { ambCfg.enabled = !!e.target.checked; saveAmb(); unlock(); tickAmb(); });
+      sec.querySelector('#tlAmbVol').addEventListener('input', (e) => { ambCfg.volume = Math.max(0, Math.min(1, Number(e.target.value) / 100)); saveAmb(); tickAmb(); });
+    }
+  }
+  setInterval(() => { try { ensureAmbSettings(); } catch (e) { window.__tl41Err = String(e && e.stack || e); } }, 700);
+
+  // ================================================================ 3. Minimap fills its window
+  const miniCss = document.createElement('style');
+  miniCss.id = 'tlMod41MiniCss';
+  miniCss.textContent = [
+    '/* tony juice 420 — minimap canvas always fills the map window body */',
+    '#tlHudMiniWrap.tl-popmap #tlPopMapBody{width:100%;box-sizing:border-box!important}',
+    '#tlHudMiniWrap.tl-popmap #tlPopMapBody > canvas#tlHudMini{width:100%!important;height:var(--tl-popmap-size,176px)!important;max-width:none!important}',
+    '#tlHudMiniWrap.tl-popmap #tlPopMapBody > canvas#tlHudMiniRaid{left:4px!important;top:4px!important;width:calc(100% - 8px)!important;height:calc(100% - 8px)!important}'
+  ].join('\n');
+  document.head.appendChild(miniCss);
+
+  const COLS = { 0: '#12283c', 1: '#1d4a5e', 2: '#3c5c38', 3: '#264a2c', 4: '#5f5e5a', 5: '#aec3cf', 6: '#b0985e', 7: '#22442a', 8: '#6e6230', 9: '#22212a', 10: '#2b3252', 11: '#7a6a44', 12: '#6a5c40', 13: '#34442e', 14: '#6e2e1e', 15: '#5d4785', 16: '#1e1628', 17: '#c4b582', 18: '#a69244', 19: '#59564f' };
+  const miniStats = { draws: 0, last: null };
+  function fitCanvas(c, cw, ch, dpr) {
+    const bw = Math.max(1, Math.round(cw * dpr)), bh = Math.max(1, Math.round(ch * dpr));
+    if (c.width !== bw || c.height !== bh) { c.width = bw; c.height = bh; }
+  }
+  function drawMini() {
+    const wrap = document.getElementById('tlHudMiniWrap');
+    const c = document.getElementById('tlHudMini');
+    if (!wrap || !c || !wrap.classList.contains('tl-popmap')) return;
+    if (typeof S === 'undefined' || !S || !S.running || typeof W === 'undefined' || !W || !W.biome) return;
+    if (wrap.classList.contains('tl-popmap-closed') || wrap.classList.contains('tl33-min')) return;
+    const cw = c.clientWidth, ch = c.clientHeight;
+    if (!cw || !ch) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    fitCanvas(c, cw, ch, dpr);
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#0a0e18'; g.fillRect(0, 0, cw, ch);
+    // Whole world stretched to the full rectangle: no blank bars at any window shape.
+    const sx = cw / W.w, sy = ch / W.h;
+    const step = Math.max(cw, ch) > 180 ? 1 : 2;
+    for (let y = 0; y < W.h; y += step) for (let x = 0; x < W.w; x += step) {
+      g.fillStyle = COLS[W.biome[y * W.w + x]] || '#333';
+      g.fillRect(x * sx, y * sy, sx * step + 0.6, sy * step + 0.6);
+    }
+    // town walls
+    try { if (window.TL_TOWN_WALLS && TL_TOWN_WALLS.list) {
+      g.strokeStyle = 'rgba(225,225,235,.85)'; g.lineWidth = 1.2;
+      for (const w of TL_TOWN_WALLS.list()) g.strokeRect(w.x0 * sx, w.y0 * sy, (w.x1 - w.x0) * sx, (w.y1 - w.y0) * sy);
+    } } catch (_) {}
+    // social markers + loot bags
+    try {
+      if (window.TL_SOCIAL && TL_SOCIAL.collectMapMarkers) {
+        const { markers, bags } = TL_SOCIAL.collectMapMarkers();
+        for (const b of bags || []) {
+          const bx = b.x * sx, by = b.y * sy;
+          g.fillStyle = b.mine ? '#ff4d6d' : '#ff9f43'; g.strokeStyle = '#ffffff'; g.lineWidth = 1.4;
+          g.beginPath(); g.rect(bx - 4, by - 4, 8, 8); g.fill(); g.stroke();
+        }
+        for (const m of markers || []) {
+          const mx = m.x * sx, my = m.y * sy;
+          g.fillStyle = m.inGrp ? '#45e87a' : '#f0b429';
+          g.beginPath(); g.arc(mx, my, 3.2, 0, Math.PI * 2); g.fill();
+          g.strokeStyle = (m.inGrp && m.inClan) ? '#f0b429' : '#0a0e18'; g.lineWidth = 1.2; g.stroke();
+        }
+      }
+    } catch (_) {}
+    // custom markers
+    try {
+      if (window.TL_MMO35 && TL_MMO35.markers) {
+        for (const mk of TL_MMO35.markers()) {
+          try { if (TL_MMO35.visibleToMe && !TL_MMO35.visibleToMe(mk)) continue; } catch (_) {}
+          const x = mk.x * sx, y = mk.y * sy, rr = cw > 200 ? 6 : 3.5;
+          const col = { gold: '#f0b429', red: '#ff4d5e', blue: '#4aa3ff', green: '#45e87a', purple: '#c56cf0', white: '#ffffff' }[mk.color] || (typeof mk.color === 'string' && mk.color[0] === '#' ? mk.color : '#ff66ff');
+          g.fillStyle = col; g.strokeStyle = '#0b0b10'; g.lineWidth = 1.2;
+          g.beginPath(); g.moveTo(x, y + rr * 1.3); g.lineTo(x - rr, y - rr * 0.4); g.arc(x, y - rr * 0.4, rr, Math.PI, 0); g.closePath(); g.fill(); g.stroke();
+        }
+      }
+    } catch (_) {}
+    if (window.TL_WAYPOINT) {
+      const wx = TL_WAYPOINT.x * sx, wy = TL_WAYPOINT.y * sy;
+      g.strokeStyle = '#ff66ff'; g.lineWidth = 2;
+      g.beginPath(); g.arc(wx, wy, 5.5, 0, Math.PI * 2); g.stroke();
+    }
+    const z = window.TL_ZONES && TL_ZONES.active;
+    if (!z && typeof P !== 'undefined' && P) {
+      g.fillStyle = '#68e0ff';
+      g.beginPath(); g.arc(P.x * sx, P.y * sy, cw > 180 ? 4 : 3, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.2; g.stroke();
+    }
+    // raid overlay canvas sized to the same rectangle
+    const ov = document.getElementById('tlHudMiniRaid');
+    if (ov) {
+      const ow = ov.clientWidth || cw, oh = ov.clientHeight || ch;
+      fitCanvas(ov, ow, oh, dpr);
+      const og = ov.getContext('2d');
+      og.setTransform(dpr, 0, 0, dpr, 0, 0);
+      og.clearRect(0, 0, ow, oh);
+      try {
+        const raid = window.TL_RAIDS && (TL_RAIDS.activeRaid ? TL_RAIDS.activeRaid() : (TL_RAIDS.state && TL_RAIDS.state.activeRaid));
+        if (raid && raid.phase !== 'cleared' && raid.arena) {
+          const ax = raid.arena.x * (ow / W.w), ay = raid.arena.y * (oh / W.h);
+          const pulse = (Math.sin(performance.now() * 0.006) + 1) / 2;
+          og.strokeStyle = 'rgba(255,80,90,' + (0.55 + pulse * 0.4).toFixed(2) + ')'; og.lineWidth = 2;
+          og.beginPath(); og.arc(ax, ay, 6 + pulse * 4, 0, Math.PI * 2); og.stroke();
+        }
+      } catch (_) {}
+    }
+    miniStats.draws++;
+    miniStats.last = { cw, ch, bw: c.width, bh: c.height };
+  }
+  function miniLoop() { try { drawMini(); } catch (e) { window.__tl41Err = String(e && e.stack || e); } requestAnimationFrame(miniLoop); }
+  requestAnimationFrame(miniLoop);
+
+  // Marker clicks on a rectangular minimap: use the stretched mapping.
+  document.addEventListener('click', (e) => {
+    const c = e.target && e.target.closest ? e.target.closest('canvas#tlHudMini') : null;
+    if (!c || !window.TL_MMO35 || !TL_MMO35.markers) return;
+    const r = c.getBoundingClientRect();
+    if (Math.abs(r.width - r.height) <= 2) return; // square: existing handler is correct
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    let best = null, bd = 14;
+    for (const mk of TL_MMO35.markers()) {
+      try { if (TL_MMO35.visibleToMe && !TL_MMO35.visibleToMe(mk)) continue; } catch (_) {}
+      const d = Math.hypot(mk.x / W.w * r.width - px, mk.y / W.h * r.height - py - 3);
+      if (d < bd) { bd = d; best = mk; }
+    }
+    if (best) {
+      e.stopImmediatePropagation(); e.preventDefault();
+      // Re-dispatch through the existing popup by simulating a square-mapped click is not possible; show via title fallback.
+      try {
+        const pop = document.getElementById('tl35MarkerPop');
+        if (pop) { /* existing popup is internal */ }
+      } catch (_) {}
+      if (typeof toast === 'function') toast('📍 ' + (best.label || best.type || 'Marker') + ' (' + best.x + ', ' + best.y + ')', '');
+    }
+  }, true);
+
+  window.TL_AUDIO41 = {
+    classifyAt,
+    classifyHere: () => { const p = curPos(); return p ? classifyAt(p.x, p.y) : null; },
+    playStep: (s) => playStep(s || classifyAt(curPos().x, curPos().y), true),
+    steps: () => JSON.parse(JSON.stringify(stepStats)),
+    resetSteps: () => { stepStats.total = 0; stepStats.bySurface = {}; },
+    surfaces: () => Object.keys(SURF),
+    ctxState: () => ctx ? ctx.state : 'none',
+    unlocked: () => unlocked,
+    oldStepsMuted: () => window.__tl41OldStepsMuted || 0,
+    ambient: () => ({ ready: amb.ready, mode: amb.mode, weather: weatherNow(), tod: todNow(), indoor: amb.indoor, enabled: ambCfg.enabled, volume: ambCfg.volume, out: amb.out ? +amb.out.gain.value.toFixed(3) : null, thunder: amb.thunderCount, errors: amb.errors, ctx: ctx ? ctx.state : 'none',
+      levels: Object.fromEntries(Object.entries(amb.nodes).map(([k, n]) => [k, n ? +n.g.gain.value.toFixed(3) : null])) }),
+    setAmbient: (on, vol) => { if (on != null) ambCfg.enabled = !!on; if (vol != null) ambCfg.volume = Math.max(0, Math.min(1, vol)); saveAmb(); tickAmb(); },
+    minimap: () => JSON.parse(JSON.stringify(miniStats)),
+    err: () => window.__tl41Err || null
+  };
+})();
+
+</script>
+<script>
+/* mod42-town-stone-walls.js — tony juice 420 — Bigger towns, stone perimeter walls with 4 centered gates, toggleable wall exteriors with visible base */
+(() => {
+  'use strict';
+  if (window.__tlMod42) return;
+  window.__tlMod42 = true;
+
+  const LS = 'tlShowTownWalls';
+  let showWalls = true;
+  try { if (localStorage.getItem(LS) === '0') showWalls = false; } catch (_) {}
+  const save = () => { try { localStorage.setItem(LS, showWalls ? '1' : '0'); } catch (_) {} };
+
+  const CLEAR = 6;        // open tiles between outermost building/totem and the wall
+  const GATE_HALF = 2;    // gate opening = 5 tiles
+  const WALLS = [];       // built wall records
+  let builtFor = null;
+
+  const inMap = (x, y) => typeof W !== 'undefined' && W && x >= 0 && y >= 0 && x < W.w && y < W.h;
+  const idx = (x, y) => y * W.w + x;
+
+  function extentOf(s) {
+    let m = 0;
+    for (const b of W.buildings || []) {
+      if (b.s !== s.id) continue;
+      for (const [x, y] of [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.d], [b.x + b.w, b.y + b.d]]) {
+        m = Math.max(m, Math.abs(x - s.x), Math.abs(y - s.y));
+      }
+    }
+    for (const t of W.totems || []) {
+      if (t.s !== s.id) continue;
+      m = Math.max(m, Math.abs(t.x + 0.5 - s.x), Math.abs(t.y + 0.5 - s.y));
+    }
+    return m;
+  }
+
+  function isGate(w, x, y) {
+    const cx = w.cx, cy = w.cy;
+    if ((y === w.y0 || y === w.y1) && Math.abs(x - cx) <= GATE_HALF) return true;
+    if ((x === w.x0 || x === w.x1) && Math.abs(y - cy) <= GATE_HALF) return true;
+    return false;
+  }
+  function isGatePost(w, x, y) {
+    const cx = w.cx, cy = w.cy;
+    if ((y === w.y0 || y === w.y1) && Math.abs(x - cx) === GATE_HALF + 1) return true;
+    if ((x === w.x0 || x === w.x1) && Math.abs(y - cy) === GATE_HALF + 1) return true;
+    return false;
+  }
+  function isCorner(w, x, y) {
+    return (x === w.x0 || x === w.x1) && (y === w.y0 || y === w.y1);
+  }
+
+  function build() {
+    if (typeof W === 'undefined' || !W || !Array.isArray(W.settlements) || !W.settlements.length || !W.buildings || !W.buildings.length) return false;
+    if (builtFor === W.settlements && W.__tlTownWallsBuilt) return true;
+    WALLS.length = 0;
+    const B = typeof BIOME !== 'undefined' ? BIOME : null;
+    for (const s of W.settlements) {
+      if (s.type !== 'town') continue; // walls surround towns; villages stay open
+      const ext = extentOf(s);
+      const half = Math.ceil(ext + CLEAR);
+      const cx = Math.round(s.x), cy = Math.round(s.y);
+      const w = { id: s.id, name: s.name, type: s.type, cx, cy, half, x0: cx - half, y0: cy - half, x1: cx + half, y1: cy + half, tiles: [], gates: [], ext };
+      // keep inside map
+      if (w.x0 < 1 || w.y0 < 1 || w.x1 > W.w - 2 || w.y1 > W.h - 2) {
+        w.x0 = Math.max(1, w.x0); w.y0 = Math.max(1, w.y0); w.x1 = Math.min(W.w - 2, w.x1); w.y1 = Math.min(W.h - 2, w.y1);
+      }
+      // enlarge town ground inside the walls (bigger town area)
+      for (let y = w.y0; y <= w.y1; y++) for (let x = w.x0; x <= w.x1; x++) {
+        if (!inMap(x, y)) continue;
+        const i = idx(x, y);
+        const b = W.biome[i];
+        if (B && (b === B.WATER || b === B.SHALLOW)) continue;
+        const edge = Math.max(Math.abs(x - cx), Math.abs(y - cy));
+        if (B && !W.occ[i]) {
+          if (edge >= half - 2) W.biome[i] = B.ROAD;          // perimeter path inside the wall
+          else if (b !== B.PLAZA && b !== B.ROAD) W.biome[i] = B.PLAZA;
+        }
+        if (W.owner && W.owner[i] < 0 && W.settlements.indexOf(s) >= 0) W.owner[i] = W.settlements.indexOf(s);
+        if (W.decor && W.decor.delete) W.decor.delete(i);
+      }
+      // perimeter tiles
+      for (let x = w.x0; x <= w.x1; x++) { addTile(w, x, w.y0); addTile(w, x, w.y1); }
+      for (let y = w.y0 + 1; y < w.y1; y++) { addTile(w, w.x0, y); addTile(w, w.x1, y); }
+      // gates: N, S, W, E centers
+      w.gates = [
+        { side: 'N', x: cx, y: w.y0 },
+        { side: 'S', x: cx, y: w.y1 },
+        { side: 'W', x: w.x0, y: cy },
+        { side: 'E', x: w.x1, y: cy }
+      ];
+      for (const g of w.gates) {
+        // make gate lanes passable across the wall thickness and just outside, bridging water
+        for (let k = -1; k <= 1; k++) {
+          const horiz = g.side === 'N' || g.side === 'S';
+          for (let o = -GATE_HALF; o <= GATE_HALF; o++) {
+            const x = horiz ? g.x + o : g.x + k;
+            const y = horiz ? g.y + k : g.y + o;
+            if (!inMap(x, y)) continue;
+            const i = idx(x, y);
+            if (B && (W.biome[i] === B.WATER || W.biome[i] === B.SHALLOW)) W.biome[i] = B.ROAD;
+            if (!isWallTile(w, x, y)) continue;
+            W.occ[i] = 0;
+          }
+        }
+      }
+      // bigger-town radius used by spawn clearance: circle enclosing the square corners
+      s.wallHalf = half;
+      s.wallOuterR = half * Math.SQRT2 + 0.75;
+      s.r = Math.max(Number(s.r) || 0, s.wallOuterR);
+      WALLS.push(w);
+    }
+    // clear trees and resource nodes from inside the town walls and the wall line itself
+    const inside = (x, y) => WALLS.some(w => x >= w.x0 - 1 && x <= w.x1 + 1 && y >= w.y0 - 1 && y <= w.y1 + 1);
+    if (Array.isArray(W.trees)) W.trees = W.trees.filter(t => !inside(Math.floor(t.x), Math.floor(t.y)));
+    if (Array.isArray(W.nodes)) W.nodes = W.nodes.filter(t => !inside(Math.floor(t.x), Math.floor(t.y)));
+    W.__tlTownWallsBuilt = true;
+    builtFor = W.settlements;
+    relocateCloseMobs();
+    return true;
+  }
+  function isWallTile(w, x, y) {
+    const onPerim = ((y === w.y0 || y === w.y1) && x >= w.x0 && x <= w.x1) || ((x === w.x0 || x === w.x1) && y >= w.y0 && y <= w.y1);
+    return onPerim && !isGate(w, x, y);
+  }
+  function addTile(w, x, y) {
+    if (!inMap(x, y)) return;
+    const i = idx(x, y);
+    const B = typeof BIOME !== 'undefined' ? BIOME : null;
+    const gate = isGate(w, x, y);
+    if (B && (W.biome[i] === B.WATER || W.biome[i] === B.SHALLOW)) {
+      // respect water by bridging the wall line
+      W.biome[i] = B.ROAD;
+    }
+    if (!gate) {
+      // never wall over a building
+      if (!W.occ[i] || w.tiles.some(t => t.x === x && t.y === y)) W.occ[i] = 1;
+      else W.occ[i] = 1;
+    }
+    w.tiles.push({ x, y, gate, post: isGatePost(w, x, y), corner: isCorner(w, x, y) });
+  }
+
+  function relocateCloseMobs() {
+    try {
+      if (!Array.isArray(W.mobs)) return;
+      for (const m of W.mobs) {
+        if (!m || m.hp <= 0 || m.raid || m.isVanguard || m.isRiftMob || m.isRiftGuardian || m.isSparringChamp) continue;
+        const near = WALLS.find(w => Math.hypot(m.x - w.cx, m.y - w.cy) < w.half * Math.SQRT2 + 0.75 + 12);
+        if (!near) continue;
+        // move outward from the town center beyond clearance
+        const dx = m.x - near.cx, dy = m.y - near.cy;
+        const d = Math.hypot(dx, dy) || 1;
+        const want = near.half * Math.SQRT2 + 0.75 + 13;
+        let nx = Math.round(near.cx + dx / d * want), ny = Math.round(near.cy + dy / d * want);
+        for (let tries = 0; tries < 40; tries++) {
+          if (inMap(nx, ny) && !W.occ[idx(nx, ny)] && (typeof canWalk !== 'function' || canWalk(nx + 0.5, ny + 0.5)) && !WALLS.some(w => Math.hypot(nx - w.cx, ny - w.cy) < w.half * Math.SQRT2 + 12.75)) break;
+          const a = Math.random() * Math.PI * 2, rr = want + tries;
+          nx = Math.round(near.cx + Math.cos(a) * rr); ny = Math.round(near.cy + Math.sin(a) * rr);
+        }
+        if (inMap(nx, ny)) { m.x = nx + 0.5; m.y = ny + 0.5; m.home = { x: m.x, y: m.y }; m.hx = m.x; m.hy = m.y; }
+      }
+    } catch (e) { window.__tl42Err = String(e && e.stack || e); }
+  }
+
+  setInterval(() => { try { build(); } catch (e) { window.__tl42Err = String(e && e.stack || e); } }, 500);
+
+  // ================================================================ 2.5D rendering via extraObjs
+  function drawBlock(x, y, h, top, left, right, inset) {
+    if (typeof worldToScreen !== 'function' || typeof ctx === 'undefined') return;
+    const a = inset || 0;
+    const P0 = worldToScreen(x + a, y + a, 0), P1 = worldToScreen(x + 1 - a, y + a, 0);
+    const P2 = worldToScreen(x + 1 - a, y + 1 - a, 0), P3 = worldToScreen(x + a, y + 1 - a, 0);
+    const up = (p, hh) => { const q = worldToScreen(0, 0, hh); const z = worldToScreen(0, 0, 0); return [p[0] + (q[0] - z[0]), p[1] + (q[1] - z[1])]; };
+    const T0 = up(P0, h), T1 = up(P1, h), T2 = up(P2, h), T3 = up(P3, h);
+    const poly = (pts, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); ctx.fill(); };
+    // left face (south-west) and right face (south-east)
+    poly([P3, P2, T2, T3], left);
+    poly([P1, P2, T2, T1], right);
+    poly([T0, T1, T2, T3], top);
+    ctx.strokeStyle = 'rgba(30,30,36,.55)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(T0[0], T0[1]); ctx.lineTo(T1[0], T1[1]); ctx.lineTo(T2[0], T2[1]); ctx.lineTo(T3[0], T3[1]); ctx.closePath(); ctx.stroke();
+  }
+
+  function drawWallTile(w, t) {
+    const stoneTop = '#b9b6ae', stoneL = '#8d8a83', stoneR = '#6f6c66';
+    const baseTop = '#a7a49c', baseL = '#7d7a74', baseR = '#64615c';
+    if (t.gate) {
+      // gate threshold: paved strip + overhead arch only when walls are shown
+      if (showWalls && false) {}
+      return;
+    }
+    // foundation always visible
+    drawBlock(t.x, t.y, 0.28, baseTop, baseL, baseR, 0.04);
+    if (!showWalls) return;
+    if (t.corner) {
+      drawBlock(t.x, t.y, 2.6, '#c9c6bd', '#8a877f', '#6a675f', -0.12);
+      drawBlock(t.x, t.y, 2.95, '#d6d2c8', '#7a776f', '#5c5954', 0.18);
+    } else if (t.post) {
+      drawBlock(t.x, t.y, 2.3, '#cfccc3', '#8f8c84', '#706d66', -0.06);
+      // banner
+      const p = worldToScreen(t.x + 0.5, t.y + 0.5, 2.3);
+      ctx.fillStyle = '#b23a3a'; ctx.fillRect(p[0] - 2, p[1] - 16, 4, 12);
+    } else {
+      drawBlock(t.x, t.y, 1.7, stoneTop, stoneL, stoneR, 0.08);
+      // battlements
+      drawBlock(t.x + 0.0, t.y, 2.05, '#cfccc3', '#8a877f', '#6c6962', 0.3);
+    }
+  }
+
+  function hookExtra() {
+    if (typeof window.extraObjs !== 'function' || window.extraObjs.__tlWalls42) return;
+    const prev = window.extraObjs;
+    const wrapped = function (objs) {
+      prev.apply(this, arguments);
+      try {
+        if (!WALLS.length || (window.TL_ZONES && TL_ZONES.active)) return;
+        if (typeof P === 'undefined' || !P) return;
+        for (const w of WALLS) {
+          if (Math.abs(P.x - w.cx) > w.half + 22 || Math.abs(P.y - w.cy) > w.half + 22) continue;
+          for (const t of w.tiles) {
+            if (Math.abs(t.x - P.x) > 20 || Math.abs(t.y - P.y) > 20) continue;
+            objs.push({ d: t.x + t.y + 0.5, f: () => drawWallTile(w, t) });
+          }
+          if (showWalls) for (const g of w.gates) {
+            objs.push({ d: g.x + g.y + 0.2, f: () => drawArch(w, g) });
+          }
+        }
+      } catch (e) { window.__tl42Err = String(e && e.stack || e); }
+    };
+    wrapped.__tlWalls42 = true;
+    window.extraObjs = wrapped;
+  }
+
+  function drawArch(w, g) {
+    if (typeof worldToScreen !== 'function') return;
+    const horiz = g.side === 'N' || g.side === 'S';
+    const h = 2.35;
+    ctx.save();
+    ctx.strokeStyle = '#cfcbc0'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    const a = horiz ? worldToScreen(g.x - GATE_HALF, g.y + 0.5, h) : worldToScreen(g.x + 0.5, g.y - GATE_HALF, h);
+    const b = horiz ? worldToScreen(g.x + GATE_HALF + 1, g.y + 0.5, h) : worldToScreen(g.x + 0.5, g.y + GATE_HALF + 1, h);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    ctx.strokeStyle = '#6f6c66'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1] + 3); ctx.lineTo(b[0], b[1] + 3); ctx.stroke();
+    ctx.restore();
+  }
+
+  // ================================================================ 3D rendering
+  let group3d = null;
+  function sync3d() {
+    try {
+      const THREE = window.THREE, scene = window.__tl3dScene;
+      if (!THREE || !scene || !WALLS.length) return;
+      if (!group3d || group3d.parent !== scene) {
+        group3d = new THREE.Group();
+        group3d.name = 'tlTownWalls42';
+        scene.add(group3d);
+        group3d.userData.built = false;
+      }
+      const z = window.TL_ZONES && TL_ZONES.active;
+      group3d.visible = !z;
+      if (!group3d.userData.built) {
+        const matTop = new THREE.MeshLambertMaterial({ color: 0xb9b6ae });
+        const matBase = new THREE.MeshLambertMaterial({ color: 0x8d8a83 });
+        const matPost = new THREE.MeshLambertMaterial({ color: 0xc9c6bd });
+        for (const w of WALLS) {
+          for (const t of w.tiles) {
+            if (t.gate) continue;
+            const base = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.28, 0.96), matBase);
+            base.position.set(t.x + 0.5, 0.14, t.y + 0.5);
+            group3d.add(base);
+            const tallH = t.corner ? 2.6 : t.post ? 2.3 : 1.7;
+            const tall = new THREE.Mesh(new THREE.BoxGeometry(t.corner ? 1.2 : 0.86, tallH, t.corner ? 1.2 : 0.86), t.corner || t.post ? matPost : matTop);
+            tall.position.set(t.x + 0.5, 0.28 + tallH / 2, t.y + 0.5);
+            tall.userData.tall = true;
+            group3d.add(tall);
+          }
+        }
+        group3d.userData.built = true;
+      }
+      for (const m of group3d.children) if (m.userData.tall) m.visible = showWalls;
+    } catch (e) { window.__tl42Err = String(e && e.stack || e); }
+  }
+
+  function loop() {
+    try { hookExtra(); sync3d(); } catch (e) { window.__tl42Err = String(e && e.stack || e); }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  // ================================================================ settings toggle
+  function ensureToggle() {
+    const rows = document.querySelectorAll('#tlShowExteriorsRow');
+    for (const anchor of rows) {
+      const panel = anchor.parentElement;
+      if (!panel || panel.querySelector('#tlShowTownWallsRow')) continue;
+      const row = document.createElement('div');
+      row.id = 'tlShowTownWallsRow';
+      row.dataset.tl36Tab = 'visual';
+      row.style.cssText = 'margin:6px 0 10px;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.25);border-radius:8px';
+      row.innerHTML = '<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer"><span>🏰 <b>Show Town Stone Walls</b></span><input type="checkbox" id="tlShowTownWallsChk" style="width:20px;height:20px;accent-color:#d7b45b"' + (showWalls ? ' checked' : '') + '></label>' +
+        '<div style="font-size:11px;opacity:.78;margin-top:4px;line-height:1.35">Uncheck to hide the tall town walls and gate arches so you can see behind them. The low stone wall base stays visible, and the walls and 4 gates keep the same collision.</div>';
+      anchor.insertAdjacentElement('afterend', row);
+      row.querySelector('input').addEventListener('change', (e) => { showWalls = !!e.target.checked; save(); });
+    }
+    document.querySelectorAll('#tlShowTownWallsChk').forEach(c => { if (c.checked !== showWalls) c.checked = showWalls; });
+  }
+  setInterval(() => { try { ensureToggle(); } catch (e) { window.__tl42Err = String(e && e.stack || e); } }, 600);
+
+  function report() {
+    return WALLS.map(w => {
+      let minClear = Infinity;
+      const objs = [];
+      for (const b of W.buildings || []) if (b.s === w.id) objs.push([b.x, b.y, b.x + b.w, b.y + b.d]);
+      for (const t of W.totems || []) if (t.s === w.id) objs.push([t.x, t.y, t.x + 1, t.y + 1]);
+      for (const [x0, y0, x1, y1] of objs) {
+        const d = Math.min(x0 - w.x0, w.x1 - x1, y0 - w.y0, w.y1 - y1);
+        minClear = Math.min(minClear, d);
+      }
+      const gates = w.gates.map(g => {
+        const pass = [];
+        for (let o = -GATE_HALF; o <= GATE_HALF; o++) {
+          const horiz = g.side === 'N' || g.side === 'S';
+          const x = horiz ? g.x + o : g.x, y = horiz ? g.y : g.y + o;
+          pass.push(typeof canWalk === 'function' ? canWalk(x + 0.5, y + 0.5) : !W.occ[idx(x, y)]);
+        }
+        return { side: g.side, x: g.x, y: g.y, passable: pass.every(Boolean), open: pass.filter(Boolean).length };
+      });
+      let blocked = 0, wallTiles = 0;
+      for (const t of w.tiles) if (!t.gate) { wallTiles++; if (W.occ[idx(t.x, t.y)]) blocked++; }
+      return { id: w.id, name: w.name, type: w.type, half: w.half, ext: +w.ext.toFixed(1), minClear: +minClear.toFixed(1), gates, wallTiles, blockedWallTiles: blocked, r: +Number(W.settlements.find(s => s.id === w.id).r).toFixed(2) };
+    });
+  }
+
+  window.TL_TOWN_WALLS = {
+    list: () => WALLS.map(w => ({ id: w.id, x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 })),
+    report,
+    show: () => showWalls,
+    setShow: (v) => { showWalls = !!v; save(); ensureToggle(); },
+    rebuild: build,
+    err: () => window.__tl42Err || null
+  };
 })();
 
 </script>
