@@ -6746,6 +6746,7 @@ setInterval(() => {
 
 
 
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -14024,13 +14025,38 @@ setInterval(() => {
     if (rt) openAuthModal('reset', rt);
   } catch (_) {}
 
+  const ADMIN_EMAILS = new Set(['ninjaman787@hotmail.com']);
+  function isAdminAccount() {
+    return !!(authAccount && ADMIN_EMAILS.has(String(authAccount.email || '').trim().toLowerCase()));
+  }
+
+  // Wrap window.isAdmin so ninjaman787@hotmail.com gets automatic local admin access in solo mode
+  const _origIsAdmin = typeof window.isAdmin === 'function' ? window.isAdmin : () => false;
+  window.isAdmin = () => {
+    if (_origIsAdmin()) return true;
+    const online = !!(window.S && S.net && S.net.ws && S.net.ws.readyState === 1);
+    return !online && isAdminAccount();
+  };
+
+  // Auto-verify Administrator status with the server WebSocket once logged in as ninjaman787@hotmail.com
+  let lastAdminWs = null;
+  setInterval(() => {
+    if (!isAdminAccount() || !authToken) return;
+    const ws = window.S && S.net && S.net.ws;
+    if (ws && ws.readyState === 1 && !_origIsAdmin() && lastAdminWs !== ws) {
+      lastAdminWs = ws;
+      try { S.net.send({ k: 'admin', op: 'login', token: authToken }); } catch (_) {}
+    }
+  }, 1500);
+
   window.TL_ACCOUNTS = {
     openAuthModal,
     saveCloudNow,
     markDirty,
     getAccount: () => authAccount,
     getToken: () => authToken,
-    getCharacters: () => cloudChars
+    getCharacters: () => cloudChars,
+    isAdminAccount
   };
 })();
 

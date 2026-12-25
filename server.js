@@ -13,6 +13,21 @@ const path = require("path");
 const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
 
+const ADMIN_EMAILS = new Set(["ninjaman787@hotmail.com"]);
+function isAdminEmail(email) {
+  return ADMIN_EMAILS.has(String(email || "").trim().toLowerCase());
+}
+async function isAuthorizedAdminReq(req, parsedUrl) {
+  const adminKey = process.env.ADMIN_KEY || "";
+  const supplied = parsedUrl.searchParams.get("key") || getBearerToken(req);
+  if (adminKey && supplied === adminKey) return true;
+  if (supplied) {
+    const acc = await DB.getSessionAccount(supplied);
+    if (acc && isAdminEmail(acc.email)) return true;
+  }
+  return !adminKey;
+}
+
 const PORT = Number(process.env.PORT || 10000);
 // Internal key of the single shared realm. Bare wss:// connections (no ?room=) join it automatically.
 const DEFAULT_ROOM = "STAR1";
@@ -619,10 +634,8 @@ const server = http.createServer(async (req, res) => {
 
     // --- ADMIN CSV EXPORT (accounts | characters) ---
     if (urlPath === "/api/admin/export-csv" && req.method === "GET") {
-      const adminKey = process.env.ADMIN_KEY || "";
-      const supplied = parsedUrl.searchParams.get("key") || getBearerToken(req);
-      if (adminKey && supplied !== adminKey) {
-        return jsonResp(res, 403, { ok: false, error: "Invalid ADMIN_KEY." });
+      if (!(await isAuthorizedAdminReq(req, parsedUrl))) {
+        return jsonResp(res, 403, { ok: false, error: "Administrator access required." });
       }
       const table = parsedUrl.searchParams.get("table") === "characters" ? "characters" : "accounts";
       let csv = "";
@@ -648,10 +661,8 @@ const server = http.createServer(async (req, res) => {
 
     // --- ADMIN ANTI-CHEAT LOGS ---
     if (urlPath === "/api/admin/anticheat" && req.method === "GET") {
-      const adminKey = process.env.ADMIN_KEY || "";
-      const supplied = parsedUrl.searchParams.get("key") || getBearerToken(req);
-      if (adminKey && supplied !== adminKey) {
-        return jsonResp(res, 403, { ok: false, error: "Invalid ADMIN_KEY." });
+      if (!(await isAuthorizedAdminReq(req, parsedUrl))) {
+        return jsonResp(res, 403, { ok: false, error: "Administrator access required." });
       }
       const logs = await DB.listAnticheat(parsedUrl.searchParams.get("limit"));
       return jsonResp(res, 200, { ok: true, count: logs.length, logs });
@@ -924,9 +935,21 @@ wss.on("connection", (ws, req) => {
     if (m.k === "admin") {
       const tell = (c, op, extra) => sendJson(c, { k: "adm", op, ...(extra || {}) });
       if (m.op === "login") {
+        if (m.token) {
+          DB.getSessionAccount(String(m.token)).then((acc) => {
+            if (acc && isAdminEmail(acc.email)) {
+              ws.admin = true;
+              tell(ws, "ok");
+            } else {
+              tell(ws, "note", { text: "Account does not have administrator privileges." });
+            }
+          }).catch(() => {});
+          return;
+        }
         ws.tries = (ws.tries || 0) + 1;
         if (ws.tries > 5) return ws.close(4001, "Too many attempts.");
-        ws.admin = fnv(m.value) === 3057655744;
+        const envKey = process.env.ADMIN_KEY || "";
+        ws.admin = (envKey && m.value === envKey) || fnv(m.value) === 3057655744;
         return ws.admin ? tell(ws, "ok") : tell(ws, "note", { text: "Wrong administrator password." });
       }
       if (!ws.admin) return;
