@@ -6737,6 +6737,12 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "25d";</script>
 <style id="tlTitleBgCss">
@@ -19330,6 +19336,1839 @@ setInterval(() => {
     toggleMenu: toggleDrawer,
     closeMenu: closeDrawer,
     cacheSize: () => PIXEL_CACHE.size
+  };
+})();
+
+</script>
+<script>
+/* mod20-weapon-attacks.js — tony juice 420 — Visible weapon attacks:
+   attack lunge on the pixel sprite, bold swinging weapon / bow / staff cast drawn on the combat overlay,
+   target reticle, labeled Attack [Space] button with dry-swing, and multiplayer swing broadcast via mmo relay. */
+(() => {
+  'use strict';
+  if (window.TL_ATTACK_FX) return;
+
+  const SWING_MS = 420;
+  const swings = []; // {who:'me'|name, beast:bool, ax, ay, tx, ty, cls, born, dry}
+  const stats = { swings: 0, dry: 0, remote: 0, lunges: 0, drawn: 0, sent: 0, button: 0, space: 0, hits: 0 };
+
+  const css = document.createElement('style');
+  css.id = 'tlMod20Css';
+  css.textContent = [
+    '/* tony juice 420 — weapon attack visibility */',
+    '#tlVfxCanvas{z-index:8!important}',
+    '#actionbar #abAttack{border-color:rgba(255,120,90,0.55)!important;background:linear-gradient(180deg,rgba(120,42,32,0.95),rgba(64,22,18,0.97))!important}',
+    '#actionbar #abAttack:hover,#actionbar #abAttack:focus-visible{border-color:#ffb08a!important;background:linear-gradient(180deg,rgba(160,58,42,0.97),rgba(90,30,22,0.98))!important}',
+    '#actionbar #abAttack .tl-dl{color:#ffe2d2!important}',
+    '#actionbar #abAttack.tl-atk-flash{box-shadow:0 0 18px rgba(255,170,90,0.85)!important;transform:translateY(1px) scale(0.97)}',
+    '#actionbar #abAttack .tl-key{position:absolute;top:-6px;left:-4px;background:#2b231b;border:1px solid #d7b45b;color:#ffe69b;font-size:9px;font-weight:800;padding:0 4px;border-radius:6px;line-height:1.3;pointer-events:none}',
+    '@media (max-width:640px){#actionbar #abAttack .tl-key{display:none}#actionbar .tl-dock-btn .tl-dl{font-size:9.5px!important}}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const now = () => performance.now();
+
+  function zone() { return window.TL_ZONES && window.TL_ZONES.active; }
+  function mePos() { const z = zone(); if (z) return [z.px, z.py]; return (typeof P !== 'undefined' && P) ? [P.x, P.y] : [0, 0]; }
+
+  function weaponId() { try { return (P && P.equip && P.equip.weapon) || null; } catch (_) { return null; } }
+  function classify(id) {
+    try { if (window.TL_VFX && window.TL_VFX.classifyWeapon) return window.TL_VFX.classifyWeapon(id); } catch (_) {}
+    if (!id) return 'unarmed';
+    const s = String(id).toLowerCase();
+    if (/bow|crossbow/.test(s)) return 'bow';
+    if (/wand|staff|rod|stave/.test(s)) return 'magic';
+    if (/axe|hatchet/.test(s)) return 'axe';
+    if (/mace|hammer/.test(s)) return 'mace';
+    if (/spear|halberd|pike/.test(s)) return 'polearm';
+    if (/dagger|knife/.test(s)) return 'dagger';
+    return 'sword';
+  }
+
+  function project(x, y, h) {
+    try { if (window.TL_VFX && window.TL_VFX.project) return window.TL_VFX.project(x, y, h || 0); } catch (_) {}
+    if (typeof worldToScreen === 'function') { const p = worldToScreen(x, y, 0); return [p[0], p[1], true]; }
+    return [innerWidth / 2, innerHeight / 2, true];
+  }
+  function zoom() { return Number(window.TL_ZOOM) || 1; }
+
+  // ---------------- swing registry ----------------
+  function startSwing(rec) {
+    rec.born = now();
+    rec.cls = rec.cls || 'sword';
+    // replace older swing by same actor
+    for (let i = swings.length - 1; i >= 0; i--) if (swings[i].who === rec.who && !!swings[i].beast === !!rec.beast && (rec.who !== 'beast' || Math.hypot(swings[i].ax - rec.ax, swings[i].ay - rec.ay) < 0.6)) swings.splice(i, 1);
+    swings.push(rec);
+    if (swings.length > 40) swings.shift();
+    stats.swings++;
+    return rec;
+  }
+  function activeFor(pred) {
+    const t = now();
+    for (let i = swings.length - 1; i >= 0; i--) {
+      const s = swings[i];
+      if (t - s.born > SWING_MS + 80) { swings.splice(i, 1); continue; }
+      if (pred(s)) return s;
+    }
+    return null;
+  }
+
+  function broadcastSwing(ax, ay, tx, ty, cls) {
+    try {
+      if (typeof S === 'undefined' || !S || !S.net || typeof S.net.send !== 'function') return;
+      if (S.net.ws && S.net.ws.readyState !== 1) return;
+      S.net.send({ k: 'mmo', op: 'tl_swing', data: { ax: +ax.toFixed(2), ay: +ay.toFixed(2), tx: +tx.toFixed(2), ty: +ty.toFixed(2), cls: String(cls || 'sword').slice(0, 12), w: String(weaponId() || '').slice(0, 32) } });
+      stats.sent++;
+    } catch (_) {}
+  }
+
+  function localSwing(tx, ty, cls, dry) {
+    const [ax, ay] = mePos();
+    if (tx == null) {
+      // swing toward facing direction
+      const d = (window.TL_TIBIA_UI && window.__tlFaceDir) || null;
+      tx = ax + 1.2; ty = ay + 1.2;
+    }
+    const rec = startSwing({ who: 'me', ax, ay, tx, ty, cls: cls || classify(weaponId()), dry: !!dry });
+    if (dry) stats.dry++;
+    broadcastSwing(ax, ay, tx, ty, rec.cls);
+    return rec;
+  }
+
+  // ---------------- hooks: local attacks ----------------
+  function hookAttack() {
+    if (typeof window.attackMob !== 'function' || window.attackMob.__tlAtkFx) return;
+    const prev = window.attackMob;
+    const w = function (m) {
+      try { if (m && typeof P !== 'undefined' && P) localSwing(m.x, m.y, classify(weaponId()), false); } catch (_) {}
+      return prev.apply(this, arguments);
+    };
+    w.__tlAtkFx = true;
+    window.attackMob = w;
+  }
+  function hookPvp() {
+    if (!window.TL_PVP || typeof window.TL_PVP.attackPvpTarget !== 'function' || window.TL_PVP.attackPvpTarget.__tlAtkFx) return;
+    const prev = window.TL_PVP.attackPvpTarget;
+    const w = function (name) {
+      try {
+        const t = (S && S.others && S.others.find(o => o.name === name)) || (window.TL_PVP.getAiPlayers && window.TL_PVP.getAiPlayers().find(a => a.name === name)) || null;
+        if (t) localSwing(t.x, t.y, classify(weaponId()), false);
+      } catch (_) {}
+      return prev.apply(this, arguments);
+    };
+    w.__tlAtkFx = true;
+    window.TL_PVP.attackPvpTarget = w;
+  }
+  function hookSpell() {
+    if (typeof ACT === 'undefined' || !ACT || typeof ACT.castSpell !== 'function' || ACT.castSpell.__tlAtkFx) return;
+    const prev = ACT.castSpell;
+    const w = function (d) {
+      const res = prev.apply(this, arguments);
+      try {
+        const sp = (typeof SPELLS !== 'undefined' && d) ? SPELLS[d.k] : null;
+        if (sp && !sp.heal && typeof P !== 'undefined' && P) {
+          const t = (P.target && P.target.hp > 0) ? P.target : null;
+          localSwing(t ? t.x : null, t ? t.y : null, 'magic', false);
+        }
+      } catch (_) {}
+      return res;
+    };
+    w.__tlAtkFx = true;
+    ACT.castSpell = w;
+  }
+  // Base PvP loop sends {k:'hit'} directly; catch outgoing sends too.
+  function hookSend() {
+    try {
+      if (typeof Net === 'undefined' || !Net.prototype || typeof Net.prototype.send !== 'function' || Net.prototype.send.__tlAtkFx) return;
+      const prev = Net.prototype.send;
+      const w = function (m) {
+        try {
+          if (m && m.k === 'hit' && m.to && typeof S !== 'undefined' && S) {
+            const t = (S.others || []).find(o => o.name === m.to);
+            if (t && !activeFor(s => s.who === 'me' && now() - s.born < 250)) localSwing(t.x, t.y, m.spell ? 'magic' : classify(weaponId()), false);
+          }
+        } catch (_) {}
+        return prev.apply(this, arguments);
+      };
+      w.__tlAtkFx = true;
+      Net.prototype.send = w;
+    } catch (_) {}
+  }
+  // Incoming damage: nearest aggro creature lunges/bites at the player
+  function hookIncoming() {
+    if (typeof window.damagePlayer !== 'function' || window.damagePlayer.__tlAtkFx) return;
+    const prev = window.damagePlayer;
+    const w = function () {
+      try {
+        if (typeof P !== 'undefined' && P && typeof W !== 'undefined' && W && W.mobs) {
+          let best = null, bd = 2.6;
+          for (const m of W.mobs) { if (!m || m.hp <= 0) continue; const d = Math.hypot(m.x - P.x, m.y - P.y); if (d < bd) { bd = d; best = m; } }
+          if (best) startSwing({ who: 'beast', beast: true, ax: best.x, ay: best.y, tx: P.x, ty: P.y, cls: 'claw' });
+        }
+      } catch (_) {}
+      return prev.apply(this, arguments);
+    };
+    w.__tlAtkFx = true;
+    window.damagePlayer = w;
+  }
+
+  // ---------------- multiplayer receive ----------------
+  function hookRecv() {
+    try {
+      if (typeof Net === 'undefined' || !Net.prototype || typeof Net.prototype.recv !== 'function' || Net.prototype.recv.__tlAtkFx) return;
+      const prev = Net.prototype.recv;
+      const w = function (m) {
+        try {
+          if (m && m.k === 'mmo' && m.op === 'tl_swing' && m.from && typeof P !== 'undefined' && P && m.from !== P.name) {
+            const d = m.data || {};
+            const o = (S && S.others) ? S.others.find(x => x.name === m.from) : null;
+            const ax = o ? o.x : Number(d.ax) || 0, ay = o ? o.y : Number(d.ay) || 0;
+            const tx = Number(d.tx), ty = Number(d.ty);
+            const cls = d.cls || 'sword';
+            startSwing({ who: m.from, ax, ay, tx: isFinite(tx) ? tx : ax + 1, ty: isFinite(ty) ? ty : ay + 1, cls, remote: true });
+            stats.remote++;
+            // show the projectile / slash for the remote attacker too
+            try {
+              if (window.TL_VFX) {
+                if (cls === 'bow' && window.TL_VFX.spawnArrow) window.TL_VFX.spawnArrow(ax, ay, tx, ty, {});
+                else if (cls === 'magic' && window.TL_VFX.spawnSpell) window.TL_VFX.spawnSpell(ax, ay, tx, ty, 'arcane', {});
+                else if (window.TL_VFX.spawnSlash) window.TL_VFX.spawnSlash(ax, ay, tx, ty, cls);
+              }
+            } catch (_) {}
+            return; // consumed
+          }
+          if (m && m.k === 'hit' && m.from && typeof P !== 'undefined' && P && m.from !== P.name) {
+            // victim sees the attacker swing at them (server relays hits to the victim)
+            const o = (S && S.others) ? S.others.find(x => x.name === m.from) : null;
+            if (o && !activeFor(s => s.who === m.from && now() - s.born < 300)) {
+              startSwing({ who: m.from, ax: o.x, ay: o.y, tx: P.x, ty: P.y, cls: m.spell ? 'magic' : 'sword', remote: true });
+              stats.remote++;
+            }
+          }
+        } catch (_) {}
+        return prev.apply(this, arguments);
+      };
+      w.__tlAtkFx = true;
+      Net.prototype.recv = w;
+    } catch (_) {}
+  }
+
+  function installHooks() { hookAttack(); hookPvp(); hookSpell(); hookSend(); hookIncoming(); hookRecv(); }
+  installHooks();
+  setTimeout(installHooks, 400);
+  setTimeout(installHooks, 1600);
+  setInterval(installHooks, 3000);
+
+  // ---------------- sprite lunge (wrap drawActor) ----------------
+  function unzoomed(x, y) {
+    // drawActor receives un-zoomed canvas coordinates (render() applies the zoom transform)
+    if (zone()) { const p = project(x, y, 0); return [p[0], p[1]]; }
+    if (typeof worldToScreen === 'function') { const p = worldToScreen(x, y, 0); return [p[0], p[1]]; }
+    return [0, 0];
+  }
+  function lungeOffset(s) {
+    const t = (now() - s.born) / SWING_MS;
+    if (t < 0 || t > 1) return null;
+    const a = unzoomed(s.ax, s.ay), b = unzoomed(s.tx, s.ty);
+    let dx = b[0] - a[0], dy = b[1] - a[1];
+    const L = Math.hypot(dx, dy) || 1;
+    dx /= L; dy /= L;
+    // wind back slightly, then thrust forward
+    const k = t < 0.18 ? -Math.sin((t / 0.18) * Math.PI) * 3 : Math.sin(((t - 0.18) / 0.82) * Math.PI) * 11;
+    return [dx * k, dy * k];
+  }
+  function installLunge() {
+    if (typeof window.drawActor !== 'function' || window.drawActor.__tlAtkLunge) return;
+    const prev = window.drawActor;
+    const w = function (sx, sy, o) {
+      try {
+        if (o && swings.length && typeof P !== 'undefined' && P) {
+          let s = null;
+          if (o.beast) {
+            s = activeFor(q => q.beast && Math.hypot(unzoomed(q.ax, q.ay)[0] - sx, unzoomed(q.ax, q.ay)[1] - sy) < 6);
+          } else if (o.name && o.name === P.name) {
+            s = activeFor(q => q.who === 'me');
+            if (s) { const a = unzoomed(s.ax, s.ay); s.ax = mePos()[0]; s.ay = mePos()[1]; void a; }
+          } else if (o.name) {
+            s = activeFor(q => q.who === o.name);
+          }
+          if (s) {
+            const off = lungeOffset(s);
+            if (off) { sx += off[0]; sy += off[1]; stats.lunges++; }
+          }
+        }
+      } catch (_) {}
+      return prev.call(this, sx, sy, o);
+    };
+    w.__tlAtkLunge = true;
+    w.__tlTibiaPixel = prev.__tlTibiaPixel;
+    window.drawActor = w;
+  }
+  installLunge();
+  setInterval(installLunge, 1000);
+
+  // ---------------- overlay drawing ----------------
+  function px(c, x, y, w, h, col) { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
+
+  // Draw a pixel weapon pointing along +x, with dark outline, from the hand.
+  function drawWeaponShape(c, cls, len, u) {
+    const outline = '#120e10';
+    const steel = '#e6edf5', steelSh = '#8e9bab', wood = '#8a5a30', gold = '#f0c85a';
+    const L = len;
+    if (cls === 'unarmed') {
+      c.fillStyle = outline; c.fillRect(-2 * u, -5 * u, 11 * u, 10 * u);
+      c.fillStyle = '#f1c9a0'; c.fillRect(-1 * u, -4 * u, 9 * u, 8 * u);
+      c.fillStyle = '#c9956c'; c.fillRect(4 * u, -4 * u, 3 * u, 8 * u);
+      return;
+    }
+    if (cls === 'claw') {
+      c.strokeStyle = outline; c.lineWidth = 4 * u;
+      for (const o of [-4, 0, 4]) { c.beginPath(); c.moveTo(0, o * u); c.quadraticCurveTo(L * 0.5, (o + 2) * u, L * 0.8, (o + 5) * u); c.stroke(); }
+      c.strokeStyle = '#fff4e0'; c.lineWidth = 2 * u;
+      for (const o of [-4, 0, 4]) { c.beginPath(); c.moveTo(0, o * u); c.quadraticCurveTo(L * 0.5, (o + 2) * u, L * 0.8, (o + 5) * u); c.stroke(); }
+      return;
+    }
+    if (cls === 'axe') {
+      c.fillStyle = outline; c.fillRect(-3 * u, -2 * u, L + 5 * u, 4 * u);
+      c.fillStyle = wood; c.fillRect(-2 * u, -1 * u, L + 2 * u, 2 * u);
+      c.fillStyle = outline; c.fillRect(L - 7 * u, -10 * u, 10 * u, 20 * u);
+      c.fillStyle = steelSh; c.fillRect(L - 6 * u, -9 * u, 8 * u, 18 * u);
+      c.fillStyle = steel; c.fillRect(L - 1 * u, -9 * u, 3 * u, 18 * u);
+      return;
+    }
+    if (cls === 'mace') {
+      c.fillStyle = outline; c.fillRect(-3 * u, -2 * u, L - 2 * u, 4 * u);
+      c.fillStyle = wood; c.fillRect(-2 * u, -1 * u, L - 3 * u, 2 * u);
+      c.fillStyle = outline; c.fillRect(L - 7 * u, -7 * u, 13 * u, 14 * u);
+      c.fillStyle = '#9aa3b0'; c.fillRect(L - 6 * u, -6 * u, 11 * u, 12 * u);
+      c.fillStyle = '#d8dee8'; c.fillRect(L - 5 * u, -5 * u, 4 * u, 4 * u);
+      return;
+    }
+    if (cls === 'polearm') {
+      c.fillStyle = outline; c.fillRect(-8 * u, -1.8 * u, L + 8 * u, 3.6 * u);
+      c.fillStyle = wood; c.fillRect(-7 * u, -0.9 * u, L + 6 * u, 1.8 * u);
+      c.fillStyle = outline; c.beginPath(); c.moveTo(L - 2 * u, -4 * u); c.lineTo(L + 9 * u, 0); c.lineTo(L - 2 * u, 4 * u); c.closePath(); c.fill();
+      c.fillStyle = steel; c.beginPath(); c.moveTo(L - 1 * u, -2.6 * u); c.lineTo(L + 7 * u, 0); c.lineTo(L - 1 * u, 2.6 * u); c.closePath(); c.fill();
+      return;
+    }
+    if (cls === 'dagger') {
+      c.fillStyle = outline; c.fillRect(-2 * u, -2.4 * u, L * 0.7 + 3 * u, 4.8 * u);
+      c.fillStyle = steel; c.fillRect(-1 * u, -1.3 * u, L * 0.7 + 1 * u, 2.6 * u);
+      c.fillStyle = gold; c.fillRect(-2 * u, -4 * u, 2 * u, 8 * u);
+      return;
+    }
+    if (cls === 'magic') {
+      c.fillStyle = outline; c.fillRect(-6 * u, -1.8 * u, L + 6 * u, 3.6 * u);
+      c.fillStyle = wood; c.fillRect(-5 * u, -0.9 * u, L + 4 * u, 1.8 * u);
+      const g = c.createRadialGradient(L + 1 * u, 0, 1, L + 1 * u, 0, 9 * u);
+      g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, '#7fd8ff'); g.addColorStop(1, 'rgba(90,140,255,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(L + 1 * u, 0, 9 * u, 0, Math.PI * 2); c.fill();
+      return;
+    }
+    if (cls === 'bow') {
+      c.strokeStyle = outline; c.lineWidth = 4.5 * u;
+      c.beginPath(); c.arc(0, 0, 13 * u, -1.25, 1.25); c.stroke();
+      c.strokeStyle = '#b07a3e'; c.lineWidth = 2.6 * u;
+      c.beginPath(); c.arc(0, 0, 13 * u, -1.25, 1.25); c.stroke();
+      return;
+    }
+    // sword / greatsword
+    const bl = cls === 'greatsword' ? L * 1.15 : L;
+    c.fillStyle = outline; c.fillRect(-1 * u, -2.6 * u, bl + 4 * u, 5.2 * u);
+    c.fillStyle = steel; c.fillRect(0, -1.5 * u, bl + 1 * u, 3 * u);
+    c.fillStyle = '#ffffff'; c.fillRect(0, -1.5 * u, bl, 1 * u);
+    c.fillStyle = steelSh; c.fillRect(0, 0.6 * u, bl, 0.9 * u);
+    c.fillStyle = outline; c.fillRect(-2.5 * u, -6 * u, 3.5 * u, 12 * u);
+    c.fillStyle = gold; c.fillRect(-1.8 * u, -5 * u, 2.2 * u, 10 * u);
+    c.fillStyle = wood; c.fillRect(-7 * u, -1.4 * u, 5 * u, 2.8 * u);
+  }
+
+  function drawSwing(c, s, projectFn, scale) {
+    const t = (now() - s.born) / SWING_MS;
+    if (t < 0 || t > 1) return;
+    const a = projectFn(s.ax, s.ay, 0.9), b = projectFn(s.tx, s.ty, 0.7);
+    if (!a || !b) return;
+    const u = Math.max(2.4, 3.4 * (scale || 1));
+    const base = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const dist = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const flip = Math.cos(base) < 0 ? -1 : 1;
+    const fade = t > 0.75 ? 1 - (t - 0.75) / 0.25 : 1;
+    c.save();
+    c.globalAlpha = Math.max(0, fade);
+    c.imageSmoothingEnabled = false;
+
+    if (s.cls === 'bow') {
+      // bow held toward target, string pulled then released, arrow streaks out
+      const pull = t < 0.35 ? t / 0.35 : Math.max(0, 1 - (t - 0.35) / 0.15);
+      c.translate(a[0] + Math.cos(base) * 10 * u * 0.5, a[1] + Math.sin(base) * 10 * u * 0.5);
+      c.rotate(base);
+      drawWeaponShape(c, 'bow', 20, u);
+      const sx0 = Math.cos(1.25) * 13 * u;
+      const sy0 = Math.sin(1.25) * 13 * u;
+      c.strokeStyle = '#f4ecd8'; c.lineWidth = 1.4 * u;
+      c.beginPath(); c.moveTo(sx0, -sy0); c.lineTo(sx0 - pull * 11 * u, 0); c.lineTo(sx0, sy0); c.stroke();
+      if (t < 0.4) {
+        c.fillStyle = '#9a6b3a'; c.fillRect(sx0 - pull * 11 * u, -1 * u, 20 * u, 2 * u);
+        c.fillStyle = '#e8eef5'; c.beginPath(); c.moveTo(sx0 - pull * 11 * u + 24 * u, 0); c.lineTo(sx0 - pull * 11 * u + 19 * u, -3 * u); c.lineTo(sx0 - pull * 11 * u + 19 * u, 3 * u); c.closePath(); c.fill();
+      }
+      c.restore();
+      // bold flying arrow with trail
+      if (t >= 0.3) {
+        const k = Math.min(1, (t - 0.3) / 0.5);
+        const x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k - Math.sin(k * Math.PI) * 10;
+        c.save();
+        c.globalAlpha = Math.max(0, fade);
+        c.translate(x, y); c.rotate(base);
+        c.strokeStyle = 'rgba(255,240,200,' + (0.55 * (1 - k)).toFixed(2) + ')'; c.lineWidth = 3 * u;
+        c.beginPath(); c.moveTo(-34 * u, 0); c.lineTo(-8 * u, 0); c.stroke();
+        c.fillStyle = '#1a120c'; c.fillRect(-15 * u, -2 * u, 26 * u, 4 * u);
+        c.fillStyle = '#b9824a'; c.fillRect(-14 * u, -1 * u, 24 * u, 2 * u);
+        c.fillStyle = '#f2f6fb'; c.beginPath(); c.moveTo(16 * u, 0); c.lineTo(9 * u, -4 * u); c.lineTo(9 * u, 4 * u); c.closePath(); c.fill();
+        c.fillStyle = '#e84838'; c.beginPath(); c.moveTo(-14 * u, 0); c.lineTo(-19 * u, -4 * u); c.lineTo(-10 * u, -1 * u); c.closePath(); c.fill();
+        c.fillStyle = '#f4f0e0'; c.beginPath(); c.moveTo(-14 * u, 0); c.lineTo(-19 * u, 4 * u); c.lineTo(-10 * u, 1 * u); c.closePath(); c.fill();
+        c.restore();
+      }
+      stats.drawn++;
+      return;
+    }
+
+    // melee / magic / claw: weapon rotates from wind-up to follow-through around the hand
+    const wide = s.cls === 'polearm' ? 0.55 : s.cls === 'dagger' ? 2.4 : 2.6;
+    const e = t < 0.2 ? -0.15 * (t / 0.2) : 1 - Math.pow(1 - Math.min(1, (t - 0.2) / 0.55), 3);
+    const ang = base + flip * (-wide / 2 + wide * Math.max(-0.15, e)) ;
+    const handR = 6 * u;
+    const hx = a[0] + Math.cos(base) * handR * 0.6, hy = a[1] + Math.sin(base) * handR * 0.6 - 4 * u;
+
+    // crescent slash trail behind the blade
+    if (s.cls !== 'magic' && t > 0.06) {
+      const R = (s.cls === 'polearm' ? 30 : 27) * u;
+      const start = base - flip * wide / 2;
+      c.save();
+      c.translate(hx, hy);
+      c.lineCap = 'round';
+      c.strokeStyle = 'rgba(20,14,16,0.75)'; c.lineWidth = 11 * u;
+      c.beginPath(); c.arc(0, 0, R, start, ang, flip < 0); c.stroke();
+      c.strokeStyle = s.cls === 'claw' ? '#ffd0b0' : '#fff6d8'; c.lineWidth = 7 * u;
+      c.beginPath(); c.arc(0, 0, R, start, ang, flip < 0); c.stroke();
+      c.strokeStyle = s.cls === 'claw' ? '#ff6a4a' : '#ffd45a'; c.lineWidth = 3 * u;
+      c.beginPath(); c.arc(0, 0, R * 0.86, start, ang, flip < 0); c.stroke();
+      c.restore();
+    }
+    if (s.cls === 'magic') {
+      const g = c.createRadialGradient(hx, hy, 1, hx, hy, 22 * u);
+      g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(0.4, 'rgba(120,200,255,0.55)'); g.addColorStop(1, 'rgba(80,120,255,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(hx, hy, 22 * u, 0, Math.PI * 2); c.fill();
+    }
+
+    const len = Math.min(38, Math.max(26, dist / u * 0.7));
+    c.save();
+    c.translate(hx, hy);
+    c.rotate(ang);
+    if (s.cls === 'polearm') c.translate(Math.min(1, Math.max(0, e)) * 10 * u, 0);
+    drawWeaponShape(c, s.cls, len, u);
+    c.restore();
+
+    // impact star at the target near the end of the swing
+    if (t > 0.55 && !s.dry && s.cls !== 'magic') {
+      const k = (t - 0.55) / 0.45;
+      c.save();
+      c.translate(b[0], b[1] - 6 * u);
+      c.globalAlpha = Math.max(0, (1 - k) * fade);
+      c.strokeStyle = '#fff4b0'; c.lineWidth = 3 * u; c.lineCap = 'round';
+      for (let i = 0; i < 6; i++) {
+        const an = (i / 6) * Math.PI * 2 + 0.3;
+        const r0 = 4 * u + k * 10 * u, r1 = r0 + 8 * u;
+        c.beginPath(); c.moveTo(Math.cos(an) * r0, Math.sin(an) * r0); c.lineTo(Math.cos(an) * r1, Math.sin(an) * r1); c.stroke();
+      }
+      c.restore();
+    }
+    if (s.dry && t > 0.3 && t < 0.9) {
+      c.save();
+      c.globalAlpha = (1 - t) * 0.9;
+      c.font = '800 ' + Math.round(11 * Math.max(1, scale || 1)) + 'px Inter, system-ui, sans-serif';
+      c.textAlign = 'center';
+      c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.85)';
+      c.strokeText('whoosh', a[0], a[1] - 58 * u / 2);
+      c.fillStyle = '#ffe9b0'; c.fillText('whoosh', a[0], a[1] - 58 * u / 2);
+      c.restore();
+    }
+    stats.drawn++;
+    c.restore();
+  }
+
+  function currentTarget() {
+    try {
+      if (typeof P === 'undefined' || !P) return null;
+      if (P.target && P.target.hp > 0) return P.target;
+      if (P.foe && typeof S !== 'undefined' && S) {
+        const o = (S.others || []).find(x => x.name === P.foe);
+        if (o) return o;
+        const ai = window.TL_PVP && window.TL_PVP.getAiPlayers && window.TL_PVP.getAiPlayers().find(x => x.name === P.foe);
+        if (ai && (ai.hp == null || ai.hp > 0)) return ai;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function drawReticle(c, projectFn, scale) {
+    const tg = currentTarget();
+    if (!tg || tg.x == null) return;
+    const p = projectFn(tg.x, tg.y, 0);
+    const s = scale || 1;
+    const pulse = 1 + Math.sin(now() / 160) * 0.08;
+    c.save();
+    c.lineWidth = 3 * s;
+    c.strokeStyle = 'rgba(20,8,8,0.85)';
+    c.beginPath(); c.ellipse(p[0], p[1] + 2, 22 * s * pulse + 1.5, 10 * s * pulse + 1.5, 0, 0, Math.PI * 2); c.stroke();
+    c.strokeStyle = '#ff4a3a';
+    c.lineWidth = 2.4 * s;
+    c.beginPath(); c.ellipse(p[0], p[1] + 2, 22 * s * pulse, 10 * s * pulse, 0, 0, Math.PI * 2); c.stroke();
+    c.strokeStyle = '#ffd45a';
+    c.lineWidth = 1.4 * s;
+    // four tick marks
+    for (let i = 0; i < 4; i++) {
+      const an = i * Math.PI / 2 + Math.PI / 4;
+      const rx = 22 * s * pulse, ry = 10 * s * pulse;
+      c.beginPath(); c.moveTo(p[0] + Math.cos(an) * rx * 0.8, p[1] + 2 + Math.sin(an) * ry * 0.8); c.lineTo(p[0] + Math.cos(an) * rx * 1.25, p[1] + 2 + Math.sin(an) * ry * 1.25); c.stroke();
+    }
+    c.restore();
+  }
+
+  const prevExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, projectFn, scaleFn) {
+    if (typeof prevExtra === 'function') prevExtra(c, projectFn, scaleFn);
+    try {
+      if (typeof S === 'undefined' || !S || !S.running) return;
+      const pf = projectFn || project;
+      const sc = typeof scaleFn === 'function' ? scaleFn() : zoom();
+      drawReticle(c, pf, sc);
+      const t = now();
+      for (let i = swings.length - 1; i >= 0; i--) {
+        if (t - swings[i].born > SWING_MS + 80) { swings.splice(i, 1); continue; }
+        drawSwing(c, swings[i], pf, sc);
+      }
+    } catch (e) { if (!window.__tlAtkFxErr) window.__tlAtkFxErr = String(e && e.stack || e); }
+  };
+
+  // ---------------- manual Attack action ----------------
+  function nearestMob(maxD) {
+    let best = null, bd = maxD;
+    try {
+      const z = zone();
+      const list = z && Array.isArray(z.mobs) ? z.mobs : (typeof W !== 'undefined' && W && W.mobs) || [];
+      const [px0, py0] = mePos();
+      for (const m of list) { if (!m || m.hp <= 0) continue; const d = Math.hypot(m.x - px0, m.y - py0); if (d <= bd) { bd = d; best = m; } }
+    } catch (_) {}
+    return best;
+  }
+
+  function manualAttack() {
+    if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return false;
+    const reach = (P.reach || 1.7) + 0.35;
+    const tg = currentTarget();
+    if (tg && tg.hp !== 0 && P.target === tg) {
+      const d = Math.hypot(tg.x - P.x, tg.y - P.y);
+      if (d <= reach + 0.6) {
+        if ((P.atkCd || 0) <= 0.05) { P.atkCd = 0.6; window.attackMob(tg); stats.hits++; }
+        else localSwing(tg.x, tg.y, classify(weaponId()), true);
+        return true;
+      }
+      localSwing(tg.x, tg.y, classify(weaponId()), true);
+      return true;
+    }
+    if (tg && P.foe) {
+      const d = Math.hypot(tg.x - P.x, tg.y - P.y);
+      if (d <= reach + 0.8 && window.TL_PVP && typeof window.TL_PVP.attackPvpTarget === 'function') {
+        try { window.TL_PVP.attackPvpTarget(P.foe, Math.round((typeof itemStats === 'function' ? itemStats().atk : 8) || 8), 'Attack'); stats.hits++; return true; } catch (_) {}
+      }
+      localSwing(tg.x, tg.y, classify(weaponId()), true);
+      return true;
+    }
+    const m = nearestMob(reach + 0.6);
+    if (m) {
+      P.target = m; P.free = false;
+      if ((P.atkCd || 0) <= 0.05) { P.atkCd = 0.6; window.attackMob(m); stats.hits++; }
+      else localSwing(m.x, m.y, classify(weaponId()), true);
+      return true;
+    }
+    // dry swing in facing direction (works anywhere, even in town)
+    const [ax, ay] = mePos();
+    let tx = ax + 1, ty = ay + 1;
+    const face = window.__tlLastMoveDir;
+    if (face) { tx = ax + face.x; ty = ay + face.y; }
+    localSwing(tx, ty, classify(weaponId()), true);
+    try { if (window.TL_VFX && window.TL_VFX.playSfx) window.TL_VFX.playSfx('slash'); } catch (_) {}
+    return true;
+  }
+
+  function flashBtn() {
+    const b = document.getElementById('abAttack');
+    if (!b) return;
+    b.classList.add('tl-atk-flash');
+    setTimeout(() => b.classList.remove('tl-atk-flash'), 140);
+  }
+
+  function ensureButton() {
+    const ab = document.getElementById('actionbar');
+    if (!ab || document.getElementById('abAttack')) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'abAttack';
+    b.className = 'tl-dock-btn';
+    b.title = 'Attack with your equipped weapon (Space)';
+    b.setAttribute('aria-label', 'Attack (Space)');
+    b.innerHTML = '<span class="tl-key">Space</span><span class="tl-di">🗡️</span><span class="tl-dl">Attack</span>';
+    b.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); stats.button++; flashBtn(); manualAttack(); });
+    const auto = document.getElementById('abAuto');
+    if (auto && auto.parentNode === ab) ab.insertBefore(b, auto);
+    else ab.insertBefore(b, ab.firstChild);
+  }
+  ensureButton();
+  setInterval(ensureButton, 700);
+
+  window.addEventListener('keydown', e => {
+    if (e.code !== 'Space' && e.key !== ' ') return;
+    const tg = e.target;
+    if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'BUTTON' || tg.isContentEditable)) return;
+    if (typeof S === 'undefined' || !S || !S.running) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    stats.space++;
+    flashBtn();
+    manualAttack();
+  }, true);
+
+  window.TL_ATTACK_FX = {
+    stats,
+    swings: () => swings.slice(),
+    attack: manualAttack,
+    startSwing,
+    swingMs: SWING_MS
+  };
+})();
+
+</script>
+<script>
+/* tony juice 420 — Module 21: Town Safe-Zone Barrier, Dedicated Biome Spawn Territories,
+   7 Outer-Wilderness Boss Raid Arenas, Realm Threat & Random World Events, 2-Minute Countdown Banner,
+   Pulsing World Map & Minimap Beacons, Multiplayer Sync (tl_raid_event), and Shared Raid Loot Credit. */
+(() => {
+  'use strict';
+  if (window.TL_RAIDS) return;
+
+  // ---------------------------------------------------------------------------
+  // 1. STYLES (clean, non-overlapping HUD elements)
+  // ---------------------------------------------------------------------------
+  const css = document.createElement('style');
+  css.id = 'tlMod21Css';
+  css.textContent = [
+    '/* tony juice 420 — Safe Zones & Boss Raid Events */',
+    '#tlSafeZonePill{display:none;align-items:center;gap:5px;margin-top:4px;margin-left:4px;padding:3px 9px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.03em;background:rgba(16,44,30,.88);border:1px solid rgba(98,224,148,.55);color:#bdf7d2;box-shadow:0 2px 8px rgba(0,0,0,.35);pointer-events:none;vertical-align:middle}',
+    '#tlSafeZonePill.on{display:inline-flex}',
+    '#tlThreatPill{display:none;align-items:center;gap:5px;margin-top:4px;margin-left:4px;padding:3px 9px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.03em;background:rgba(68,22,18,.9);border:1px solid rgba(255,130,80,.65);color:#ffd2b8;cursor:pointer;pointer-events:auto;vertical-align:middle}',
+    '#tlThreatPill.on{display:inline-flex}',
+    '#tlRaidBanner{position:fixed;top:calc(44px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:10015;display:none;align-items:center;gap:12px;padding:8px 16px;border-radius:12px;max-width:min(560px,92vw);background:linear-gradient(95deg,rgba(88,16,28,.96),rgba(24,14,28,.97),rgba(88,16,28,.96));border:1.5px solid #ff6b7d;color:#fff0f2;box-shadow:0 10px 30px rgba(0,0,0,.72),0 0 18px rgba(255,90,110,.28);cursor:pointer;pointer-events:auto;font-family:Inter,system-ui,sans-serif;transition:transform .15s ease}',
+    '#tlRaidBanner:hover{transform:translateX(-50%) scale(1.015);border-color:#ffd082}',
+    '#tlRaidBanner.live{border-color:#ffd166;background:linear-gradient(95deg,rgba(116,22,22,.97),rgba(34,14,20,.98),rgba(116,22,22,.97));box-shadow:0 10px 30px rgba(0,0,0,.78),0 0 22px rgba(255,180,70,.38)}',
+    '#tlRaidBanner.victory{border-color:#58e096;background:linear-gradient(95deg,rgba(18,68,42,.97),rgba(14,34,28,.98),rgba(18,68,42,.97));box-shadow:0 10px 30px rgba(0,0,0,.72),0 0 22px rgba(88,224,150,.35)}',
+    '#tlRaidBanner .rb-ic{font-size:22px;line-height:1;flex-shrink:0}',
+    '#tlRaidBanner .rb-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}',
+    '#tlRaidBanner .rb-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+    '#tlRaidBanner .rb-tag{font-size:9.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border-radius:999px;background:rgba(255,107,125,.24);border:1px solid rgba(255,130,145,.55);color:#ffd5da}',
+    '#tlRaidBanner.live .rb-tag{background:rgba(255,209,102,.22);border-color:rgba(255,209,102,.65);color:#ffe9a8}',
+    '#tlRaidBanner.victory .rb-tag{background:rgba(88,224,150,.22);border-color:rgba(88,224,150,.65);color:#c4ffe0}',
+    '#tlRaidBanner .rb-title{font-size:13px;font-weight:800;color:#fff5e0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '#tlRaidBanner .rb-sub{font-size:11px;color:#e5ced4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '#tlRaidBanner .rb-timer{font-size:17px;font-weight:900;font-variant-numeric:tabular-nums;color:#ffd878;background:rgba(0,0,0,.38);border:1px solid rgba(255,216,120,.4);padding:4px 10px;border-radius:8px;flex-shrink:0;text-align:center;min-width:60px}',
+    '#tlRaidBanner .rb-hpwrap{width:100%;height:6px;background:rgba(255,255,255,.14);border-radius:4px;overflow:hidden;margin-top:3px}',
+    '#tlRaidBanner .rb-hpfill{height:100%;background:linear-gradient(90deg,#ff4d5a,#ffb347);transition:width .2s ease}',
+    'body.tl-raid-active #tlWaypointHud{top:calc(104px + env(safe-area-inset-top))!important}',
+    '#tlRaidCompass{position:fixed;bottom:calc(134px + env(safe-area-inset-bottom));right:14px;z-index:89;display:none;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:rgba(36,14,24,.92);border:1.5px solid rgba(255,112,128,.7);color:#ffe4e8;font-size:11.5px;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.55);cursor:pointer;pointer-events:auto}',
+    '#tlRaidCompass:hover{border-color:#ffd878;background:rgba(56,20,32,.96)}',
+    '#tlRaidCompass .rc-arrow{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:rgba(255,95,115,.25);color:#ffd878;font-size:13px;font-weight:900;transition:transform .2s ease}',
+    '#tlHudMiniRaid{position:absolute;top:4px;left:4px;width:116px;height:116px;border-radius:7px;pointer-events:none;z-index:2}',
+    '.tl-threat-bar{width:100%;height:10px;background:rgba(255,255,255,.1);border-radius:6px;overflow:hidden;border:1px solid rgba(255,160,90,.35);margin:6px 0}',
+    '.tl-threat-fill{height:100%;background:linear-gradient(90deg,#f59e0b,#ef4444);transition:width .25s ease}',
+    '.tl-arena-chip{display:inline-block;font-size:11px;padding:3px 8px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(215,180,91,.3);margin:2px 4px 2px 0;color:#e8dcc2}',
+    '@media (max-width:640px){#tlRaidBanner{top:calc(40px + env(safe-area-inset-top));padding:6px 10px;gap:8px}#tlRaidBanner .rb-title{font-size:11.5px}#tlRaidBanner .rb-timer{font-size:14px;padding:3px 7px;min-width:48px}#tlRaidCompass{bottom:calc(124px + env(safe-area-inset-bottom));right:8px;font-size:10.5px;padding:5px 9px}}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  // ---------------------------------------------------------------------------
+  // 2. CANONICAL TOWN SAFE ZONES
+  // ---------------------------------------------------------------------------
+  const TOWN_SAFE_ZONES = [];
+
+  function rebuildTownSafeZones() {
+    TOWN_SAFE_ZONES.length = 0;
+    const src = (typeof W !== 'undefined' && W && Array.isArray(W.settlements) && W.settlements.length)
+      ? W.settlements
+      : (typeof SETTLEMENTS !== 'undefined' && Array.isArray(SETTLEMENTS) ? SETTLEMENTS : []);
+    for (const s of src) {
+      const r = Number(s.r) || 8;
+      // Clean exclusion buffer well outside every town/village outer buildings & gates
+      const safeR = s.type === 'town' ? (r + 7) : (r + 6);
+      TOWN_SAFE_ZONES.push({
+        id: s.id,
+        name: s.name,
+        type: s.type || 'village',
+        x: Math.round(s.x),
+        y: Math.round(s.y),
+        r,
+        safeR
+      });
+    }
+    return TOWN_SAFE_ZONES;
+  }
+
+  function isInTownSafeZone(x, y, extraPad) {
+    if (!TOWN_SAFE_ZONES.length) rebuildTownSafeZones();
+    const pad = Number(extraPad) || 0;
+    for (const z of TOWN_SAFE_ZONES) {
+      if (Math.hypot(x - z.x, y - z.y) <= z.safeR + pad) return z;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. DEDICATED BIOME & DIFFICULTY SPAWN TERRITORIES (360x360 MAP)
+  // ---------------------------------------------------------------------------
+  const B = (typeof BIOME !== 'undefined' && BIOME) ? BIOME : {
+    WATER: 0, SHALLOW: 1, GRASS: 2, FOREST: 3, MOUNTAIN: 4, SNOW: 5, SAND: 6,
+    JUNGLE: 7, FARM: 8, CAVE: 9, ASTRAL: 10, PLAZA: 11, ROAD: 12, SWAMP: 13,
+    VOLCANO: 14, CRYSTAL: 15, SHADOW: 16, COAST: 17, SAVANNA: 18, RUINS: 19
+  };
+
+  const TERRITORIES = [
+    { id: 'starter_meadows', name: 'Starter Meadows & Outskirts', tier: 'Lv.1–5',  minLv: 1,  maxLv: 5,  biomes: [B.GRASS, B.FARM, B.COAST],          color: '#78c864' },
+    { id: 'whispering_woods', name: 'Whispering Woods & Thicket', tier: 'Lv.5–15', minLv: 5,  maxLv: 15, biomes: [B.FOREST, B.JUNGLE],                color: '#34a853' },
+    { id: 'mirefen_swamps',  name: 'Mirefen Swamps & Ruins',      tier: 'Lv.12–24',minLv: 12, maxLv: 24, biomes: [B.SWAMP, B.RUINS],                  color: '#5fa878' },
+    { id: 'sunscorched_desert', name: 'Sunscorched Desert Ruins', tier: 'Lv.20–35',minLv: 20, maxLv: 35, biomes: [B.SAND, B.SAVANNA],                 color: '#e0b050' },
+    { id: 'frostfang_peaks', name: 'Frostfang Northern Peaks',    tier: 'Lv.32–50',minLv: 32, maxLv: 50, biomes: [B.SNOW, B.CAVE, B.CRYSTAL],         color: '#7dd3fc' },
+    { id: 'ashen_volcano',   name: 'Ashen Volcanic Ridges',       tier: 'Lv.45–70+',minLv: 45,maxLv: 99, biomes: [B.VOLCANO, B.SHADOW, B.ASTRAL],     color: '#f87171' }
+  ];
+
+  function getTerritoryForBiome(b) {
+    for (const t of TERRITORIES) {
+      if (t.biomes.includes(b)) return t;
+    }
+    return TERRITORIES[0];
+  }
+
+  function getTerritoryAt(x, y) {
+    if (typeof W === 'undefined' || !W || !W.biome) return TERRITORIES[0];
+    const tx = Math.max(0, Math.min(W.w - 1, Math.floor(x)));
+    const ty = Math.max(0, Math.min(W.h - 1, Math.floor(y)));
+    return getTerritoryForBiome(W.biome[ty * W.w + tx]);
+  }
+
+  function isValidWildTile(x, y, extraTownPad) {
+    if (typeof W === 'undefined' || !W || !W.biome) return false;
+    const tx = Math.floor(x), ty = Math.floor(y);
+    if (tx < 4 || ty < 4 || tx >= W.w - 4 || ty >= W.h - 4) return false;
+    const idx = ty * W.w + tx;
+    if (W.occ && W.occ[idx]) return false;
+    const b = W.biome[idx];
+    if (b === B.WATER || b === B.SHALLOW || b === B.MOUNTAIN || b === B.PLAZA) return false;
+    if (typeof WALKABLE !== 'undefined' && !WALKABLE.has(b)) return false;
+    if (isInTownSafeZone(tx, ty, extraTownPad || 0)) return false;
+    return true;
+  }
+
+  function findNearestWildTile(cx, cy, extraTownPad, maxRadius) {
+    const rad = maxRadius || 48;
+    if (isValidWildTile(cx, cy, extraTownPad)) return { x: Math.floor(cx), y: Math.floor(cy) };
+    for (let r = 2; r <= rad; r += 2) {
+      const steps = Math.max(8, Math.round(r * 2.5));
+      for (let k = 0; k < steps; k++) {
+        const a = (k / steps) * Math.PI * 2;
+        const tx = Math.round(cx + Math.cos(a) * r);
+        const ty = Math.round(cy + Math.sin(a) * r);
+        if (isValidWildTile(tx, ty, extraTownPad)) return { x: tx, y: ty };
+      }
+    }
+    // Global fallback scan
+    if (typeof W !== 'undefined' && W && W.w) {
+      for (let tries = 0; tries < 400; tries++) {
+        const tx = 8 + Math.floor(Math.random() * (W.w - 16));
+        const ty = 8 + Math.floor(Math.random() * (W.h - 16));
+        if (isValidWildTile(tx, ty, extraTownPad)) return { x: tx, y: ty };
+      }
+    }
+    return { x: 200, y: 200 };
+  }
+
+  function findScatterPointForMob(kind) {
+    if (typeof W === 'undefined' || !W || !W.biome) return { x: 180, y: 180 };
+    const def = (typeof MOBS !== 'undefined' && MOBS[kind]) ? MOBS[kind] : null;
+    const allowedBiomes = (def && Array.isArray(def.biomes) && def.biomes.length) ? def.biomes : null;
+    const minSpacing = 4.2;
+    for (let tries = 0; tries < 180; tries++) {
+      const tx = 6 + Math.floor(Math.random() * (W.w - 12));
+      const ty = 6 + Math.floor(Math.random() * (W.h - 12));
+      if (!isValidWildTile(tx, ty, 1)) continue;
+      if (allowedBiomes && !allowedBiomes.includes(W.biome[ty * W.w + tx])) continue;
+      let crowded = false;
+      if (Array.isArray(W.mobs)) {
+        for (let i = 0; i < W.mobs.length; i++) {
+          const o = W.mobs[i];
+          if (!o || o.hp <= 0) continue;
+          if (Math.abs(o.x - tx) < minSpacing && Math.abs(o.y - ty) < minSpacing) {
+            crowded = true; break;
+          }
+        }
+      }
+      if (!crowded) return { x: tx, y: ty };
+    }
+    // Relax spacing if needed
+    for (let tries = 0; tries < 120; tries++) {
+      const tx = 6 + Math.floor(Math.random() * (W.w - 12));
+      const ty = 6 + Math.floor(Math.random() * (W.h - 12));
+      if (isValidWildTile(tx, ty, 1)) return { x: tx, y: ty };
+    }
+    return findNearestWildTile(200, 200, 2, 60);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. SEVEN OUTER-WILDERNESS BOSS RAID ARENAS
+  // ---------------------------------------------------------------------------
+  const RAID_ARENAS = [
+    { id: 'ashen_crater',     name: 'Ashen Crater',      seedX: 232, seedY: 56,  x: 232, y: 56,  bossIdx: 0, biome: 'Ashen Volcanic Ridges',   minions: ['fire_imp', 'lava_golem', 'ember_hound'],    color: '#ff5733' },
+    { id: 'frostfang_citadel',name: 'Frostfang Citadel', seedX: 46,  seedY: 252, x: 46,  y: 252, bossIdx: 1, biome: 'Frostfang Northern Peaks', minions: ['frost_wolf', 'ice_wraith', 'snow_troll'],   color: '#5ce1e6' },
+    { id: 'sunken_crypt',     name: 'Sunken Crypt',      seedX: 112, seedY: 248, x: 112, y: 248, bossIdx: 3, biome: 'Mirefen Swamps',          minions: ['bog_slime', 'mire_toad', 'swamp_lurker'],   color: '#34d399' },
+    { id: 'bloodmoon_ruins',  name: 'Bloodmoon Ruins',   seedX: 28,  seedY: 184, x: 28,  y: 184, bossIdx: 2, biome: 'Ancient Ruins',           minions: ['skeleton', 'crypt_ghoul', 'shadow_fiend'],  color: '#c084fc' },
+    { id: 'dragons_roost',    name: "Dragon's Roost",    seedX: 210, seedY: 34,  x: 210, y: 34,  bossIdx: 4, biome: 'Starfall Astral Scar',    minions: ['astral_wisp', 'drake', 'void_stalker'],     color: '#38bdf8' },
+    { id: 'obsidian_spire',   name: 'Obsidian Spire',    seedX: 252, seedY: 244, x: 252, y: 244, bossIdx: 2, biome: 'Cursed Shadowlands',      minions: ['shadow_fiend', 'void_stalker', 'dark_knight'], color: '#a855f7' },
+    { id: 'cursed_crossroads',name: 'Cursed Crossroads', seedX: 238, seedY: 142, x: 238, y: 142, bossIdx: 0, biome: 'Crystal Frontier',        minions: ['crystal_golem', 'bandit', 'prism_wyvern'],  color: '#fbbf24' }
+  ];
+
+  const EVENT_TYPES = [
+    { id: 'boss_raid',       label: 'World Boss Raid',       icon: '🐉', vanguardCount: 5, bonusGold: 0,   desc: 'A dread World Boss rallies its vanguard!' },
+    { id: 'ambush_caravan',  label: 'Ambush Supply Caravan', icon: '🏴‍☠️', vanguardCount: 6, bonusGold: 650, desc: 'Raiders seized a royal caravan — reclaim the treasure!' },
+    { id: 'cursed_obelisk',  label: 'Cursed Obelisk Surge',  icon: '🔮', vanguardCount: 5, bonusGold: 400, desc: 'Dark energy erupts from an ancient obelisk!' }
+  ];
+
+  let arenasVerified = false;
+  function verifyRaidArenas() {
+    if (typeof W === 'undefined' || !W || !W.biome) return;
+    rebuildTownSafeZones();
+    for (const a of RAID_ARENAS) {
+      // Ensure every arena is at least 14 tiles OUTSIDE every Town Safe Zone and on walkable dry land
+      const pt = findNearestWildTile(a.seedX, a.seedY, 14, 70);
+      a.x = pt.x;
+      a.y = pt.y;
+    }
+    arenasVerified = true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. STATE, REALM THREAT & QUESTS
+  // ---------------------------------------------------------------------------
+  const LS_THREAT = 'tl_realm_threat_v1';
+  function loadThreat() {
+    try { return Math.max(0, Math.min(100, Number(localStorage.getItem(LS_THREAT)) || 0)); } catch (_) { return 0; }
+  }
+  function saveThreat(v) {
+    try { localStorage.setItem(LS_THREAT, String(Math.round(v))); } catch (_) {}
+  }
+
+  const RAID_COUNTDOWN_MS = 120000; // 2:00 countdown
+  const VANGUARD_TO_BOSS_MS = 10000; // 10s after vanguard wave (or earlier if vanguard cleared)
+  const RANDOM_EVENT_MIN_MS = 900000;  // 15 min
+  const RANDOM_EVENT_MAX_MS = 1200000; // 20 min
+
+  const state = {
+    realmThreat: loadThreat(),
+    activeRaid: null, // { id, eventType, arena, bossDef, phase:'countdown'|'vanguard'|'boss'|'cleared', startAt, spawnAt, bossSpawnAt, vanguardIds:[], bossMob, contributors:{}, lootClaimed:false }
+    lastArenaId: null,
+    nextRandomEventAt: Date.now() + RANDOM_EVENT_MIN_MS + Math.floor(Math.random() * (RANDOM_EVENT_MAX_MS - RANDOM_EVENT_MIN_MS)),
+    raidQuest: { active: false, kills: 0, target: 5, completedCount: 0 },
+    victoryUntil: 0,
+    victoryText: '',
+    stats: { redirectedSpawns: 0, repelledMobs: 0, raidsTriggered: 0, bossesSpawned: 0, sharedLoots: 0, syncedRemote: 0 }
+  };
+
+  function getWorldBosses() {
+    if (window.TL_MMO && Array.isArray(window.TL_MMO.WORLD_BOSSES) && window.TL_MMO.WORLD_BOSSES.length) {
+      return window.TL_MMO.WORLD_BOSSES;
+    }
+    return [
+      { id: 'ignis',  name: 'Ignis the Volcanic Wyrm', hp: 1600, atk: 34, def: 12, xp: 900,  gold: 1500, color: '#ff4b2b', drop: 'gem_ruby',     biomeHint: 'Volcanic Ridge' },
+      { id: 'frost',  name: 'Frostmourne Titan',       hp: 1800, atk: 32, def: 16, xp: 950,  gold: 1650, color: '#5ce1e6', drop: 'gem_sapphire', biomeHint: 'Frozen Peaks' },
+      { id: 'void',   name: 'Void Sovereign',          hp: 2100, atk: 40, def: 14, xp: 1200, gold: 2100, color: '#8b5cf6', drop: 'gem_obsidian', biomeHint: 'Shadowlands' },
+      { id: 'bog',    name: 'Bog Behemoth',            hp: 1450, atk: 28, def: 14, xp: 800,  gold: 1300, color: '#34d399', drop: 'gem_emerald',  biomeHint: 'Southern Mire' },
+      { id: 'astral', name: 'Astral Leviathan',        hp: 2400, atk: 44, def: 18, xp: 1500, gold: 2800, color: '#38bdf8', drop: 'gem_astral',   biomeHint: 'Starfall Scar' }
+    ];
+  }
+
+  function compassDir(fromX, fromY, toX, toY) {
+    const dx = toX - fromX, dy = toY - fromY;
+    const deg = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+    const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+    return dirs[Math.round(deg / 45) % 8];
+  }
+
+  function fmtMMSS(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return m + ':' + (r < 10 ? '0' : '') + r;
+  }
+
+  function announceChat(msg) {
+    try {
+      if (typeof addChat === 'function') addChat('Realm', msg, true);
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. MULTIPLAYER SYNC (op: "tl_raid_event")
+  // ---------------------------------------------------------------------------
+  function broadcastRaidEvent(payload) {
+    try {
+      if (typeof S === 'undefined' || !S || !S.net || typeof S.net.send !== 'function') return;
+      S.net.send({ k: 'mmo', op: 'tl_raid_event', data: payload });
+    } catch (_) {}
+  }
+
+  function hookNetRecv() {
+    try {
+      if (typeof Net === 'undefined' || !Net.prototype || typeof Net.prototype.recv !== 'function' || Net.prototype.recv.__tlRaid21) return;
+      const prev = Net.prototype.recv;
+      const wrapped = function (m) {
+        try {
+          if (m && m.k === 'mmo' && m.op === 'tl_raid_event' && m.data) {
+            const fromSelf = m.from && typeof P !== 'undefined' && P && m.from === P.name;
+            if (!fromSelf) handleRemoteRaidEvent(m.from, m.data);
+            return;
+          }
+        } catch (_) {}
+        return prev.apply(this, arguments);
+      };
+      wrapped.__tlRaid21 = true;
+      Net.prototype.recv = wrapped;
+    } catch (_) {}
+  }
+
+  function handleRemoteRaidEvent(from, d) {
+    if (!d || !d.action) return;
+    state.stats.syncedRemote++;
+    if (d.action === 'start') {
+      if (state.activeRaid && state.activeRaid.id === d.id) return;
+      const arena = RAID_ARENAS.find(a => a.id === d.arenaId) || RAID_ARENAS[0];
+      const bosses = getWorldBosses();
+      const bossDef = bosses[(Number(d.bossIdx) || 0) % bosses.length];
+      const evType = EVENT_TYPES.find(e => e.id === d.eventTypeId) || EVENT_TYPES[0];
+      const spawnAt = Math.max(Date.now() + 3000, Number(d.spawnAt) || (Date.now() + RAID_COUNTDOWN_MS));
+      startRaidInternal({ id: d.id, arena, bossDef, evType, spawnAt, fromRemote: true, triggeredBy: from || 'Realm' });
+    } else if (d.action === 'dmg' && state.activeRaid && state.activeRaid.id === d.id && d.player) {
+      const dmg = Math.max(1, Number(d.dmg) || 0);
+      state.activeRaid.contributors[d.player] = (state.activeRaid.contributors[d.player] || 0) + dmg;
+    } else if (d.action === 'clear' && state.activeRaid && state.activeRaid.id === d.id) {
+      if (d.contributors && typeof d.contributors === 'object') {
+        for (const [k, v] of Object.entries(d.contributors)) {
+          state.activeRaid.contributors[k] = Math.max(state.activeRaid.contributors[k] || 0, Number(v) || 0);
+        }
+      }
+      if (state.activeRaid.bossMob && state.activeRaid.bossMob.hp > 0) state.activeRaid.bossMob.hp = 0;
+      finalizeRaidVictory(state.activeRaid, true);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7. SAFE-ZONE ENFORCEMENT & MOB TERRITORY SCATTER
+  // ---------------------------------------------------------------------------
+  function isFriendlyOrExcluded(m) {
+    if (!m) return true;
+    if (m.isPet || m.isSummon || m.tamed || m.friendly || m.ally) return true;
+    return false;
+  }
+
+  function relocateMobToWilderness(m, countAsRedirect) {
+    if (!m || isFriendlyOrExcluded(m)) return;
+    if (!arenasVerified) verifyRaidArenas();
+    let pt;
+    if (m.isWorldBoss || (typeof MOBS !== 'undefined' && MOBS[m.kind] && MOBS[m.kind].worldBoss)) {
+      const arena = (state.activeRaid && state.activeRaid.arena) || RAID_ARENAS[Math.floor(Math.random() * RAID_ARENAS.length)];
+      pt = { x: arena.x, y: arena.y };
+    } else {
+      pt = findScatterPointForMob(m.kind);
+    }
+    m.x = pt.x;
+    m.y = pt.y;
+    m.hx = pt.x;
+    m.hy = pt.y;
+    m.home = { x: pt.x, y: pt.y };
+    m.wx = pt.x;
+    m.wy = pt.y;
+    m.aggro = false;
+    m.raid = false;
+    if (countAsRedirect) state.stats.redirectedSpawns++;
+  }
+
+  function enforceSafeZones(isInitSweep) {
+    if (typeof W === 'undefined' || !W || !Array.isArray(W.mobs)) return 0;
+    if (!TOWN_SAFE_ZONES.length) rebuildTownSafeZones();
+    let touched = 0;
+    const nowMs = Date.now();
+    for (let i = 0; i < W.mobs.length; i++) {
+      const m = W.mobs[i];
+      if (!m || m.hp <= 0 || isFriendlyOrExcluded(m)) continue;
+      const z = isInTownSafeZone(m.x, m.y, 0);
+      if (z) {
+        touched++;
+        if (isInitSweep) {
+          relocateMobToWilderness(m, true);
+        } else {
+          // Town Gate Leash / Repel!
+          m.aggro = false;
+          m.raid = false;
+          state.stats.repelledMobs++;
+          if (!m._lastRepelToast || nowMs - m._lastRepelToast > 2600) {
+            m._lastRepelToast = nowMs;
+            if (typeof floatText === 'function') floatText(m.x, m.y, '🛡️ Repelled by Town Guards', '#9ef5be');
+          }
+          // Ensure home itself is outside every Town Safe Zone
+          if (!m.home || isInTownSafeZone(m.home.x, m.home.y, 2)) {
+            const pt = m.isWorldBoss
+              ? { x: RAID_ARENAS[0].x, y: RAID_ARENAS[0].y }
+              : findScatterPointForMob(m.kind);
+            m.home = { x: pt.x, y: pt.y };
+            m.hx = pt.x; m.hy = pt.y;
+          }
+          // Push outside the safe zone perimeter immediately along the outward radial vector
+          const dx = m.x - z.x, dy = m.y - z.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const targetR = z.safeR + 2.5;
+          const nx = Math.max(4, Math.min(W.w - 5, z.x + (dx / d) * targetR));
+          const ny = Math.max(4, Math.min(W.h - 5, z.y + (dy / d) * targetR));
+          if (isValidWildTile(nx, ny, 0)) {
+            m.x = nx; m.y = ny;
+          } else {
+            m.x = m.home.x; m.y = m.home.y;
+          }
+          m.wx = m.home.x; m.wy = m.home.y;
+        }
+      } else if (m.home && isInTownSafeZone(m.home.x, m.home.y, 1)) {
+        const pt = findScatterPointForMob(m.kind);
+        m.home = { x: pt.x, y: pt.y };
+        m.hx = pt.x; m.hy = pt.y;
+      }
+    }
+    return touched;
+  }
+
+  // Intercept W.mobs.push so NO spawn routine anywhere can ever place a hostile mob or boss inside town!
+  function hookMobArrayPush() {
+    if (typeof W === 'undefined' || !W || !Array.isArray(W.mobs) || W.mobs.__tlSafePush) return;
+    const origPush = Array.prototype.push;
+    W.mobs.push = function () {
+      for (let i = 0; i < arguments.length; i++) {
+        const m = arguments[i];
+        if (m && typeof m.x === 'number' && typeof m.y === 'number' && !isFriendlyOrExcluded(m)) {
+          if (isInTownSafeZone(m.x, m.y, 0)) {
+            relocateMobToWilderness(m, true);
+          }
+        }
+      }
+      return origPush.apply(this, arguments);
+    };
+    W.mobs.__tlSafePush = true;
+  }
+
+  // Hook mod1's populateExpandedBiomes so regular creature spawns use our clean Territory Scatter
+  function hookBiomePopulation() {
+    if (!window.TL_CONTENT || typeof window.TL_CONTENT.populateExpandedBiomes !== 'function' || window.TL_CONTENT.populateExpandedBiomes.__tlTerr21) return;
+    const origPop = window.TL_CONTENT.populateExpandedBiomes;
+    const wrapped = function () {
+      const before = (typeof W !== 'undefined' && W && W.mobs) ? W.mobs.length : 0;
+      const res = origPop.apply(this, arguments);
+      if (typeof W !== 'undefined' && W && Array.isArray(W.mobs)) {
+        for (let i = before; i < W.mobs.length; i++) {
+          const m = W.mobs[i];
+          if (m && isInTownSafeZone(m.x, m.y, 0)) relocateMobToWilderness(m, true);
+        }
+      }
+      return res;
+    };
+    wrapped.__tlTerr21 = true;
+    window.TL_CONTENT.populateExpandedBiomes = wrapped;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 8. RAID LIFECYCLE: COUNTDOWN -> VANGUARD WAVE -> WORLD BOSS -> SHARED LOOT
+  // ---------------------------------------------------------------------------
+  function startRaidInternal({ id, arena, bossDef, evType, spawnAt, fromRemote, triggeredBy }) {
+    if (!arenasVerified) verifyRaidArenas();
+    const raid = {
+      id: id || ('raid_' + Date.now() + '_' + Math.floor(Math.random() * 9999)),
+      eventType: evType || EVENT_TYPES[0],
+      arena: arena || RAID_ARENAS[0],
+      bossDef: bossDef || getWorldBosses()[0],
+      phase: 'countdown',
+      startAt: Date.now(),
+      spawnAt: spawnAt || (Date.now() + RAID_COUNTDOWN_MS),
+      bossSpawnAt: 0,
+      vanguardMobs: [],
+      bossMob: null,
+      contributors: {},
+      lootClaimed: false,
+      triggeredBy: triggeredBy || (typeof P !== 'undefined' && P ? P.name : 'Realm')
+    };
+    state.activeRaid = raid;
+    state.lastArenaId = raid.arena.id;
+    state.stats.raidsTriggered++;
+
+    const dir = (typeof P !== 'undefined' && P) ? compassDir(P.x, P.y, raid.arena.x, raid.arena.y) : 'N';
+    const msg = raid.eventType.icon + ' ' + raid.eventType.label.toUpperCase() + ': ' + raid.bossDef.name +
+      ' incoming at ' + raid.arena.name + ' (' + raid.arena.x + ', ' + raid.arena.y + ' · ' + dir + ') in 2:00! Rally now!';
+    announceChat(msg);
+    if (typeof toast === 'function') toast(msg, 'astral');
+
+    if (!fromRemote) {
+      const bosses = getWorldBosses();
+      const bIdx = Math.max(0, bosses.findIndex(b => b.id === raid.bossDef.id));
+      broadcastRaidEvent({
+        action: 'start',
+        id: raid.id,
+        arenaId: raid.arena.id,
+        bossIdx: bIdx,
+        eventTypeId: raid.eventType.id,
+        spawnAt: raid.spawnAt
+      });
+    }
+    updateRaidHud();
+    return raid;
+  }
+
+  function triggerRaid(opts) {
+    if (!arenasVerified) verifyRaidArenas();
+    const o = opts || {};
+    if (state.activeRaid && state.activeRaid.phase !== 'cleared' && !o.force) {
+      if (typeof toast === 'function') toast('A Boss Raid is already active at ' + state.activeRaid.arena.name + '!', 'warn');
+      return state.activeRaid;
+    }
+    const pool = RAID_ARENAS.filter(a => a.id !== state.lastArenaId);
+    const arena = o.arenaId
+      ? (RAID_ARENAS.find(a => a.id === o.arenaId) || RAID_ARENAS[0])
+      : pool[Math.floor(Math.random() * pool.length)];
+    const bosses = getWorldBosses();
+    const bossIdx = typeof o.bossIdx === 'number' ? (o.bossIdx % bosses.length) : (arena.bossIdx % bosses.length);
+    const bossDef = bosses[bossIdx];
+    const evType = o.eventTypeId
+      ? (EVENT_TYPES.find(e => e.id === o.eventTypeId) || EVENT_TYPES[0])
+      : (o.randomType ? EVENT_TYPES[Math.floor(Math.random() * EVENT_TYPES.length)] : EVENT_TYPES[0]);
+    const countdownMs = typeof o.countdownMs === 'number' ? o.countdownMs : RAID_COUNTDOWN_MS;
+    return startRaidInternal({
+      arena,
+      bossDef,
+      evType,
+      spawnAt: Date.now() + countdownMs,
+      fromRemote: false,
+      triggeredBy: o.triggeredBy || (typeof P !== 'undefined' && P ? P.name : 'Realm')
+    });
+  }
+
+  function pickValidMinionKind(candidates) {
+    if (typeof MOBS === 'undefined') return 'wolf';
+    for (const k of candidates) {
+      if (MOBS[k]) return k;
+    }
+    const keys = Object.keys(MOBS).filter(k => !MOBS[k].worldBoss && !MOBS[k].passive);
+    return keys[Math.floor(Math.random() * keys.length)] || 'wolf';
+  }
+
+  function spawnVanguardWave(raid) {
+    if (!raid || raid.phase !== 'countdown') return;
+    if (typeof W === 'undefined' || !W || !Array.isArray(W.mobs)) return;
+    raid.phase = 'vanguard';
+    raid.bossSpawnAt = Date.now() + VANGUARD_TO_BOSS_MS;
+    raid.vanguardMobs = [];
+    const count = raid.eventType.vanguardCount || 5;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + (Math.random() * 0.4);
+      const distR = 4 + Math.random() * 3.5;
+      const pt = findNearestWildTile(raid.arena.x + Math.cos(angle) * distR, raid.arena.y + Math.sin(angle) * distR, 4, 20);
+      const kind = pickValidMinionKind(raid.arena.minions || []);
+      const def = (typeof MOBS !== 'undefined' && MOBS[kind]) ? MOBS[kind] : { n: 'Raid Vanguard', hp: 140, atk: 18, xp: 85, c: raid.arena.color, sz: 1.15 };
+      const mob = {
+        id: 'vg_' + raid.id + '_' + i,
+        kind,
+        name: 'Raid ' + (def.n || 'Vanguard'),
+        x: pt.x, y: pt.y,
+        hx: pt.x, hy: pt.y,
+        home: { x: pt.x, y: pt.y },
+        hp: Math.round((def.hp || 120) * 1.15),
+        maxhp: Math.round((def.hp || 120) * 1.15),
+        atk: def.atk || 16,
+        xp: Math.round((def.xp || 60) * 1.3),
+        cd: 0, t: Math.random() * 6,
+        aggro: false,
+        raidId: raid.id,
+        isVanguard: true
+      };
+      W.mobs.push(mob);
+      raid.vanguardMobs.push(mob);
+    }
+    const msg = '⚔️ VANGUARD WAVE at ' + raid.arena.name + '! ' + count + ' raiders have arrived — ' + raid.bossDef.name + ' emerges in 10s!';
+    announceChat(msg);
+    if (typeof toast === 'function') toast(msg, 'astral');
+    updateRaidHud();
+  }
+
+  function spawnRaidBoss(raid) {
+    if (!raid || raid.bossMob) return;
+    if (typeof W === 'undefined' || !W || !Array.isArray(W.mobs)) return;
+    raid.phase = 'boss';
+    const def = raid.bossDef;
+    const pt = findNearestWildTile(raid.arena.x, raid.arena.y, 6, 24);
+    if (typeof MOBS !== 'undefined' && !MOBS[def.id]) {
+      MOBS[def.id] = { n: def.name, hp: def.hp, atk: def.atk, xp: def.xp, c: def.color, sz: 1.95, lv: 25, beh: 'worldboss', biomes: [], worldBoss: true };
+    }
+    const boss = {
+      id: 'wb_' + raid.id,
+      raidId: raid.id,
+      kind: def.id,
+      name: def.name,
+      x: pt.x, y: pt.y,
+      hx: pt.x, hy: pt.y,
+      home: { x: pt.x, y: pt.y },
+      hp: def.hp, maxhp: def.hp,
+      atk: def.atk, def: def.def,
+      xp: def.xp,
+      gold: def.gold + (raid.eventType.bonusGold || 0),
+      color: def.color,
+      drop: def.drop,
+      isWorldBoss: true,
+      level: 25,
+      r: 1.25,
+      cd: 0,
+      t: 0
+    };
+    W.mobs.push(boss);
+    raid.bossMob = boss;
+    if (window.TL_MMO && window.TL_MMO.state) {
+      window.TL_MMO.state.worldBoss = boss;
+      window.TL_MMO.state.nextBossAt = Date.now() + 365 * 86400000;
+    }
+    state.stats.bossesSpawned++;
+    const msg = '🐉 WORLD BOSS LIVE: ' + def.name + ' has emerged at ' + raid.arena.name + ' (' + pt.x + ', ' + pt.y + ')! All raiders who land hits share loot!';
+    announceChat(msg);
+    if (typeof toast === 'function') toast(msg, 'astral');
+    updateRaidHud();
+  }
+
+  function finalizeRaidVictory(raid, fromRemote) {
+    if (!raid || raid.lootClaimed) return;
+    raid.lootClaimed = true;
+    raid.phase = 'cleared';
+    if (window.TL_MMO && window.TL_MMO.state && window.TL_MMO.state.worldBoss && window.TL_MMO.state.worldBoss.id === (raid.bossMob && raid.bossMob.id)) {
+      window.TL_MMO.state.worldBoss = null;
+    }
+    const myName = (typeof P !== 'undefined' && P && P.name) ? P.name : 'Hero';
+    const contribNames = Object.keys(raid.contributors).filter(k => raid.contributors[k] > 0);
+    const iContributed = raid.contributors[myName] > 0;
+
+    if (iContributed && typeof P !== 'undefined' && P) {
+      const def = raid.bossDef;
+      const goldReward = (raid.bossMob ? raid.bossMob.gold : def.gold) || 1500;
+      const xpReward = def.xp || 900;
+      P.gold = (P.gold || 0) + goldReward;
+      if (typeof gainXP === 'function') gainXP(xpReward);
+      if (Array.isArray(P.inv)) {
+        const drops = [def.drop, 'boss_trophy', 'health_potion'];
+        for (const id of drops) {
+          if (!id) continue;
+          const ex = P.inv.find(x => x.id === id);
+          if (ex) ex.qty += (id === 'health_potion' ? 2 : 1);
+          else P.inv.push({ id, qty: id === 'health_potion' ? 2 : 1 });
+        }
+      }
+      state.stats.sharedLoots++;
+      if (typeof updHUD === 'function') updHUD();
+      const gemName = (typeof ITEMS !== 'undefined' && ITEMS[def.drop]) ? ITEMS[def.drop].n : def.drop;
+      if (typeof toast === 'function') toast('🏆 RAID VICTORY! Shared Loot: +' + goldReward + 'g, +' + xpReward + ' XP, ' + gemName + ' & World Boss Trophy!', 'good');
+    }
+
+    const roster = contribNames.length ? contribNames.join(', ') : myName;
+    state.victoryText = '🏆 ' + raid.bossDef.name + ' SLAIN at ' + raid.arena.name + '! Raiders credited: ' + roster;
+    state.victoryUntil = Date.now() + 9000;
+    announceChat(state.victoryText);
+
+    if (!fromRemote) {
+      broadcastRaidEvent({ action: 'clear', id: raid.id, contributors: raid.contributors });
+    }
+    state.activeRaid = null;
+    state.nextRandomEventAt = Date.now() + RANDOM_EVENT_MIN_MS + Math.floor(Math.random() * (RANDOM_EVENT_MAX_MS - RANDOM_EVENT_MIN_MS));
+    updateRaidHud();
+  }
+
+  function fastForwardCountdown(msLeft) {
+    if (!state.activeRaid) return false;
+    const rem = Math.max(0, Number(msLeft) || 0);
+    if (state.activeRaid.phase === 'countdown') {
+      state.activeRaid.spawnAt = Date.now() + rem;
+      if (rem === 0) spawnVanguardWave(state.activeRaid);
+      return true;
+    }
+    if (state.activeRaid.phase === 'vanguard') {
+      state.activeRaid.bossSpawnAt = Date.now() + rem;
+      if (rem === 0) spawnRaidBoss(state.activeRaid);
+      return true;
+    }
+    return false;
+  }
+
+  function addThreat(amount, reason) {
+    const add = Number(amount) || 0;
+    if (add <= 0) return state.realmThreat;
+    state.realmThreat = Math.min(100, state.realmThreat + add);
+    saveThreat(state.realmThreat);
+    if (state.realmThreat >= 100 && !state.activeRaid) {
+      state.realmThreat = 0;
+      saveThreat(0);
+      if (typeof toast === 'function') toast('🔥 REALM THREAT 100%! A Boss Raid has been triggered!', 'astral');
+      triggerRaid({ randomType: false, triggeredBy: reason || 'Realm Threat' });
+    }
+    updateRaidHud();
+    return state.realmThreat;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 9. COMBAT HOOK: TRACK REALM THREAT, RAID QUEST & SHARED RAID LOOT CREDIT
+  // ---------------------------------------------------------------------------
+  function recordRaidDamage(m, dmg) {
+    if (!m || !state.activeRaid) return;
+    const raid = state.activeRaid;
+    const isRaidTarget = (raid.bossMob && m === raid.bossMob) || m.raidId === raid.id || (m.isWorldBoss && raid.phase === 'boss');
+    if (!isRaidTarget) return;
+    const myName = (typeof P !== 'undefined' && P && P.name) ? P.name : 'Hero';
+    const amount = Math.max(1, Math.round(dmg || 1));
+    raid.contributors[myName] = (raid.contributors[myName] || 0) + amount;
+    broadcastRaidEvent({ action: 'dmg', id: raid.id, player: myName, dmg: amount });
+  }
+
+  function onCreatureSlain(m) {
+    if (!m) return;
+    if (state.activeRaid && state.activeRaid.bossMob && (m === state.activeRaid.bossMob || m.id === state.activeRaid.bossMob.id)) {
+      finalizeRaidVictory(state.activeRaid, false);
+      return;
+    }
+    // Regular kill feeds Realm Threat (+3%, +5% for elite/high-level)
+    const def = (typeof MOBS !== 'undefined' && MOBS[m.kind]) ? MOBS[m.kind] : null;
+    const lv = (def && def.lv) || m.level || 1;
+    addThreat(lv >= 12 ? 5 : 3, 'Monster Slay');
+    // Progress Raid Bounty Quest if active
+    if (state.raidQuest.active) {
+      state.raidQuest.kills++;
+      if (state.raidQuest.kills >= state.raidQuest.target) {
+        state.raidQuest.active = false;
+        state.raidQuest.kills = 0;
+        state.raidQuest.completedCount++;
+        if (typeof P !== 'undefined' && P) {
+          P.gold = (P.gold || 0) + 350;
+          if (typeof gainXP === 'function') gainXP(220);
+          if (typeof updHUD === 'function') updHUD();
+        }
+        if (typeof toast === 'function') toast('🎯 Raid Bounty Quest Complete! +350g, +220 XP, +35% Realm Threat!', 'good');
+        addThreat(35, 'Raid Bounty Quest');
+      }
+    }
+  }
+
+  function hookCombat() {
+    if (typeof window.attackMob === 'function' && !window.attackMob.__tlRaid21) {
+      const prev = window.attackMob;
+      const wrapped = function (m) {
+        const hpBefore = m ? m.hp : 0;
+        const res = prev.apply(this, arguments);
+        try {
+          if (m && hpBefore > 0) {
+            const dealt = Math.max(0, hpBefore - Math.max(0, m.hp));
+            if (dealt > 0) recordRaidDamage(m, dealt);
+            if (m.hp <= 0) onCreatureSlain(m);
+          }
+        } catch (_) {}
+        return res;
+      };
+      wrapped.__tlRaid21 = true;
+      window.attackMob = wrapped;
+    }
+    if (typeof window.hitMob === 'function' && !window.hitMob.__tlRaid21) {
+      const prevH = window.hitMob;
+      const wrappedH = function (m, dmg) {
+        const hpBefore = m ? m.hp : 0;
+        const res = prevH.apply(this, arguments);
+        try {
+          if (m && hpBefore > 0) {
+            const dealt = Math.max(0, hpBefore - Math.max(0, m.hp)) || Number(dmg) || 0;
+            if (dealt > 0) recordRaidDamage(m, dealt);
+            if (m.hp <= 0) onCreatureSlain(m);
+          }
+        } catch (_) {}
+        return res;
+      };
+      wrappedH.__tlRaid21 = true;
+      window.hitMob = wrappedH;
+    }
+    // Hook bounty claims to add +30% Realm Threat
+    if (window.TL_MMO && typeof window.TL_MMO.claimBountyForKill === 'function' && !window.TL_MMO.claimBountyForKill.__tlRaid21) {
+      const prevB = window.TL_MMO.claimBountyForKill;
+      const wrappedB = function () {
+        const res = prevB.apply(this, arguments);
+        if (res) addThreat(30, 'Bounty Claimed');
+        return res;
+      };
+      wrappedB.__tlRaid21 = true;
+      window.TL_MMO.claimBountyForKill = wrappedB;
+    }
+  }
+
+  // Override mod8's spawnWorldBoss so it ALWAYS triggers a safe wilderness Raid Arena spawn (never in town!)
+  function hookMod8BossSpawner() {
+    if (!window.TL_MMO || window.TL_MMO.__tlRaid21Hooked) return;
+    window.TL_MMO.__tlRaid21Hooked = true;
+    if (window.TL_MMO.state) {
+      window.TL_MMO.state.nextBossAt = Date.now() + 365 * 86400000;
+    }
+    window.TL_MMO.spawnWorldBoss = function (forceIdx) {
+      const raid = triggerRaid({ bossIdx: typeof forceIdx === 'number' ? forceIdx : undefined, force: true });
+      return raid ? raid.arena : null;
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 10. HUD ELEMENTS: SAFE-ZONE PILL, THREAT PILL, RAID BANNER, COMPASS ARROW
+  // ---------------------------------------------------------------------------
+  const safePill = document.createElement('span');
+  safePill.id = 'tlSafeZonePill';
+  safePill.textContent = '🛡️ Safe Zone';
+
+  const threatPill = document.createElement('span');
+  threatPill.id = 'tlThreatPill';
+  threatPill.title = 'Open Bounties & Bosses';
+  threatPill.onclick = () => { if (window.TL_MMO && window.TL_MMO.openRealmHub) window.TL_MMO.openRealmHub('boss'); };
+
+  function mountPills() {
+    if (safePill.parentNode) return;
+    const pvp = document.getElementById('pvpBadge');
+    if (pvp && pvp.parentNode) {
+      pvp.parentNode.insertBefore(safePill, pvp.nextSibling);
+      pvp.parentNode.insertBefore(threatPill, safePill.nextSibling);
+    } else {
+      const tl = document.querySelector('#hud .tl');
+      if (tl) { tl.appendChild(safePill); tl.appendChild(threatPill); }
+    }
+  }
+
+  const raidBanner = document.createElement('div');
+  raidBanner.id = 'tlRaidBanner';
+  document.body.appendChild(raidBanner);
+
+  const raidCompass = document.createElement('div');
+  raidCompass.id = 'tlRaidCompass';
+  raidCompass.innerHTML = '<span class="rc-arrow">➤</span><span class="rc-txt"></span>';
+  document.body.appendChild(raidCompass);
+
+  function trackActiveArena() {
+    if (!state.activeRaid) return;
+    const a = state.activeRaid.arena;
+    if (window.setMapWaypoint) window.setMapWaypoint(a.x, a.y, a.name + ' (Raid)');
+    if (typeof walkTo === 'function' && typeof P !== 'undefined' && P) walkTo(P, a.x, a.y);
+    if (typeof toast === 'function') toast('🧭 Waypoint set to ' + a.name + ' (' + a.x + ', ' + a.y + ')', 'good');
+  }
+  raidBanner.onclick = trackActiveArena;
+  raidCompass.onclick = trackActiveArena;
+
+  function updateRaidHud() {
+    mountPills();
+    const running = typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P;
+    if (!running) {
+      raidBanner.style.display = 'none';
+      raidCompass.style.display = 'none';
+      document.body.classList.remove('tl-raid-active');
+      return;
+    }
+
+    // Safe Zone Pill
+    const sz = isInTownSafeZone(P.x, P.y, 0);
+    if (sz) {
+      safePill.textContent = '🛡️ Safe Zone · ' + sz.name;
+      safePill.classList.add('on');
+    } else {
+      safePill.classList.remove('on');
+    }
+
+    // Subtle Realm Threat pill when >= 75%
+    if (state.realmThreat >= 75 && !state.activeRaid) {
+      threatPill.textContent = '🔥 Threat ' + Math.round(state.realmThreat) + '%';
+      threatPill.classList.add('on');
+    } else {
+      threatPill.classList.remove('on');
+    }
+
+    // Raid Banner & Compass
+    const nowMs = Date.now();
+    const raid = state.activeRaid;
+    if (raid && raid.phase !== 'cleared') {
+      document.body.classList.add('tl-raid-active');
+      raidBanner.style.display = 'flex';
+      const a = raid.arena;
+      const dTiles = Math.round(Math.hypot(a.x - P.x, a.y - P.y));
+      const dir = compassDir(P.x, P.y, a.x, a.y);
+
+      if (raid.phase === 'countdown') {
+        raidBanner.className = '';
+        const rem = Math.max(0, raid.spawnAt - nowMs);
+        raidBanner.innerHTML =
+          '<div class="rb-ic">' + raid.eventType.icon + '</div>' +
+          '<div class="rb-main">' +
+            '<div class="rb-top"><span class="rb-tag">RAID COUNTDOWN</span><span class="rb-title">' + raid.bossDef.name + '</span></div>' +
+            '<div class="rb-sub">' + a.name + ' (' + a.x + ', ' + a.y + ' · ' + dir + ' · ' + dTiles + ' tiles) — Click to rally!</div>' +
+          '</div>' +
+          '<div class="rb-timer">' + fmtMMSS(rem) + '</div>';
+      } else if (raid.phase === 'vanguard') {
+        raidBanner.className = 'live';
+        const aliveVg = raid.vanguardMobs.filter(m => m && m.hp > 0).length;
+        const remB = Math.max(0, raid.bossSpawnAt - nowMs);
+        raidBanner.innerHTML =
+          '<div class="rb-ic">⚔️</div>' +
+          '<div class="rb-main">' +
+            '<div class="rb-top"><span class="rb-tag">VANGUARD WAVE</span><span class="rb-title">' + raid.bossDef.name + '</span></div>' +
+            '<div class="rb-sub">' + a.name + ' (' + a.x + ', ' + a.y + ') · ' + aliveVg + ' vanguard left · Boss in ' + Math.ceil(remB / 1000) + 's</div>' +
+          '</div>' +
+          '<div class="rb-timer">' + fmtMMSS(remB) + '</div>';
+      } else if (raid.phase === 'boss' && raid.bossMob) {
+        raidBanner.className = 'live';
+        const b = raid.bossMob;
+        const pct = Math.max(0, Math.min(100, (b.hp / Math.max(1, b.maxhp)) * 100));
+        const contribCount = Object.keys(raid.contributors).length;
+        raidBanner.innerHTML =
+          '<div class="rb-ic">🐉</div>' +
+          '<div class="rb-main">' +
+            '<div class="rb-top"><span class="rb-tag">WORLD BOSS LIVE</span><span class="rb-title">' + b.name + '</span></div>' +
+            '<div class="rb-sub">' + a.name + ' (' + Math.round(b.x) + ', ' + Math.round(b.y) + ') · ' + Math.max(0, Math.round(b.hp)) + '/' + b.maxhp + ' HP · ' + contribCount + ' raider' + (contribCount === 1 ? '' : 's') + ' credited</div>' +
+            '<div class="rb-hpwrap"><div class="rb-hpfill" style="width:' + pct.toFixed(1) + '%"></div></div>' +
+          '</div>';
+      }
+
+      // Edge-of-screen directional compass when player is >18 tiles from the arena
+      if (dTiles > 18) {
+        const angDeg = Math.atan2(a.y - P.y, a.x - P.x) * 180 / Math.PI;
+        raidCompass.style.display = 'flex';
+        const arr = raidCompass.querySelector('.rc-arrow');
+        const txt = raidCompass.querySelector('.rc-txt');
+        if (arr) arr.style.transform = 'rotate(' + angDeg.toFixed(1) + 'deg)';
+        if (txt) txt.textContent = a.name + ' · ' + dir + ' (' + dTiles + 'm)';
+      } else {
+        raidCompass.style.display = 'none';
+      }
+    } else if (nowMs < state.victoryUntil && state.victoryText) {
+      document.body.classList.add('tl-raid-active');
+      raidBanner.style.display = 'flex';
+      raidBanner.className = 'victory';
+      raidBanner.innerHTML =
+        '<div class="rb-ic">🏆</div>' +
+        '<div class="rb-main">' +
+          '<div class="rb-top"><span class="rb-tag">RAID VICTORY</span><span class="rb-title">Shared Raid Loot Distributed!</span></div>' +
+          '<div class="rb-sub">' + state.victoryText.replace(/^🏆\s*/, '') + '</div>' +
+        '</div>';
+      raidCompass.style.display = 'none';
+    } else {
+      document.body.classList.remove('tl-raid-active');
+      raidBanner.style.display = 'none';
+      raidCompass.style.display = 'none';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 11. PULSING MAP BEACON (WORLD MAP + HUD MINIMAP) & GROUND ARENA LANDMARK RING
+  // ---------------------------------------------------------------------------
+  function drawRaidOverlayOnMapCanvas(canvas, compact) {
+    if (!canvas || typeof W === 'undefined' || !W || !W.w) return;
+    const g = canvas.getContext('2d');
+    if (!g) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = canvas.width / dpr, h = canvas.height / dpr;
+    const sc = Math.min(w / W.w, h / W.h);
+    const ox = (w - W.w * sc) / 2, oy = (h - W.h * sc) / 2;
+
+    g.save();
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Subtle green Town Safe-Zone rings on World Map
+    if (!compact) {
+      for (const z of TOWN_SAFE_ZONES) {
+        const px = ox + z.x * sc, py = oy + z.y * sc;
+        g.strokeStyle = 'rgba(98,224,148,0.42)';
+        g.lineWidth = 1.1;
+        g.beginPath();
+        g.arc(px, py, Math.max(3, z.safeR * sc), 0, Math.PI * 2);
+        g.stroke();
+      }
+      // Subtle Raid Arena markers
+      for (const a of RAID_ARENAS) {
+        const px = ox + a.x * sc, py = oy + a.y * sc;
+        g.fillStyle = 'rgba(255,140,90,0.45)';
+        g.beginPath(); g.arc(px, py, 2.4, 0, Math.PI * 2); g.fill();
+      }
+    }
+
+    // Active Raid Pulsing Skull Beacon!
+    if (state.activeRaid && state.activeRaid.phase !== 'cleared') {
+      const a = state.activeRaid.arena;
+      const px = ox + a.x * sc, py = oy + a.y * sc;
+      const pulse = (Math.sin(performance.now() * 0.007) + 1) * 0.5;
+      const baseR = compact ? 5 : 9;
+      const ringR = baseR + pulse * (compact ? 6 : 11);
+
+      g.strokeStyle = 'rgba(255,75,95,' + (0.9 - pulse * 0.55).toFixed(2) + ')';
+      g.lineWidth = compact ? 1.8 : 2.4;
+      g.beginPath(); g.arc(px, py, ringR, 0, Math.PI * 2); g.stroke();
+
+      g.fillStyle = 'rgba(255,55,75,0.28)';
+      g.beginPath(); g.arc(px, py, baseR, 0, Math.PI * 2); g.fill();
+
+      g.font = (compact ? '10px' : '14px') + ' sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('💀', px, py);
+
+      if (!compact) {
+        g.font = '700 10.5px Inter,sans-serif';
+        g.fillStyle = '#ffe29a';
+        g.fillText(a.name, px, py - 14);
+      }
+    }
+    g.restore();
+  }
+
+  function hookWorldMap() {
+    if (typeof window.drawMinimap === 'function' && !window.drawMinimap.__tlRaid21) {
+      const prev = window.drawMinimap;
+      const wrapped = function (host) {
+        const res = prev.apply(this, arguments);
+        try {
+          const c = host && host.querySelector ? host.querySelector('canvas') : null;
+          if (c) drawRaidOverlayOnMapCanvas(c, false);
+        } catch (_) {}
+        return res;
+      };
+      wrapped.__tlRaid21 = true;
+      window.drawMinimap = wrapped;
+    }
+  }
+
+  // Smooth pulsing overlay canvas right on top of #tlHudMini
+  let miniOverlay = null;
+  function updateMiniRaidOverlay() {
+    const wrap = document.getElementById('tlHudMiniWrap');
+    if (!wrap || wrap.style.display === 'none') return;
+    if (!miniOverlay) {
+      miniOverlay = document.createElement('canvas');
+      miniOverlay.id = 'tlHudMiniRaid';
+      wrap.appendChild(miniOverlay);
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (miniOverlay.width !== 116 * dpr) { miniOverlay.width = 116 * dpr; miniOverlay.height = 116 * dpr; }
+    const g = miniOverlay.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, 116, 116);
+    if (state.activeRaid && state.activeRaid.phase !== 'cleared') {
+      drawRaidOverlayOnMapCanvas(miniOverlay, true);
+    }
+  }
+
+  // Subtle ground landmark ring at Raid Arenas via window.extraObjs
+  function hookExtraObjs() {
+    if (typeof window.extraObjs !== 'function' || window.extraObjs.__tlRaid21) return;
+    const prev = window.extraObjs;
+    const wrapped = function (objs) {
+      prev.apply(this, arguments);
+      try {
+        if (typeof P === 'undefined' || !P || typeof worldToScreen !== 'function' || typeof ctx === 'undefined') return;
+        for (const a of RAID_ARENAS) {
+          if (Math.hypot(P.x - a.x, P.y - a.y) > 26) continue;
+          const isHot = state.activeRaid && state.activeRaid.arena && state.activeRaid.arena.id === a.id;
+          const p = worldToScreen(a.x, a.y, 0);
+          objs.push({
+            d: a.x + a.y - 4.5,
+            f: () => {
+              const pulse = (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+              ctx.save();
+              ctx.strokeStyle = isHot ? ('rgba(255,88,98,' + (0.55 + pulse * 0.35).toFixed(2) + ')') : 'rgba(215,180,91,0.34)';
+              ctx.lineWidth = isHot ? 3 : 2;
+              ctx.beginPath();
+              ctx.ellipse(p[0], p[1], 78, 38, 0, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.strokeStyle = isHot ? 'rgba(255,216,120,0.65)' : 'rgba(215,180,91,0.22)';
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.ellipse(p[0], p[1], 52, 25, 0, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.font = '700 11px Inter,sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillStyle = isHot ? '#ffd878' : 'rgba(235,220,185,0.75)';
+              ctx.fillText('⚔ ' + a.name + (isHot ? ' [RAID]' : ''), p[0], p[1] - 42);
+              ctx.restore();
+            }
+          });
+        }
+      } catch (_) {}
+    };
+    wrapped.__tlRaid21 = true;
+    window.extraObjs = wrapped;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 12. ENHANCE BOUNTIES & BOSSES PANEL (#tlRealmModal 'boss' TAB)
+  // ---------------------------------------------------------------------------
+  function enhanceRealmBossTab() {
+    const modal = document.getElementById('tlRealmModal');
+    if (!modal || modal.style.display === 'none') return;
+    const activeTabBtn = modal.querySelector('.rm-tab.on');
+    if (!activeTabBtn || activeTabBtn.dataset.t !== 'boss') return;
+    const body = modal.querySelector('#rmBody');
+    if (!body || body.querySelector('#tlRaidHubCard')) return;
+
+    if (!arenasVerified) verifyRaidArenas();
+    const raid = state.activeRaid;
+    const threat = Math.round(state.realmThreat);
+    const rq = state.raidQuest;
+    const nextMin = Math.max(1, Math.round((state.nextRandomEventAt - Date.now()) / 60000));
+
+    const card = document.createElement('div');
+    card.id = 'tlRaidHubCard';
+    card.className = 'rm-card';
+    card.style.borderColor = 'rgba(255,112,128,0.55)';
+    card.innerHTML =
+      '<div class="rm-row"><strong>🔥 Realm Threat & Wilderness Boss Raids</strong>' +
+        '<span class="rm-badge ' + (raid ? 'bad' : '') + '">' + (raid ? (raid.phase === 'countdown' ? 'COUNTDOWN ' + fmtMMSS(raid.spawnAt - Date.now()) : raid.phase.toUpperCase()) : 'Threat ' + threat + '%') + '</span></div>' +
+      '<div class="tl-threat-bar"><div class="tl-threat-fill" style="width:' + threat + '%"></div></div>' +
+      '<div style="font-size:12px;opacity:.85;margin-bottom:8px">Slay monsters (+3–5%), finish bounties (+30%), or complete the Raid Quest (+35%) to reach 100% Threat and launch a 2-minute Wilderness Raid. Next random world event in ~' + nextMin + 'm.</div>' +
+      '<div class="rm-row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
+        (raid
+          ? '<button class="primary" id="tlBtnTrackRaid">🧭 Track ' + raid.arena.name + '</button>'
+          : '<button class="primary" id="tlBtnCallRaid">📯 Call Raid (500g)</button>') +
+        '<button class="ghost" id="tlBtnRaidQuest">' + (rq.active ? ('🎯 Raid Quest: ' + rq.kills + '/' + rq.target + ' Slain') : '🎯 Start Raid Quest (Slay 5 Mobs → +35% Threat)') + '</button>' +
+      '</div>' +
+      '<div style="font-size:11px;opacity:.8;margin-top:4px"><b>🛡️ Town Safe Zones:</b> All 10 towns & villages are guarded — bosses & mobs only spawn in the 7 outer-wilderness Raid Arenas:</div>' +
+      '<div style="margin-top:5px">' + RAID_ARENAS.map(a => '<span class="tl-arena-chip">⚔ ' + a.name + ' (' + a.x + ',' + a.y + ')</span>').join('') + '</div>';
+
+    body.insertBefore(card, body.firstChild);
+
+    const btnTrack = card.querySelector('#tlBtnTrackRaid');
+    if (btnTrack) btnTrack.onclick = () => { trackActiveArena(); modal.style.display = 'none'; };
+
+    const btnCall = card.querySelector('#tlBtnCallRaid');
+    if (btnCall) btnCall.onclick = () => {
+      if (typeof P !== 'undefined' && P && P.gold >= 500) {
+        P.gold -= 500;
+        if (typeof updHUD === 'function') updHUD();
+        triggerRaid({ triggeredBy: P.name });
+        modal.style.display = 'none';
+      } else {
+        if (typeof toast === 'function') toast('Need 500g to Call a Boss Raid (or fill Realm Threat via quests/kills)!', 'warn');
+      }
+    };
+
+    const btnQuest = card.querySelector('#tlBtnRaidQuest');
+    if (btnQuest) btnQuest.onclick = () => {
+      if (!state.raidQuest.active) {
+        state.raidQuest.active = true;
+        state.raidQuest.kills = 0;
+        if (typeof toast === 'function') toast('🎯 Raid Bounty Quest started: Slay 5 wilderness creatures for +350g & +35% Realm Threat!', 'good');
+        card.remove();
+        enhanceRealmBossTab();
+      }
+    };
+
+    // Also make mod8's existing #rmSpawnBoss button launch our clean Raid Countdown at a wilderness arena!
+    const oldSpawn = body.querySelector('#rmSpawnBoss');
+    if (oldSpawn) {
+      oldSpawn.textContent = '🐉 Trigger Wilderness Boss Raid (2:00 Countdown)';
+      oldSpawn.onclick = () => { triggerRaid({}); modal.style.display = 'none'; };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 13. MAIN TICK & BOOTSTRAP
+  // ---------------------------------------------------------------------------
+  let didInitSweep = false;
+
+  setInterval(() => {
+    hookNetRecv();
+    hookCombat();
+    hookMod8BossSpawner();
+    hookWorldMap();
+    hookExtraObjs();
+    hookBiomePopulation();
+
+    if (typeof S === 'undefined' || !S || !S.running || typeof W === 'undefined' || !W || !W.biome) return;
+
+    if (!arenasVerified) verifyRaidArenas();
+    hookMobArrayPush();
+
+    if (!didInitSweep && Array.isArray(W.mobs) && W.mobs.length > 0) {
+      didInitSweep = true;
+      enforceSafeZones(true);
+    } else {
+      enforceSafeZones(false);
+    }
+
+    // Advance active raid phases
+    const nowMs = Date.now();
+    if (state.activeRaid) {
+      const r = state.activeRaid;
+      if (r.phase === 'countdown' && nowMs >= r.spawnAt) {
+        spawnVanguardWave(r);
+      } else if (r.phase === 'vanguard') {
+        const aliveVg = r.vanguardMobs.filter(m => m && m.hp > 0).length;
+        if (aliveVg === 0 || nowMs >= r.bossSpawnAt) {
+          spawnRaidBoss(r);
+        }
+      } else if (r.phase === 'boss' && r.bossMob && r.bossMob.hp <= 0) {
+        finalizeRaidVictory(r, false);
+      }
+    } else if (nowMs >= state.nextRandomEventAt) {
+      state.nextRandomEventAt = nowMs + RANDOM_EVENT_MIN_MS + Math.floor(Math.random() * (RANDOM_EVENT_MAX_MS - RANDOM_EVENT_MIN_MS));
+      triggerRaid({ randomType: true, triggeredBy: 'World Event' });
+    }
+
+    updateRaidHud();
+    updateMiniRaidOverlay();
+    enhanceRealmBossTab();
+  }, 250);
+
+  // ---------------------------------------------------------------------------
+  // 14. PUBLIC API
+  // ---------------------------------------------------------------------------
+  window.TL_RAIDS = {
+    TOWN_SAFE_ZONES,
+    TERRITORIES,
+    RAID_ARENAS,
+    EVENT_TYPES,
+    state,
+    rebuildTownSafeZones,
+    verifyRaidArenas,
+    isInTownSafeZone,
+    getTerritoryAt,
+    enforceSafeZones,
+    findNearestWildTile,
+    findScatterPointForMob,
+    triggerRaid,
+    fastForwardCountdown,
+    addThreat,
+    spawnVanguardWave,
+    spawnRaidBoss,
+    finalizeRaidVictory,
+    trackActiveArena,
+    getStats: () => Object.assign({}, state.stats, {
+      safeZones: TOWN_SAFE_ZONES.length,
+      territories: TERRITORIES.length,
+      arenas: RAID_ARENAS.length,
+      realmThreat: state.realmThreat,
+      activePhase: state.activeRaid ? state.activeRaid.phase : 'idle'
+    })
   };
 })();
 
