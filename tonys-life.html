@@ -6758,6 +6758,9 @@ setInterval(() => {
 
 
 
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "25d";</script>
 <style id="tlTitleBgCss">
@@ -23865,7 +23868,3457 @@ setInterval(() => {
 })();
 
 </script>
+<script>
+/* mod24-skills-items-bar.js — tony juice 420 — Swipeable Active Skills & Quick-Use Items Bar above the bottom toolbar */
+(() => {
+  'use strict';
+  if (window.TL_SKILLBAR) return;
+
+  const LS_KEY = 'tl_skillbar_v5_1';
+  const LS_KIT = 'tl_utility_kit_v5_1';
+
+  // Ensure utility & consumable items exist in ITEMS
+  const UTILITY_ITEMS = {
+    lockpick:      { n: 'Lockpick',           t: 'use', v: 35,  rar: 'uncommon', desc: 'Opens locked chests, dungeon lockboxes & hidden caches for bonus loot.' },
+    torch:         { n: 'Torch',              t: 'use', v: 18,  rar: 'common',   desc: 'Ignites warm torchlight for 3 min, greatly expanding night visibility.' },
+    recall_scroll: { n: 'Town Recall Scroll', t: 'use', v: 75,  rar: 'rare',     desc: 'Teleports you safely to the Town Temple PZ (blocked while PZ-locked).' },
+    bandage:       { n: 'Field Bandage',      t: 'use', v: 22,  rar: 'common',   desc: 'Wraps wounds to restore 28% Max HP immediately.' },
+    elixir_power:  { n: 'Aether Elixir',      t: 'use', v: 65,  rar: 'uncommon', desc: 'Restores 45% Mana & grants +20% Attack Power for 15s.' }
+  };
+
+  function ensureUtilityItems() {
+    if (typeof ITEMS === 'undefined' || !ITEMS) return;
+    for (const [id, def] of Object.entries(UTILITY_ITEMS)) {
+      if (!ITEMS[id]) ITEMS[id] = def;
+    }
+  }
+  ensureUtilityItems();
+
+  function grantStarterUtilityKit() {
+    try {
+      if (typeof P === 'undefined' || !P || !Array.isArray(P.inv)) return;
+      const key = LS_KIT + '_' + (P.name || 'hero');
+      if (localStorage.getItem(key)) return;
+      ensureUtilityItems();
+      const kit = [
+        ['health_potion', 3],
+        ['lockpick', 2],
+        ['torch', 2],
+        ['recall_scroll', 1],
+        ['bandage', 2]
+      ];
+      for (const [id, qty] of kit) {
+        if (!ITEMS[id]) continue;
+        const ex = P.inv.find(x => x.id === id);
+        if (!ex) P.inv.push({ id, qty });
+        else if (ex.qty < qty) ex.qty = qty;
+      }
+      localStorage.setItem(key, '1');
+    } catch (_) {}
+  }
+
+  // Active Combat Skills
+  const SKILLS = [
+    { id: 'dash',      key: '1', icon: '💨', name: 'Dash',       cd: 5,  mp: 6,  col: '#68e0ff', desc: 'Burst dash 3.5 tiles toward facing/target with brief dodge immunity.' },
+    { id: 'whirlwind', key: '2', icon: '🌪️', name: 'Whirlwind',  cd: 7,  mp: 10, col: '#ff9f43', desc: '360° AoE melee spin striking all nearby enemies within 3.2 tiles.' },
+    { id: 'fireball',  key: '3', icon: '🔥', name: 'Arcane Nova',cd: 8,  mp: 14, col: '#ff5e57', desc: 'Launches an explosive arcane fireball toward target or facing.' },
+    { id: 'aegis',     key: '4', icon: '🛡️', name: 'Aegis Heal', cd: 12, mp: 14, col: '#ffd369', desc: 'Restores 30% Max HP and grants a protective golden shield for 8s.' },
+    { id: 'frenzy',    key: '5', icon: '⚡', name: 'Frenzy',     cd: 16, mp: 16, col: '#c56cf0', desc: 'Buffs active summons & employees (+45% DMG, +35% speed) for 10s.' }
+  ];
+
+  const DEFAULT_QUICK_ITEMS = ['health_potion', 'lockpick', 'torch', 'recall_scroll', 'bandage'];
+
+  const state = {
+    mode: 'skills', // 'skills' | 'items'
+    quickItems: DEFAULT_QUICK_ITEMS.slice(),
+    cdUntil: {},    // skillId -> ms timestamp
+    cdDur: {},      // skillId -> ms total duration
+    itemCdUntil: 0,
+    lockpickCdUntil: 0,
+    vfx: []         // { kind, x, y, tx, ty, born, dur, col }
+  };
+
+  function loadState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+      if (raw && Array.isArray(raw.quickItems) && raw.quickItems.length === 5) {
+        state.quickItems = raw.quickItems.map((x, i) => x || DEFAULT_QUICK_ITEMS[i]);
+      }
+      if (raw && (raw.mode === 'skills' || raw.mode === 'items')) state.mode = raw.mode;
+    } catch (_) {}
+  }
+  function saveState() {
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify({ mode: state.mode, quickItems: state.quickItems }));
+    } catch (_) {}
+  }
+  loadState();
+
+  // Helpers
+  function playSfx(kind) {
+    try {
+      if (window.TL_AUDIO && window.TL_AUDIO.play) window.TL_AUDIO.play(kind);
+      else if (window.TL_VFX && window.TL_VFX.playSfx) window.TL_VFX.playSfx(kind);
+    } catch (_) {}
+  }
+  function notifyQuest(ev) {
+    try { if (window.TL_QUESTS && window.TL_QUESTS.onEvent) window.TL_QUESTS.onEvent(ev); } catch (_) {}
+  }
+  function cdrMult() {
+    let m = 1;
+    try {
+      if (window.TL_EXPANSION && window.TL_EXPANSION.getSlayerPerks) {
+        const perks = window.TL_EXPANSION.getSlayerPerks();
+        if (perks && perks.cdr) m *= 0.90;
+      }
+      if (window.TL_EXPANSION && window.TL_EXPANSION.getRiftModifier) {
+        const mod = window.TL_EXPANSION.getRiftModifier();
+        if (mod && mod.id === 'arcane_surge') m *= 0.70;
+      }
+    } catch (_) {}
+    return m;
+  }
+  function getFacingDir() {
+    if (typeof P !== 'undefined' && P && P.target && P.target.hp > 0) {
+      const dx = P.target.x - P.x, dy = P.target.y - P.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.05) return { x: dx / d, y: dy / d };
+    }
+    const last = window.__tlLastMoveDir;
+    if (last && (last.x || last.y)) {
+      const d = Math.hypot(last.x, last.y) || 1;
+      return { x: last.x / d, y: last.y / d };
+    }
+    return { x: 0.707, y: 0.707 };
+  }
+  function activeMobList() {
+    const z = window.TL_ZONES && window.TL_ZONES.active;
+    if (z && Array.isArray(z.mobs)) return z.mobs;
+    return (typeof W !== 'undefined' && W && Array.isArray(W.mobs)) ? W.mobs : [];
+  }
+  function isWalkableTile(x, y) {
+    if (typeof W === 'undefined' || !W || typeof inMap !== 'function' || typeof IDX !== 'function') return true;
+    const tx = Math.floor(x), ty = Math.floor(y);
+    if (!inMap(tx, ty)) return false;
+    const idx = IDX(tx, ty);
+    if (W.occ && W.occ[idx]) return false;
+    if (typeof WALKABLE !== 'undefined' && !WALKABLE.has(W.biome[idx])) return false;
+    return true;
+  }
+  function playerAtkPower() {
+    let atk = (typeof itemStats === 'function') ? (itemStats().atk || 10) : ((P && P.atk) || 10);
+    if (P && P._elixirAtkUntil && Date.now() < P._elixirAtkUntil) atk = Math.round(atk * 1.20);
+    if (P && P._frenzySoloUntil && Date.now() < P._frenzySoloUntil) atk = Math.round(atk * 1.20);
+    return Math.max(6, atk);
+  }
+  function hitMobWithSkill(m, dmg, color, label) {
+    if (!m || m.hp <= 0) return;
+    // Apply Bestiary bonus if available
+    let mult = 1;
+    try {
+      if (window.TL_EXPANSION && window.TL_EXPANSION.getBestiaryBonus) {
+        const b = window.TL_EXPANSION.getBestiaryBonus(m.kind);
+        if (b && b.dmgMult) mult *= b.dmgMult;
+      }
+    } catch (_) {}
+    const finalDmg = Math.max(1, Math.round(dmg * mult));
+    m.hp -= finalDmg;
+    m.aggro = true;
+    if (typeof P !== 'undefined' && P) P.dmgDealt = (P.dmgDealt || 0) + finalDmg;
+    if (typeof floatText === 'function') floatText(m.x, m.y - 0.3, (label ? label + ' ' : '') + '-' + finalDmg, color || '#ffd369');
+    if (m.hp <= 0) {
+      // Trigger normal kill rewards via attackMob hook or direct fallback
+      m.hp = 1;
+      if (typeof window.attackMob === 'function') {
+        const origHp = m.hp;
+        m.hp = 0.001;
+        window.attackMob(m);
+        if (m.hp > 0) m.hp = 0;
+        void origHp;
+      } else {
+        m.hp = 0;
+      }
+    }
+  }
+
+  function pushVfx(rec) {
+    rec.born = performance.now();
+    state.vfx.push(rec);
+    if (state.vfx.length > 36) state.vfx.shift();
+  }
+
+  // Execute Active Skill
+  function useSkill(idx) {
+    if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return false;
+    const sk = SKILLS[idx];
+    if (!sk) return false;
+    const now = Date.now();
+    if ((state.cdUntil[sk.id] || 0) > now) {
+      const rem = ((state.cdUntil[sk.id] - now) / 1000).toFixed(1);
+      if (typeof toast === 'function') toast(sk.icon + ' ' + sk.name + ' cooling down (' + rem + 's)', 'bad');
+      return false;
+    }
+    const mpCost = sk.mp || 0;
+    if ((P.mp || 0) < mpCost) {
+      if (typeof toast === 'function') toast('Not enough Mana for ' + sk.name + ' (' + mpCost + ' MP needed)', 'bad');
+      return false;
+    }
+    P.mp = Math.max(0, (P.mp || 0) - mpCost);
+    const cdMs = Math.max(1500, Math.round(sk.cd * 1000 * cdrMult()));
+    state.cdUntil[sk.id] = now + cdMs;
+    state.cdDur[sk.id] = cdMs;
+
+    const dir = getFacingDir();
+    const atk = playerAtkPower();
+
+    if (sk.id === 'dash') {
+      const startX = P.x, startY = P.y;
+      let destX = P.x, destY = P.y;
+      const z = window.TL_ZONES && window.TL_ZONES.active;
+      const steps = 10, dist = 3.5;
+      for (let i = 1; i <= steps; i++) {
+        const nx = startX + dir.x * (dist * i / steps);
+        const ny = startY + dir.y * (dist * i / steps);
+        if (!z && !isWalkableTile(nx, ny)) break;
+        if (!z && window.TL_PZ && window.TL_PZ.isPzLocked && window.TL_PZ.isPzLocked() && window.TL_PZ.isInPZ && window.TL_PZ.isInPZ(nx, ny)) break;
+        destX = nx; destY = ny;
+      }
+      if (z) { z.px = destX; z.py = destY; }
+      P.x = destX; P.y = destY;
+      P._dodgeUntil = now + 1200;
+      pushVfx({ kind: 'dash', x: startX, y: startY, tx: destX, ty: destY, dur: 450, col: sk.col });
+      if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '💨 DASH!', sk.col);
+      playSfx('skill');
+    } else if (sk.id === 'whirlwind') {
+      const radius = 3.3;
+      const dmg = Math.round(atk * 1.45);
+      let hits = 0;
+      for (const m of activeMobList()) {
+        if (!m || m.hp <= 0) continue;
+        if (Math.hypot(m.x - P.x, m.y - P.y) <= radius) {
+          hitMobWithSkill(m, dmg, '#ff9f43', '🌪️');
+          hits++;
+        }
+      }
+      // PvP AoE if not in PZ
+      if (P.foe && window.TL_PVP && window.TL_PVP.attackPvpTarget && !(window.TL_PZ && window.TL_PZ.isInPZ && window.TL_PZ.isInPZ(P.x, P.y))) {
+        try { window.TL_PVP.attackPvpTarget(P.foe, Math.round(atk * 1.15), 'Whirlwind'); hits++; } catch (_) {}
+      }
+      pushVfx({ kind: 'whirlwind', x: P.x, y: P.y, tx: P.x, ty: P.y, dur: 520, col: sk.col });
+      if (!hits && typeof floatText === 'function') floatText(P.x, P.y - 0.5, '🌪️ WHIRLWIND', sk.col);
+      playSfx('swing');
+    } else if (sk.id === 'fireball') {
+      const range = 6.2;
+      let tx = P.x + dir.x * range, ty = P.y + dir.y * range;
+      let targetMob = (P.target && P.target.hp > 0 && Math.hypot(P.target.x - P.x, P.target.y - P.y) <= range + 1) ? P.target : null;
+      if (!targetMob) {
+        let bd = range + 0.5;
+        for (const m of activeMobList()) {
+          if (!m || m.hp <= 0) continue;
+          const d = Math.hypot(m.x - P.x, m.y - P.y);
+          if (d < bd) { bd = d; targetMob = m; }
+        }
+      }
+      if (targetMob) { tx = targetMob.x; ty = targetMob.y; }
+      const dmg = Math.round(atk * 1.75);
+      let hits = 0;
+      for (const m of activeMobList()) {
+        if (!m || m.hp <= 0) continue;
+        if (Math.hypot(m.x - tx, m.y - ty) <= 2.7) {
+          hitMobWithSkill(m, dmg, '#ff6b6b', '🔥');
+          hits++;
+        }
+      }
+      pushVfx({ kind: 'fireball', x: P.x, y: P.y, tx, ty, dur: 560, col: sk.col });
+      if (!hits && typeof floatText === 'function') floatText(tx, ty - 0.4, '🔥 NOVA!', '#ff7f50');
+      playSfx('skill');
+    } else if (sk.id === 'aegis') {
+      const heal = Math.max(12, Math.round((P.maxhp || 100) * 0.30));
+      const shield = Math.max(15, Math.round((P.maxhp || 100) * 0.25));
+      P.hp = Math.min(P.maxhp || 100, (P.hp || 0) + heal);
+      P._shield = Math.min(Math.round((P.maxhp || 100) * 0.6), (P._shield || 0) + shield);
+      P._shieldUntil = now + 8000;
+      pushVfx({ kind: 'aegis', x: P.x, y: P.y, tx: P.x, ty: P.y, dur: 750, col: sk.col });
+      if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '🛡️ +' + heal + ' HP / +' + shield + ' Shield', '#ffd369');
+      playSfx('heal');
+    } else if (sk.id === 'frenzy') {
+      P._frenzyUntil = now + 10000;
+      let buffed = 0;
+      try {
+        if (window.TL_TAME && Array.isArray(window.TL_TAME.activeSummons)) {
+          for (const sm of window.TL_TAME.activeSummons) { if (sm) { sm._frenzyUntil = now + 10000; buffed++; } }
+        }
+        if (P.summons && Array.isArray(P.summons)) {
+          for (const sm of P.summons) { if (sm) { sm._frenzyUntil = now + 10000; buffed++; } }
+        }
+      } catch (_) {}
+      if (!buffed) P._frenzySoloUntil = now + 10000;
+      pushVfx({ kind: 'frenzy', x: P.x, y: P.y, tx: P.x, ty: P.y, dur: 820, col: sk.col });
+      if (typeof floatText === 'function') floatText(P.x, P.y - 0.6, buffed ? ('⚡ FRENZY (' + buffed + ' allies!)') : '⚡ FRENZY (+20% ATK!)', '#d699ff');
+      if (typeof toast === 'function') toast('⚡ Summon Frenzy active for 10s!', 'astral');
+      playSfx('skill');
+    }
+
+    if (typeof updHUD === 'function') updHUD();
+    notifyQuest('skill_or_item');
+    updateBarUI();
+    return true;
+  }
+
+  // Execute Quick-Use Item
+  function itemCount(id) {
+    if (!id || typeof P === 'undefined' || !P || !Array.isArray(P.inv)) return 0;
+    let total = 0;
+    for (const it of P.inv) if (it && it.id === id) total += (it.qty || 1);
+    return total;
+  }
+  function consumeOne(id) {
+    if (typeof removeItem === 'function') { removeItem(id, 1); return true; }
+    if (!P || !Array.isArray(P.inv)) return false;
+    const it = P.inv.find(x => x.id === id);
+    if (!it) return false;
+    it.qty = (it.qty || 1) - 1;
+    if (it.qty <= 0) P.inv.splice(P.inv.indexOf(it), 1);
+    return true;
+  }
+
+  function itemIcon(id) {
+    const map = {
+      health_potion: '🧪', mana_potion: '🔷', lockpick: '🗝️', torch: '🔥',
+      recall_scroll: '📜', bandage: '🩹', elixir_power: '⚗️', cooked_meat: '🍖',
+      bread: '🍞', fish: '🐟', wild_herb: '🌿', berry: '🫐'
+    };
+    if (map[id]) return map[id];
+    const s = String(id || '').toLowerCase();
+    if (/potion|elixir|vial/.test(s)) return '🧪';
+    if (/scroll|book|map/.test(s)) return '📜';
+    if (/key|pick|lock/.test(s)) return '🗝️';
+    if (/torch|lantern|lamp/.test(s)) return '🔥';
+    if (/food|meat|fish|bread|pie|stew|apple|berry/.test(s)) return '🍖';
+    return '🎒';
+  }
+
+  function useQuickSlot(slotIdx) {
+    if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return false;
+    ensureUtilityItems();
+    const id = state.quickItems[slotIdx];
+    if (!id) { openSlotPicker(slotIdx); return false; }
+    const qty = itemCount(id);
+    if (qty <= 0) {
+      const nm = (ITEMS && ITEMS[id]) ? ITEMS[id].n : id;
+      if (typeof toast === 'function') toast('Out of ' + nm + '! Tap ⚙ to assign another item or buy more at a store.', 'bad');
+      return false;
+    }
+    const now = Date.now();
+    if (now < state.itemCdUntil) return false;
+    state.itemCdUntil = now + 500;
+
+    if (id === 'lockpick') {
+      if (now < state.lockpickCdUntil) {
+        if (typeof toast === 'function') toast('🗝️ Lockpick ready in ' + Math.ceil((state.lockpickCdUntil - now) / 1000) + 's', 'bad');
+        return false;
+      }
+      consumeOne('lockpick');
+      state.lockpickCdUntil = now + 4000;
+      const luckBonus = (window.TL_EXPANSION && window.TL_EXPANSION.getSlayerPerks && window.TL_EXPANSION.getSlayerPerks().luck) ? 0.15 : 0;
+      const success = Math.random() < (0.78 + luckBonus);
+      if (success) {
+        const goldFound = 45 + Math.floor(Math.random() * (40 + (P.level || 1) * 14));
+        P.gold = (P.gold || 0) + goldFound;
+        const pool = ['gem_ruby', 'health_potion', 'iron_ore', 'elixir_power', 'recall_scroll'].filter(k => ITEMS && ITEMS[k]);
+        const bonusId = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+        if (bonusId && typeof addItem === 'function') addItem(bonusId, 1);
+        const bonusTxt = bonusId ? (' + ' + ITEMS[bonusId].n) : '';
+        pushVfx({ kind: 'sparkle', x: P.x, y: P.y, tx: P.x, ty: P.y, dur: 650, col: '#ffd369' });
+        if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '🗝️ +' + goldFound + 'g' + bonusTxt, '#ffd369');
+        if (typeof toast === 'function') toast('🗝️ Lock picked! Found ' + goldFound + 'g' + bonusTxt + '!', 'good');
+        playSfx('coin');
+      } else {
+        if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '🗝️ Pick snapped!', '#ff7675');
+        if (typeof toast === 'function') toast('🗝️ The lockpick snapped on a tough tumbler!', 'bad');
+      }
+    } else if (id === 'torch') {
+      consumeOne('torch');
+      window.TL_TORCH_UNTIL = now + 180000; // 3 minutes
+      pushVfx({ kind: 'aegis', x: P.x, y: P.y, tx: P.x, ty: P.y, dur: 650, col: '#ff9f43' });
+      if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '🔥 TORCH LIT (3m)', '#ffb142');
+      if (typeof toast === 'function') toast('🔥 Torch lit! Night visibility radius greatly expanded for 3 minutes.', 'good');
+      playSfx('skill');
+    } else if (id === 'recall_scroll') {
+      if (window.TL_PZ && window.TL_PZ.isPzLocked && window.TL_PZ.isPzLocked()) {
+        if (typeof toast === 'function') toast('⚔️ Cannot use Town Recall Scroll while PZ-Locked in PvP!', 'bad');
+        return false;
+      }
+      consumeOne('recall_scroll');
+      if (window.TL_ZONES && window.TL_ZONES.active && window.TL_ZONES.exit) {
+        try { window.TL_ZONES.exit(); } catch (_) {}
+      }
+      const eden = (W && W.settlements && W.settlements[0]) ? W.settlements[0] : { x: 44, y: 48 };
+      const temple = (window.TL_PZ && window.TL_PZ.getTempleSpawn) ? window.TL_PZ.getTempleSpawn() : { x: Math.floor(eden.x), y: Math.floor(eden.y) };
+      P.x = temple.x; P.y = temple.y;
+      pushVfx({ kind: 'aegis', x: P.x, y: P.y, tx: P.x, ty: P.y, dur: 800, col: '#68e0ff' });
+      if (typeof floatText === 'function') floatText(P.x, P.y - 0.6, '📜 RECALLED TO TEMPLE PZ!', '#68e0ff');
+      if (typeof toast === 'function') toast('📜 Teleported safely to the Town Temple Protection Zone!', 'astral');
+      playSfx('skill');
+    } else if (id === 'bandage') {
+      consumeOne('bandage');
+      const heal = Math.max(15, Math.round((P.maxhp || 100) * 0.28));
+      P.hp = Math.min(P.maxhp || 100, (P.hp || 0) + heal);
+      pushVfx({ kind: 'aegis', x: P.x, y: P.y, tx: P.x, ty: P.y, dur: 550, col: '#45e87a' });
+      if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '🩹 +' + heal + ' HP', '#45e87a');
+      playSfx('heal');
+    } else if (id === 'elixir_power') {
+      consumeOne('elixir_power');
+      const mp = Math.max(15, Math.round((P.maxmp || 60) * 0.45));
+      P.mp = Math.min(P.maxmp || 60, (P.mp || 0) + mp);
+      P._elixirAtkUntil = now + 15000;
+      pushVfx({ kind: 'frenzy', x: P.x, y: P.y, tx: P.x, ty: P.y, dur: 650, col: '#a29bfe' });
+      if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '⚗️ +' + mp + ' MP & +20% ATK', '#a29bfe');
+      playSfx('heal');
+    } else if (typeof window.useItem === 'function') {
+      window.useItem(id, 1);
+      playSfx('heal');
+    } else {
+      consumeOne(id);
+      const def = (ITEMS && ITEMS[id]) || {};
+      const heal = def.hp || def.heal || 25;
+      P.hp = Math.min(P.maxhp || 100, (P.hp || 0) + heal);
+      if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '+' + heal + ' HP', '#45e87a');
+      playSfx('heal');
+    }
+
+    if (typeof updHUD === 'function') updHUD();
+    notifyQuest('skill_or_item');
+    updateBarUI();
+    return true;
+  }
+
+  // Dodge check hook on damagePlayer
+  function hookDodge() {
+    if (typeof window.damagePlayer !== 'function' || window.damagePlayer.__tlSkillDodge) return;
+    const prev = window.damagePlayer;
+    const wrapped = function (amount, opts) {
+      if (typeof P !== 'undefined' && P && P._dodgeUntil && Date.now() < P._dodgeUntil) {
+        if (typeof floatText === 'function') floatText(P.x, P.y - 0.7, '💨 DODGED!', '#68e0ff');
+        return;
+      }
+      return prev.apply(this, arguments);
+    };
+    wrapped.__tlSkillDodge = true;
+    window.damagePlayer = wrapped;
+  }
+
+  // Make utility items available in General Store
+  function hookShopStock() {
+    if (typeof window.shopStock !== 'function' || window.shopStock.__tlUtilStock) return;
+    const prev = window.shopStock;
+    const wrapped = function (b) {
+      const list = prev.apply(this, arguments) || [];
+      ensureUtilityItems();
+      if (b && b.type === 'shop' && !b.arms) {
+        for (const id of Object.keys(UTILITY_ITEMS)) {
+          if (!list.some(r => r && r.id === id)) {
+            list.push({ id, price: Math.round(UTILITY_ITEMS[id].v * 1.15) });
+          }
+        }
+      }
+      return list;
+    };
+    wrapped.__tlUtilStock = true;
+    window.shopStock = wrapped;
+  }
+
+  // ---------------- Styles & DOM ----------------
+  const css = document.createElement('style');
+  css.id = 'tlMod24Css';
+  css.textContent = [
+    '#tlCosPrompt,#tlFountainPrompt,#tlExpPrompt{bottom:calc(168px + env(safe-area-inset-bottom))!important}',
+    '@media (max-width:640px){#tlQuickHealBtn{bottom:calc(162px + env(safe-area-inset-bottom))!important;right:8px!important}}',
+    '#tlSkillItemBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(74px + env(safe-area-inset-bottom));z-index:30;display:none;flex-direction:column;align-items:center;gap:3px;width:min(440px,calc(100vw - 14px));pointer-events:auto;user-select:none;-webkit-user-select:none;touch-action:pan-y}',
+    '#tlSkillItemBar.show{display:flex}',
+    '#tlSkillItemBar .sib-head{display:flex;align-items:center;gap:4px;background:rgba(12,15,24,var(--tl-hud-opacity,.84));border:1px solid rgba(215,180,91,.38);border-radius:999px;padding:2px 5px;box-shadow:0 2px 10px rgba(0,0,0,.45)}',
+    '#tlSkillItemBar .sib-pill{border:0;background:transparent;color:#c9bfa4;font:700 10.5px Inter,system-ui,sans-serif;padding:2px 9px;border-radius:999px;cursor:pointer;transition:all .15s;line-height:1.3}',
+    '#tlSkillItemBar .sib-pill.on{background:linear-gradient(180deg,#503e1a,#2e230d);color:#ffe9a8;box-shadow:0 0 0 1px rgba(215,180,91,.65) inset}',
+    '#tlSkillItemBar .sib-hint{font:600 9.5px Inter,system-ui,sans-serif;color:rgba(220,210,185,.6);padding:0 4px}',
+    '#tlSkillItemBar .sib-viewport{width:100%;overflow:hidden;border-radius:12px;background:rgba(12,15,24,var(--tl-hud-opacity,.82));border:1px solid rgba(215,180,91,.42);box-shadow:0 4px 16px rgba(0,0,0,.5);backdrop-filter:blur(4px)}',
+    '#tlSkillItemBar .sib-track{display:flex;width:200%;transition:transform .22s cubic-bezier(.22,1,.36,1)}',
+    '#tlSkillItemBar.mode-items .sib-track{transform:translateX(-50%)}',
+    '#tlSkillItemBar .sib-page{width:50%;display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding:4px 5px;box-sizing:border-box}',
+    '#tlSkillItemBar .sib-page.items-page{grid-template-columns:repeat(5,1fr) 34px}',
+    '#tlSkillItemBar .sib-btn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:46px;padding:3px 2px;border-radius:8px;border:1px solid rgba(215,180,91,.36);background:linear-gradient(180deg,rgba(36,42,60,.92),rgba(18,22,34,.95));color:#f4ebd4;cursor:pointer;overflow:hidden;touch-action:manipulation}',
+    '#tlSkillItemBar .sib-btn:active{transform:scale(.95)}',
+    '#tlSkillItemBar .sib-btn.on-cd{opacity:.75;border-color:rgba(160,160,175,.35)}',
+    '#tlSkillItemBar .sib-btn .sib-ic{font-size:17px;line-height:1.05}',
+    '#tlSkillItemBar .sib-btn .sib-nm{font:700 9.5px Inter,system-ui,sans-serif;color:#ffe9a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;margin-top:1px}',
+    '#tlSkillItemBar .sib-btn .sib-key{position:absolute;top:2px;left:3px;font:800 8.5px Inter,system-ui,sans-serif;color:#d7b45b;opacity:.85}',
+    '#tlSkillItemBar .sib-btn .sib-mp{position:absolute;top:2px;right:3px;font:800 8.5px Inter,system-ui,sans-serif;color:#68e0ff}',
+    '#tlSkillItemBar .sib-btn .sib-qty{position:absolute;top:2px;right:3px;font:800 9px Inter,system-ui,sans-serif;color:#ffe9a8;background:rgba(0,0,0,.55);padding:0 3px;border-radius:4px}',
+    '#tlSkillItemBar .sib-btn .sib-cd{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,8,14,.68);color:#fff;font:800 13px Inter,system-ui,sans-serif;text-shadow:0 1px 3px #000}',
+    '#tlSkillItemBar .sib-btn.on-cd .sib-cd{display:flex}',
+    '#tlSkillItemBar .sib-edit{min-height:46px;border-radius:8px;border:1px solid rgba(215,180,91,.45);background:linear-gradient(180deg,#3a2f17,#221b0d);color:#ffe9a8;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center}',
+    '@media (max-width:640px){#tlSkillItemBar{bottom:calc(68px + env(safe-area-inset-bottom));width:calc(100vw - 10px)}#tlSkillItemBar .sib-btn{min-height:42px}#tlSkillItemBar .sib-btn .sib-key{display:none}#tlSkillItemBar .sib-btn .sib-nm{font-size:8.5px}#tlSkillItemBar .sib-hint{display:none}}',
+    '#tlQuickItemModal{position:fixed;inset:0;z-index:68;display:none;align-items:center;justify-content:center;background:rgba(4,7,14,.72);padding:12px}',
+    '#tlQuickItemModal.open{display:flex}',
+    '#tlQuickItemCard{width:min(440px,96vw);max-height:82vh;display:flex;flex-direction:column;border-radius:14px;border:1.5px solid #d7b45b;background:rgba(14,18,30,.96);color:#f3ead2;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,.65)}',
+    '#tlQuickItemCard .qim-h{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid rgba(215,180,91,.35);background:rgba(28,24,14,.7)}',
+    '#tlQuickItemCard .qim-b{padding:12px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}',
+    '#tlQuickItemCard .qim-slots{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}',
+    '#tlQuickItemCard .qim-slot{padding:6px 4px;border-radius:8px;border:1px solid rgba(215,180,91,.35);background:rgba(28,34,50,.85);color:#ffe9a8;font:700 10px Inter,system-ui,sans-serif;text-align:center;cursor:pointer}',
+    '#tlQuickItemCard .qim-slot.sel{border-color:#68e0ff;box-shadow:0 0 0 2px rgba(104,224,255,.4)}',
+    '#tlQuickItemCard .qim-list{display:grid;grid-template-columns:1fr 1fr;gap:6px}',
+    '#tlQuickItemCard .qim-item{display:flex;align-items:center;gap:6px;padding:7px 8px;border-radius:8px;border:1px solid rgba(215,180,91,.28);background:rgba(22,27,42,.9);color:#f4ebd4;cursor:pointer;text-align:left;font:600 11.5px Inter,system-ui,sans-serif}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const bar = document.createElement('div');
+  bar.id = 'tlSkillItemBar';
+  bar.innerHTML =
+    '<div class="sib-head">' +
+      '<button type="button" class="sib-pill" data-mode="skills">⚡ Skills</button>' +
+      '<button type="button" class="sib-pill" data-mode="items">🎒 Items</button>' +
+      '<span class="sib-hint">⇄ Swipe or tap</span>' +
+    '</div>' +
+    '<div class="sib-viewport">' +
+      '<div class="sib-track">' +
+        '<div class="sib-page skills-page" id="tlSibSkills"></div>' +
+        '<div class="sib-page items-page" id="tlSibItems"></div>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(bar);
+
+  // Build Skill Buttons
+  const skillsEl = bar.querySelector('#tlSibSkills');
+  SKILLS.forEach((sk, idx) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sib-btn';
+    b.dataset.skill = sk.id;
+    b.title = sk.name + ' (' + sk.mp + ' MP, ' + sk.cd + 's CD) — ' + sk.desc;
+    b.innerHTML =
+      '<span class="sib-key">' + sk.key + '</span>' +
+      '<span class="sib-mp">' + sk.mp + '</span>' +
+      '<span class="sib-ic">' + sk.icon + '</span>' +
+      '<span class="sib-nm">' + sk.name + '</span>' +
+      '<span class="sib-cd"></span>';
+    b.addEventListener('click', (e) => { e.stopPropagation(); useSkill(idx); });
+    skillsEl.appendChild(b);
+  });
+
+  // Build Quick-Item Buttons + Edit
+  const itemsEl = bar.querySelector('#tlSibItems');
+  for (let i = 0; i < 5; i++) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sib-btn';
+    b.dataset.slot = String(i);
+    b.innerHTML = '<span class="sib-qty">0</span><span class="sib-ic">🎒</span><span class="sib-nm">Empty</span><span class="sib-cd"></span>';
+    b.addEventListener('click', (e) => { e.stopPropagation(); useQuickSlot(i); });
+    itemsEl.appendChild(b);
+  }
+  const editBtn = document.createElement('button');
+  editBtn.type = 'button';
+  editBtn.className = 'sib-edit';
+  editBtn.id = 'tlSibEditBtn';
+  editBtn.title = 'Assign Quick-Use Items';
+  editBtn.textContent = '⚙';
+  editBtn.addEventListener('click', (e) => { e.stopPropagation(); openSlotPicker(0); });
+  itemsEl.appendChild(editBtn);
+
+  function setMode(m) {
+    state.mode = (m === 'items') ? 'items' : 'skills';
+    bar.classList.toggle('mode-items', state.mode === 'items');
+    bar.querySelectorAll('.sib-pill').forEach(p => p.classList.toggle('on', p.dataset.mode === state.mode));
+    saveState();
+  }
+  bar.querySelectorAll('.sib-pill').forEach(p => {
+    p.addEventListener('click', (e) => { e.stopPropagation(); setMode(p.dataset.mode); });
+  });
+  setMode(state.mode);
+
+  // Touch swipe left/right to slide between Skills and Items
+  let swipeX = null;
+  const vp = bar.querySelector('.sib-viewport');
+  vp.addEventListener('pointerdown', (e) => { swipeX = e.clientX; });
+  vp.addEventListener('pointerup', (e) => {
+    if (swipeX === null) return;
+    const dx = e.clientX - swipeX;
+    swipeX = null;
+    if (Math.abs(dx) > 36) setMode(dx < 0 ? 'items' : 'skills');
+  });
+
+  // Slot Picker Modal (tl-modal compatible with mod22 bottom close bar)
+  const pickerModal = document.createElement('div');
+  pickerModal.id = 'tlQuickItemModal';
+  pickerModal.className = 'tl-modal';
+  pickerModal.innerHTML =
+    '<div id="tlQuickItemCard">' +
+      '<div class="qim-h"><b>🎒 Assign Quick-Use Items</b><button type="button" id="tlQimClose" style="background:none;border:0;color:#ffe9a8;font-size:18px;cursor:pointer">✕</button></div>' +
+      '<div class="qim-b">' +
+        '<div style="font-size:11.5px;opacity:.85">Tap a slot (1–5), then tap any usable item from your inventory or utility kit:</div>' +
+        '<div class="qim-slots" id="tlQimSlots"></div>' +
+        '<div class="qim-list" id="tlQimList"></div>' +
+      '</div>' +
+      '<div class="tlBottomCloseBar"><button type="button" class="tlBottomCloseBtn" id="tlQimBottomClose">✕ Close</button></div>' +
+    '</div>';
+  document.body.appendChild(pickerModal);
+
+  let selectedSlot = 0;
+  function closeSlotPicker() { pickerModal.classList.remove('open'); }
+  pickerModal.querySelector('#tlQimClose').addEventListener('click', closeSlotPicker);
+  pickerModal.querySelector('#tlQimBottomClose').addEventListener('click', closeSlotPicker);
+  pickerModal.addEventListener('click', (e) => { if (e.target === pickerModal) closeSlotPicker(); });
+
+  function renderSlotPicker() {
+    ensureUtilityItems();
+    const slotsEl = pickerModal.querySelector('#tlQimSlots');
+    slotsEl.innerHTML = '';
+    for (let i = 0; i < 5; i++) {
+      const id = state.quickItems[i];
+      const nm = (id && ITEMS && ITEMS[id]) ? ITEMS[id].n : 'Empty';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'qim-slot' + (i === selectedSlot ? ' sel' : '');
+      b.innerHTML = '<div style="font-size:16px">' + itemIcon(id) + '</div><div>' + (i + 1) + '. ' + nm.slice(0, 9) + '</div>';
+      b.addEventListener('click', () => { selectedSlot = i; renderSlotPicker(); });
+      slotsEl.appendChild(b);
+    }
+    const listEl = pickerModal.querySelector('#tlQimList');
+    listEl.innerHTML = '';
+    const seen = new Set();
+    const candidates = [];
+    if (typeof P !== 'undefined' && P && Array.isArray(P.inv)) {
+      for (const it of P.inv) {
+        if (!it || !it.id || seen.has(it.id)) continue;
+        const def = ITEMS && ITEMS[it.id];
+        if (!def) continue;
+        if (def.t === 'use' || def.t === 'food' || def.t === 'potion' || def.t === 'consumable' || def.hp || def.mp || UTILITY_ITEMS[it.id]) {
+          seen.add(it.id);
+          candidates.push({ id: it.id, name: def.n || it.id, qty: itemCount(it.id) });
+        }
+      }
+    }
+    for (const id of Object.keys(UTILITY_ITEMS)) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        candidates.push({ id, name: UTILITY_ITEMS[id].n, qty: itemCount(id) });
+      }
+    }
+    for (const c of candidates) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'qim-item';
+      b.innerHTML = '<span style="font-size:16px">' + itemIcon(c.id) + '</span><span><b>' + c.name + '</b><br><small style="opacity:.75">Owned: ' + c.qty + '</small></span>';
+      b.addEventListener('click', () => {
+        state.quickItems[selectedSlot] = c.id;
+        saveState();
+        updateBarUI();
+        renderSlotPicker();
+        if (typeof toast === 'function') toast('Slotted ' + c.name + ' into Quick Slot #' + (selectedSlot + 1), 'good');
+      });
+      listEl.appendChild(b);
+    }
+  }
+
+  function openSlotPicker(slotIdx) {
+    selectedSlot = typeof slotIdx === 'number' ? slotIdx : 0;
+    renderSlotPicker();
+    pickerModal.classList.add('open');
+  }
+
+  // Hotkeys 1-5 when not typing in an input
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
+    if (e.key >= '1' && e.key <= '5') {
+      const idx = parseInt(e.key, 10) - 1;
+      if (state.mode === 'skills') useSkill(idx);
+      else useQuickSlot(idx);
+    }
+  });
+
+  // Dynamic positioning right above #actionbar
+  function syncBarPosition() {
+    const ab = document.getElementById('actionbar');
+    if (ab) {
+      const r = ab.getBoundingClientRect();
+      if (r.height > 10 && r.top > 100) {
+        const bottomPx = Math.max(58, Math.round(window.innerHeight - r.top + 6));
+        bar.style.bottom = bottomPx + 'px';
+      }
+    }
+  }
+
+  function updateBarUI() {
+    const running = typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P;
+    bar.classList.toggle('show', !!running);
+    if (!running) return;
+    syncBarPosition();
+    const now = Date.now();
+    skillsEl.querySelectorAll('.sib-btn').forEach((b, idx) => {
+      const sk = SKILLS[idx];
+      const rem = Math.max(0, (state.cdUntil[sk.id] || 0) - now);
+      b.classList.toggle('on-cd', rem > 0);
+      const cdEl = b.querySelector('.sib-cd');
+      if (cdEl) cdEl.textContent = rem > 0 ? (rem >= 1000 ? Math.ceil(rem / 1000) + 's' : (rem / 1000).toFixed(1)) : '';
+    });
+    itemsEl.querySelectorAll('.sib-btn').forEach((b, idx) => {
+      const id = state.quickItems[idx];
+      const qty = itemCount(id);
+      const nm = (id && ITEMS && ITEMS[id]) ? ITEMS[id].n : 'Empty';
+      b.querySelector('.sib-ic').textContent = itemIcon(id);
+      b.querySelector('.sib-nm').textContent = nm.length > 9 ? nm.slice(0, 8) + '…' : nm;
+      b.querySelector('.sib-qty').textContent = String(qty);
+      b.style.opacity = qty > 0 ? '1' : '0.58';
+    });
+  }
+
+  // World VFX via TL_VFX_EXTRA_DRAW
+  const prevExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, projectFn, scaleFn) {
+    if (typeof prevExtra === 'function') prevExtra(c, projectFn, scaleFn);
+    try {
+      if (!state.vfx.length || typeof S === 'undefined' || !S || !S.running) return;
+      const now = performance.now();
+      const sc = typeof scaleFn === 'function' ? scaleFn() : (Number(window.TL_ZOOM) || 1);
+      for (let i = state.vfx.length - 1; i >= 0; i--) {
+        const v = state.vfx[i];
+        const t = (now - v.born) / v.dur;
+        if (t >= 1) { state.vfx.splice(i, 1); continue; }
+        const a = projectFn(v.x, v.y, 0);
+        const b = projectFn(v.tx, v.ty, 0);
+        c.save();
+        if (v.kind === 'dash') {
+          c.globalAlpha = (1 - t) * 0.85;
+          c.strokeStyle = v.col;
+          c.lineWidth = 6 * sc * (1 - t * 0.5);
+          c.lineCap = 'round';
+          c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
+        } else if (v.kind === 'whirlwind') {
+          const r = (24 + t * 62) * sc;
+          c.globalAlpha = (1 - t) * 0.9;
+          c.strokeStyle = '#ffd369';
+          c.lineWidth = 5 * sc * (1 - t * 0.5);
+          c.beginPath(); c.ellipse(a[0], a[1], r, r * 0.52, t * 5, 0, Math.PI * 1.65); c.stroke();
+          c.strokeStyle = '#ff6b6b';
+          c.lineWidth = 3 * sc;
+          c.beginPath(); c.ellipse(a[0], a[1], r * 0.78, r * 0.40, t * 5 + Math.PI, 0, Math.PI * 1.4); c.stroke();
+        } else if (v.kind === 'fireball') {
+          if (t < 0.45) {
+            const k = t / 0.45;
+            const px = a[0] + (b[0] - a[0]) * k;
+            const py = a[1] + (b[1] - a[1]) * k - Math.sin(k * Math.PI) * 18 * sc;
+            const gr = c.createRadialGradient(px, py, 2, px, py, 16 * sc);
+            gr.addColorStop(0, '#fff7cc'); gr.addColorStop(0.5, '#ff7f50'); gr.addColorStop(1, 'rgba(255,60,40,0)');
+            c.fillStyle = gr;
+            c.beginPath(); c.arc(px, py, 16 * sc, 0, Math.PI * 2); c.fill();
+          } else {
+            const k = (t - 0.45) / 0.55;
+            const r = (18 + k * 54) * sc;
+            c.globalAlpha = (1 - k) * 0.9;
+            const gr = c.createRadialGradient(b[0], b[1], 2, b[0], b[1], r);
+            gr.addColorStop(0, '#fff5cc'); gr.addColorStop(0.5, '#ff5e57'); gr.addColorStop(1, 'rgba(255,80,30,0)');
+            c.fillStyle = gr;
+            c.beginPath(); c.ellipse(b[0], b[1], r, r * 0.55, 0, 0, Math.PI * 2); c.fill();
+          }
+        } else if (v.kind === 'aegis' || v.kind === 'frenzy' || v.kind === 'sparkle') {
+          const r = (16 + t * 38) * sc;
+          c.globalAlpha = (1 - t) * 0.85;
+          c.strokeStyle = v.col;
+          c.lineWidth = 3.5 * sc;
+          c.beginPath(); c.ellipse(a[0], a[1], r, r * 0.52, 0, 0, Math.PI * 2); c.stroke();
+        }
+        c.restore();
+      }
+    } catch (_) {}
+  };
+
+  setInterval(() => {
+    ensureUtilityItems();
+    grantStarterUtilityKit();
+    hookDodge();
+    hookShopStock();
+    updateBarUI();
+  }, 250);
+  window.addEventListener('resize', syncBarPosition);
+
+  window.TL_SKILLBAR = {
+    SKILLS,
+    UTILITY_ITEMS,
+    useSkill,
+    useQuickSlot,
+    setMode,
+    openSlotPicker,
+    getState: () => ({ mode: state.mode, quickItems: state.quickItems.slice(), cdUntil: Object.assign({}, state.cdUntil) })
+  };
+})();
+
+</script>
+<script>
+/* mod25-pvp-pz-duel-trade.js — tony juice 420 — Tibia-Style Protection Zones (PZ), Open-Town PvP, Direct Trade & No-Skull Duel Ring */
+(() => {
+  'use strict';
+  if (window.TL_PZ) return;
+
+  const PZ_LOCK_MS = 15000;
+  const SYNC_PREFIX = '[::TLMOD25::]';
+
+  const state = {
+    pzs: [],             // { id, label, kind, x, y, w, d }
+    pzLockUntil: 0,
+    lastSafePos: null,
+    duelRing: null,      // { x, y, r, name }
+    activeDuel: null,    // { opponent, isNpc, npcMob, startedAt }
+    duelWins: 0,
+    trade: {
+      open: false,
+      partner: null,
+      myGold: 0,
+      myItems: [],       // [{ id, qty }]
+      myLocked: false,
+      myConfirmed: false,
+      theirGold: 0,
+      theirItems: [],
+      theirLocked: false,
+      theirConfirmed: false
+    }
+  };
+
+  // ---------------- Protection Zones (Tibia-Style) ----------------
+  function rebuildPZs() {
+    if (typeof W === 'undefined' || !W || !Array.isArray(W.buildings)) return;
+    const out = [];
+    for (const b of W.buildings) {
+      if (!b) continue;
+      if (b.type === 'bank' || b.type === 'courthouse') {
+        const bw = b.w || 3, bd = b.d || 2;
+        out.push({
+          id: b.type + '_' + b.x + '_' + b.y,
+          label: b.type === 'bank' ? 'Bank / Depot PZ' : 'Courthouse PZ',
+          kind: b.type,
+          x: b.x - 1,
+          y: b.y - 1,
+          w: bw + 2,
+          d: bd + 2
+        });
+      }
+    }
+    // Add small Temple / Respawn Shrine PZ for each settlement
+    if (Array.isArray(W.settlements)) {
+      for (const s of W.settlements) {
+        const tx = Math.floor(s.x) - 1;
+        const ty = Math.floor(s.y) - 1;
+        out.push({
+          id: 'temple_' + s.id,
+          label: (s.name || 'Town') + ' Temple PZ',
+          kind: 'temple',
+          x: tx,
+          y: ty,
+          w: 3,
+          d: 3
+        });
+      }
+    }
+    state.pzs = out;
+  }
+
+  function isInsideOwnedHouseInterior() {
+    const z = window.TL_ZONES && window.TL_ZONES.active;
+    if (!z) return false;
+    return z.kind === 'house' || z.kind === 'clan_hall' || /house|cottage|hall/i.test(z.type || z.name || '');
+  }
+
+  function getPZAt(x, y) {
+    if (isInsideOwnedHouseInterior()) return { id: 'house_interior', label: 'House / Clan Hall PZ', kind: 'house' };
+    if (!state.pzs.length) rebuildPZs();
+    for (const z of state.pzs) {
+      if (x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.d) return z;
+    }
+    return null;
+  }
+  function isInPZ(x, y) { return !!getPZAt(x, y); }
+  function isPzLocked() { return Date.now() < state.pzLockUntil; }
+  function triggerPzLock() { state.pzLockUntil = Math.max(state.pzLockUntil, Date.now() + PZ_LOCK_MS); }
+
+  function getTempleSpawn() {
+    if (!state.pzs.length) rebuildPZs();
+    const t = state.pzs.find(z => z.kind === 'temple');
+    if (t) return { x: t.x + 1.5, y: t.y + 1.5 };
+    const s = (W && W.settlements && W.settlements[0]) ? W.settlements[0] : { x: 44, y: 48 };
+    return { x: s.x, y: s.y };
+  }
+
+  // ---------------- Duel Ring Landmark (Zero Overlap) ----------------
+  function boxOf(o) {
+    return { x: Math.floor(o.x || 0), y: Math.floor(o.y || 0), w: Math.max(1, Math.ceil(o.w || 1)), d: Math.max(1, Math.ceil(o.d || 1)) };
+  }
+  function boxesOverlap(a, b, gap) {
+    return a.x - gap < b.x + b.w && a.x + a.w + gap > b.x && a.y - gap < b.y + b.d && a.y + a.d + gap > b.y;
+  }
+  function collectObstacles() {
+    const arr = [];
+    if (typeof W !== 'undefined' && W) {
+      if (W.buildings) for (const b of W.buildings) arr.push(boxOf(b));
+      if (W.totems) for (const t of W.totems) arr.push(boxOf(t));
+    }
+    if (window.TL_CLASSMASTER && typeof window.TL_CLASSMASTER.buildings === 'function') {
+      for (const b of window.TL_CLASSMASTER.buildings()) arr.push(boxOf(b));
+    }
+    return arr;
+  }
+  function ensureDuelRing() {
+    if (state.duelRing) return true;
+    if (typeof W === 'undefined' || !W || !W.settlements || !W.settlements.length) return false;
+    const eden = W.settlements[0];
+    const obstacles = collectObstacles();
+    const cx = Math.floor(eden.x) + 8;
+    const cy = Math.floor(eden.y) - 6;
+    for (let r = 0; r <= 28; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = cx + dx, y = cy + dy;
+          if (typeof inMap === 'function' && !inMap(x, y)) continue;
+          if (x < 4 || y < 4 || x >= W.w - 4 || y >= W.h - 4) continue;
+          const cand = { x: x - 2, y: y - 2, w: 4, d: 4 };
+          let ok = true;
+          for (let py = y - 1; py <= y + 1 && ok; py++) {
+            for (let px = x - 1; px <= x + 1 && ok; px++) {
+              const i = IDX(px, py);
+              if (W.occ && W.occ[i]) ok = false;
+              if (typeof WALKABLE !== 'undefined' && !WALKABLE.has(W.biome[i])) ok = false;
+            }
+          }
+          if (!ok) continue;
+          if (obstacles.some(ob => boxesOverlap(cand, ob, 1))) continue;
+          state.duelRing = { x, y, r: 2.6, name: 'No-Skull Duel Ring' };
+          return true;
+        }
+      }
+    }
+    state.duelRing = { x: Math.floor(eden.x) + 10, y: Math.floor(eden.y) + 8, r: 2.6, name: 'No-Skull Duel Ring' };
+    return true;
+  }
+
+  function isInDuelRing(x, y) {
+    if (!state.duelRing) return false;
+    return Math.hypot(x - state.duelRing.x, y - state.duelRing.y) <= state.duelRing.r + 0.5;
+  }
+
+  // ---------------- Open-Town PvP Enforcement & PZ Hooks ----------------
+  function hookPvpAndPz() {
+    if (window.TL_PVP && typeof window.TL_PVP.attackPvpTarget === 'function' && !window.TL_PVP.attackPvpTarget.__tlPzWrapped) {
+      const orig = window.TL_PVP.attackPvpTarget;
+      const wrapped = function (name, dmg, label) {
+        if (typeof P !== 'undefined' && P) {
+          const inDuel = !!(state.activeDuel && state.activeDuel.opponent === name) || isInDuelRing(P.x, P.y);
+          if (!inDuel && isInPZ(P.x, P.y)) {
+            if (typeof toast === 'function') toast('🛡️ Protection Zone (PZ): PvP is disabled inside Bank, Courthouse, Temple & Houses.', 'bad');
+            return 0;
+          }
+          if (!inDuel) triggerPzLock();
+        }
+        return orig.apply(this, arguments);
+      };
+      wrapped.__tlPzWrapped = true;
+      window.TL_PVP.attackPvpTarget = wrapped;
+    }
+    if (typeof window.damagePlayer === 'function' && !window.damagePlayer.__tlPzDmgWrapped) {
+      const origDmg = window.damagePlayer;
+      const wrapped = function (amount, opts) {
+        if (opts && opts.pvp && typeof P !== 'undefined' && P) {
+          const inDuel = !!state.activeDuel || isInDuelRing(P.x, P.y);
+          if (!inDuel && isInPZ(P.x, P.y)) {
+            if (typeof floatText === 'function') floatText(P.x, P.y - 0.6, '🛡️ PZ BLOCKED', '#68e0ff');
+            return;
+          }
+          // In a No-Skull Duel, stop at 1 HP and declare winner!
+          if (inDuel && (P.hp - (Number(amount) || 1)) <= 1) {
+            P.hp = P.maxhp || 100;
+            endDuel(opts.from || 'Opponent', false);
+            return;
+          }
+        }
+        return origDmg.apply(this, arguments);
+      };
+      wrapped.__tlPzDmgWrapped = true;
+      window.damagePlayer = wrapped;
+    }
+  }
+
+  // Enforce PZ-Lock boundary when player tries to walk into PZ
+  function enforcePzLockMovement() {
+    if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+    if (isInPZ(P.x, P.y)) {
+      if (isPzLocked() && state.lastSafePos) {
+        P.x = state.lastSafePos.x;
+        P.y = state.lastSafePos.y;
+        const rem = Math.ceil((state.pzLockUntil - Date.now()) / 1000);
+        if (!state._lastLockToast || Date.now() - state._lastLockToast > 2200) {
+          state._lastLockToast = Date.now();
+          if (typeof toast === 'function') toast('⚔️ PZ Locked (' + rem + 's) — cannot enter Protection Zone!', 'bad');
+        }
+      }
+    } else {
+      state.lastSafePos = { x: P.x, y: P.y };
+    }
+  }
+
+  // Update #tlSafeZonePill cleanly to show Tibia-style PZ vs Town PvP vs Wilderness PvP
+  function updateZonePill() {
+    const pill = document.getElementById('tlSafeZonePill');
+    if (!pill || typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+    const pz = getPZAt(P.x, P.y);
+    const inTownMobSafe = !!(window.TL_RAIDS && window.TL_RAIDS.isInTownSafeZone && window.TL_RAIDS.isInTownSafeZone(P.x, P.y, 0));
+    const inDuel = isInDuelRing(P.x, P.y);
+    pill.classList.add('on');
+    if (pz) {
+      pill.textContent = '🛡️ PZ (Safe)';
+      pill.style.background = 'linear-gradient(180deg,rgba(20,58,92,.92),rgba(12,34,58,.95))';
+      pill.style.borderColor = '#68e0ff';
+      pill.style.color = '#d8f6ff';
+    } else if (inDuel) {
+      pill.textContent = '⚔️ Duel Ring (No Skull)';
+      pill.style.background = 'linear-gradient(180deg,rgba(68,46,18,.92),rgba(38,24,10,.95))';
+      pill.style.borderColor = '#ffd369';
+      pill.style.color = '#fff2cc';
+    } else if (isPzLocked()) {
+      const rem = Math.ceil((state.pzLockUntil - Date.now()) / 1000);
+      pill.textContent = '🔒 PZ Lock (' + rem + 's) · PvP';
+      pill.style.background = 'linear-gradient(180deg,rgba(115,24,24,.94),rgba(68,12,12,.96))';
+      pill.style.borderColor = '#ff6b6b';
+      pill.style.color = '#ffd6d6';
+    } else if (inTownMobSafe) {
+      pill.textContent = '⚔️ Town PvP (No Mobs)';
+      pill.style.background = 'linear-gradient(180deg,rgba(82,42,18,.90),rgba(48,22,10,.94))';
+      pill.style.borderColor = '#ff9f43';
+      pill.style.color = '#ffe5c4';
+    } else {
+      pill.textContent = '⚔️ PvP Wilderness';
+      pill.style.background = 'linear-gradient(180deg,rgba(92,20,28,.90),rgba(52,10,16,.94))';
+      pill.style.borderColor = '#ff5e57';
+      pill.style.color = '#ffd6d6';
+    }
+  }
+
+  // ---------------- Multiplayer Relay (Trade & Duel) ----------------
+  function sendMod25(payload) {
+    try {
+      if (typeof S !== 'undefined' && S && S.net && typeof S.net.send === 'function') {
+        S.net.send({ k: 'chat', name: P.name, text: SYNC_PREFIX + JSON.stringify(payload) });
+      }
+    } catch (_) {}
+  }
+
+  function hookNet() {
+    if (typeof Net === 'undefined' || !Net.prototype || Net.prototype.recv.__tlMod25) return;
+    const orig = Net.prototype.recv;
+    const wrapped = function (m) {
+      if (m && m.k === 'chat' && typeof m.text === 'string' && m.text.startsWith(SYNC_PREFIX)) {
+        try {
+          const msg = JSON.parse(m.text.slice(SYNC_PREFIX.length));
+          handleRemoteMsg(msg);
+        } catch (_) {}
+        return;
+      }
+      return orig.apply(this, arguments);
+    };
+    wrapped.__tlMod25 = true;
+    Net.prototype.recv = wrapped;
+  }
+
+  function handleRemoteMsg(msg) {
+    if (!msg || !P || msg.from === P.name) return;
+    if (msg.to && msg.to !== P.name) return;
+    if (msg.op === 'tl_trade_offer') {
+      if (!state.trade.open) {
+        state.trade.partner = msg.from;
+        if (typeof toast === 'function') toast('🤝 ' + msg.from + ' wants to trade! Open Duel & Trade to respond.', 'astral');
+      }
+      if (state.trade.partner === msg.from) {
+        state.trade.theirGold = Number(msg.gold) || 0;
+        state.trade.theirItems = Array.isArray(msg.items) ? msg.items : [];
+        state.trade.theirLocked = !!msg.locked;
+        state.trade.theirConfirmed = !!msg.confirmed;
+        renderTradeModal();
+        if (state.trade.myConfirmed && state.trade.theirConfirmed) completeTrade();
+      }
+    } else if (msg.op === 'tl_duel_req') {
+      if (typeof toast === 'function') toast('⚔️ ' + msg.from + ' challenged you to a No-Skull Duel!', 'astral');
+      state.activeDuel = { opponent: msg.from, isNpc: false, startedAt: Date.now() };
+      P.foe = msg.from;
+    }
+  }
+
+  // ---------------- Duel Arena Logic ----------------
+  function startSparringDuel() {
+    ensureDuelRing();
+    if (!P || !state.duelRing) return;
+    // Move player to Duel Ring edge if far
+    if (Math.hypot(P.x - state.duelRing.x, P.y - state.duelRing.y) > 8) {
+      P.x = state.duelRing.x - 1.2;
+      P.y = state.duelRing.y;
+    }
+    const lv = Math.max(1, P.level || 1);
+    const champ = {
+      id: 'sparring_champ_' + Date.now(),
+      kind: 'bandit',
+      name: '⚔️ Sparring Champion (Lv.' + lv + ')',
+      x: state.duelRing.x + 1.2,
+      y: state.duelRing.y,
+      hp: 85 + lv * 26,
+      maxhp: 85 + lv * 26,
+      atk: 6 + lv * 2,
+      xp: 35 + lv * 10,
+      aggro: true,
+      isSparringChamp: true,
+      home: { x: state.duelRing.x, y: state.duelRing.y }
+    };
+    if (W && Array.isArray(W.mobs)) {
+      // Remove any previous sparring champ
+      for (let i = W.mobs.length - 1; i >= 0; i--) if (W.mobs[i] && W.mobs[i].isSparringChamp) W.mobs.splice(i, 1);
+      W.mobs.push(champ);
+    }
+    P.target = champ;
+    state.activeDuel = { opponent: champ.name, isNpc: true, npcMob: champ, startedAt: Date.now() };
+    closeDuelTradeModal();
+    if (typeof toast === 'function') toast('⚔️ No-Skull Sparring Duel started! No skulls, no loot loss — test your skills!', 'astral');
+  }
+
+  function endDuel(winnerName, iWon) {
+    if (!state.activeDuel) return;
+    const d = state.activeDuel;
+    state.activeDuel = null;
+    if (iWon) {
+      state.duelWins++;
+      if (typeof gainXP === 'function') gainXP(40);
+      if (typeof toast === 'function') toast('🏆 Duel Victory over ' + d.opponent + '! (+40 XP, No Skull)', 'good');
+    } else {
+      if (typeof toast === 'function') toast('⚔️ Duel ended — ' + winnerName + ' won! Your HP was restored (No Skull, No Loot Drop).', 'astral');
+    }
+    if (P) P.hp = P.maxhp || 100;
+    if (typeof updHUD === 'function') updHUD();
+  }
+
+  function checkSparringWin() {
+    if (state.activeDuel && state.activeDuel.isNpc && state.activeDuel.npcMob && state.activeDuel.npcMob.hp <= 0) {
+      endDuel(P.name, true);
+    }
+  }
+
+  // ---------------- Direct Trade Logic ----------------
+  function nearbyPlayers() {
+    if (typeof S === 'undefined' || !S || !Array.isArray(S.others) || !P) return [];
+    return S.others.filter(o => o && o.name && o.name !== P.name && Math.hypot((o.x || 0) - P.x, (o.y || 0) - P.y) <= 18);
+  }
+
+  function resetTrade(partnerName) {
+    state.trade = {
+      open: true,
+      partner: partnerName || null,
+      myGold: 0,
+      myItems: [],
+      myLocked: false,
+      myConfirmed: false,
+      theirGold: partnerName === 'Traveling Trader (Demo)' ? 50 : 0,
+      theirItems: partnerName === 'Traveling Trader (Demo)' ? [{ id: 'health_potion', qty: 1 }] : [],
+      theirLocked: partnerName === 'Traveling Trader (Demo)',
+      theirConfirmed: partnerName === 'Traveling Trader (Demo)'
+    };
+  }
+
+  function syncTradeOffer() {
+    if (!state.trade.partner || state.trade.partner === 'Traveling Trader (Demo)') return;
+    sendMod25({
+      op: 'tl_trade_offer',
+      from: P.name,
+      to: state.trade.partner,
+      gold: state.trade.myGold,
+      items: state.trade.myItems,
+      locked: state.trade.myLocked,
+      confirmed: state.trade.myConfirmed
+    });
+  }
+
+  function completeTrade() {
+    const tr = state.trade;
+    if (!P) return;
+    if ((P.gold || 0) < tr.myGold) {
+      if (typeof toast === 'function') toast('Not enough gold to complete trade!', 'bad');
+      return;
+    }
+    P.gold = (P.gold || 0) - tr.myGold + (tr.theirGold || 0);
+    for (const it of tr.myItems) { if (typeof removeItem === 'function') removeItem(it.id, it.qty); }
+    for (const it of tr.theirItems) { if (typeof addItem === 'function') addItem(it.id, it.qty); }
+    if (typeof toast === 'function') toast('🤝 Trade completed safely with ' + tr.partner + '!', 'good');
+    if (typeof updHUD === 'function') updHUD();
+    resetTrade(tr.partner);
+    renderTradeModal();
+  }
+
+  // ---------------- Modal UI (Duel Ring & Direct Trade) ----------------
+  const css = document.createElement('style');
+  css.id = 'tlMod25Css';
+  css.textContent = [
+    '#tlDuelTradeModal{position:fixed;inset:0;z-index:66;display:none;align-items:center;justify-content:center;background:rgba(4,7,14,.74);padding:12px}',
+    '#tlDuelTradeModal.open{display:flex}',
+    '#tlDuelTradeCard{width:min(540px,96vw);max-height:84vh;display:flex;flex-direction:column;border-radius:14px;border:1.5px solid #d7b45b;background:rgba(14,18,30,.96);color:#f3ead2;overflow:hidden;box-shadow:0 14px 40px rgba(0,0,0,.7)}',
+    '#tlDuelTradeCard .dt-h{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid rgba(215,180,91,.35);background:rgba(30,24,14,.75)}',
+    '#tlDuelTradeCard .dt-tabs{display:flex;gap:6px;padding:8px 12px 0}',
+    '#tlDuelTradeCard .dt-tab{flex:1;padding:7px;border-radius:8px;border:1px solid rgba(215,180,91,.35);background:rgba(24,30,46,.85);color:#d7ccb0;font:700 12px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tlDuelTradeCard .dt-tab.on{background:linear-gradient(180deg,#4c3a18,#2b200c);color:#ffe9a8;border-color:#d7b45b}',
+    '#tlDuelTradeCard .dt-b{padding:12px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;font-size:12.5px}',
+    '#tlDuelTradeCard .dt-box{border:1px solid rgba(215,180,91,.28);border-radius:10px;padding:10px;background:rgba(20,25,40,.85)}',
+    '#tlDuelTradeCard .dt-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}',
+    '#tlDuelTradeCard .dt-btn{padding:8px 12px;border-radius:8px;border:1px solid #d7b45b;background:linear-gradient(180deg,#4a3918,#291e0b);color:#ffe9a8;font:700 12px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tlDuelTradeCard .dt-btn.sec{border-color:rgba(104,224,255,.5);background:linear-gradient(180deg,#183a4d,#0f2330);color:#d6f5ff}',
+    '@media (max-width:520px){#tlDuelTradeCard .dt-grid{grid-template-columns:1fr}}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const modal = document.createElement('div');
+  modal.id = 'tlDuelTradeModal';
+  modal.className = 'tl-modal';
+  modal.innerHTML =
+    '<div id="tlDuelTradeCard">' +
+      '<div class="dt-h"><b>⚔️ Duel Ring, Direct Trade &amp; PZ</b><button type="button" id="tlDtClose" style="background:none;border:0;color:#ffe9a8;font-size:18px;cursor:pointer">✕</button></div>' +
+      '<div class="dt-tabs">' +
+        '<button type="button" class="dt-tab on" data-tab="duel">⚔️ No-Skull Duel Ring</button>' +
+        '<button type="button" class="dt-tab" data-tab="trade">🤝 Direct Trade</button>' +
+        '<button type="button" class="dt-tab" data-tab="pz">🛡️ PZ &amp; PvP Rules</button>' +
+      '</div>' +
+      '<div class="dt-b" id="tlDtBody"></div>' +
+      '<div class="tlBottomCloseBar"><button type="button" class="tlBottomCloseBtn" id="tlDtBottomClose">✕ Close</button></div>' +
+    '</div>';
+  document.body.appendChild(modal);
+
+  let activeTab = 'duel';
+  function closeDuelTradeModal() { modal.classList.remove('open'); }
+  modal.querySelector('#tlDtClose').addEventListener('click', closeDuelTradeModal);
+  modal.querySelector('#tlDtBottomClose').addEventListener('click', closeDuelTradeModal);
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeDuelTradeModal(); });
+  modal.querySelectorAll('.dt-tab').forEach(b => {
+    b.addEventListener('click', () => {
+      activeTab = b.dataset.tab;
+      modal.querySelectorAll('.dt-tab').forEach(x => x.classList.toggle('on', x.dataset.tab === activeTab));
+      renderModal();
+    });
+  });
+
+  function renderTradeModal() {
+    if (modal.classList.contains('open') && activeTab === 'trade') renderModal();
+  }
+
+  function renderModal() {
+    const body = modal.querySelector('#tlDtBody');
+    const near = nearbyPlayers();
+    if (activeTab === 'duel') {
+      ensureDuelRing();
+      const dr = state.duelRing;
+      body.innerHTML =
+        '<div class="dt-box">' +
+          '<b>🏟️ No-Skull Duel Ring (' + (dr ? dr.x + ', ' + dr.y : 'Town Outskirts') + ')</b>' +
+          '<div style="opacity:.85;margin-top:4px">Fight friends or the Sparring Champion with <b>zero PvP skulls, zero frags, and zero loot drops</b>. Loser heals back to full!</div>' +
+          '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px">' +
+            '<button type="button" class="dt-btn" id="tlStartSparBtn">⚔️ Duel Sparring Champion (Solo)</button>' +
+            '<button type="button" class="dt-btn sec" id="tlGoDuelBtn">🧭 Teleport to Duel Ring</button>' +
+          '</div>' +
+          '<div style="margin-top:6px;font-size:11.5px;color:#ffd369">Sparring Wins: <b>' + state.duelWins + '</b></div>' +
+        '</div>' +
+        '<div class="dt-box">' +
+          '<b>👥 Challenge Nearby Player</b>' +
+          (near.length
+            ? near.map(o => '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span>' + o.name + ' (Lv.' + (o.level || 1) + ')</span><button type="button" class="dt-btn" data-duel="' + o.name + '">⚔️ Challenge</button></div>').join('')
+            : '<div style="opacity:.75;margin-top:4px">No other players within 18 tiles right now. Invite a friend in Multiplayer or duel the Sparring Champion above!</div>') +
+        '</div>';
+      const sparBtn = body.querySelector('#tlStartSparBtn');
+      if (sparBtn) sparBtn.addEventListener('click', startSparringDuel);
+      const goBtn = body.querySelector('#tlGoDuelBtn');
+      if (goBtn) goBtn.addEventListener('click', () => {
+        if (dr && P) { P.x = dr.x - 1; P.y = dr.y; closeDuelTradeModal(); if (typeof toast === 'function') toast('🏟️ Arrived at the No-Skull Duel Ring!', 'astral'); }
+      });
+      body.querySelectorAll('[data-duel]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const target = btn.dataset.duel;
+          state.activeDuel = { opponent: target, isNpc: false, startedAt: Date.now() };
+          P.foe = target;
+          sendMod25({ op: 'tl_duel_req', from: P.name, to: target });
+          closeDuelTradeModal();
+          if (typeof toast === 'function') toast('⚔️ Challenged ' + target + ' to a No-Skull Duel!', 'astral');
+        });
+      });
+    } else if (activeTab === 'trade') {
+      if (!state.trade.partner) {
+        resetTrade(near.length ? near[0].name : 'Traveling Trader (Demo)');
+      }
+      const tr = state.trade;
+      const myInvBtns = (P && Array.isArray(P.inv) ? P.inv.slice(0, 8) : []).map(it => {
+        const nm = (ITEMS && ITEMS[it.id]) ? ITEMS[it.id].n : it.id;
+        return '<button type="button" class="dt-btn sec" style="padding:4px 7px;font-size:11px" data-additem="' + it.id + '">+ ' + nm + ' (' + it.qty + ')</button>';
+      }).join(' ');
+      body.innerHTML =
+        '<div class="dt-box">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">' +
+            '<b>🤝 Trading with: ' + tr.partner + '</b>' +
+            (near.length ? '' : '<span style="font-size:11px;color:#ffd369">Solo Mode: Demo Partner</span>') +
+          '</div>' +
+        '</div>' +
+        '<div class="dt-grid">' +
+          '<div class="dt-box">' +
+            '<b>Your Offer ' + (tr.myLocked ? '🔒' : '') + '</b>' +
+            '<div style="margin-top:6px">Gold: <input type="number" id="tlTrGold" min="0" max="' + (P ? P.gold : 0) + '" value="' + tr.myGold + '" style="width:76px;background:#0d1220;color:#ffe9a8;border:1px solid #d7b45b;border-radius:6px;padding:3px 6px"' + (tr.myLocked ? ' disabled' : '') + '></div>' +
+            '<div style="margin-top:6px;font-size:11.5px">' + (tr.myItems.length ? tr.myItems.map(x => ((ITEMS && ITEMS[x.id]) ? ITEMS[x.id].n : x.id) + ' ×' + x.qty).join(', ') : '<span style="opacity:.7">No items added</span>') + '</div>' +
+            (!tr.myLocked ? '<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">' + (myInvBtns || '<span style="opacity:.7">Bag empty</span>') + '</div>' : '') +
+          '</div>' +
+          '<div class="dt-box">' +
+            '<b>Their Offer ' + (tr.theirLocked ? '🔒' : '') + '</b>' +
+            '<div style="margin-top:6px">Gold: <b style="color:#ffd369">' + tr.theirGold + 'g</b></div>' +
+            '<div style="margin-top:6px;font-size:11.5px">' + (tr.theirItems.length ? tr.theirItems.map(x => ((ITEMS && ITEMS[x.id]) ? ITEMS[x.id].n : x.id) + ' ×' + x.qty).join(', ') : '<span style="opacity:.7">Waiting for offer...</span>') + '</div>' +
+            '<div style="margin-top:6px;font-size:11px;color:' + (tr.theirConfirmed ? '#45e87a' : '#c9bfa4') + '">' + (tr.theirConfirmed ? '✓ Partner Confirmed' : 'Not confirmed yet') + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button type="button" class="dt-btn" id="tlTrLock">' + (tr.myLocked ? '🔓 Unlock Offer' : '🔒 Lock Offer') + '</button>' +
+          '<button type="button" class="dt-btn sec" id="tlTrConfirm"' + (!tr.myLocked ? ' disabled style="opacity:.5"' : '') + '>✓ Confirm Trade</button>' +
+        '</div>';
+      const goldInp = body.querySelector('#tlTrGold');
+      if (goldInp) goldInp.addEventListener('change', () => {
+        tr.myGold = Math.max(0, Math.min(P ? P.gold : 0, parseInt(goldInp.value, 10) || 0));
+        syncTradeOffer();
+      });
+      body.querySelectorAll('[data-additem]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.additem;
+          const ex = tr.myItems.find(x => x.id === id);
+          if (ex) ex.qty++; else tr.myItems.push({ id, qty: 1 });
+          syncTradeOffer();
+          renderModal();
+        });
+      });
+      body.querySelector('#tlTrLock').addEventListener('click', () => {
+        tr.myLocked = !tr.myLocked;
+        if (!tr.myLocked) tr.myConfirmed = false;
+        syncTradeOffer();
+        renderModal();
+      });
+      body.querySelector('#tlTrConfirm').addEventListener('click', () => {
+        if (!tr.myLocked) return;
+        tr.myConfirmed = true;
+        syncTradeOffer();
+        if (tr.theirConfirmed) completeTrade();
+        else renderModal();
+      });
+    } else {
+      body.innerHTML =
+        '<div class="dt-box">' +
+          '<b>🛡️ Tibia-Style Protection Zones (PZ)</b>' +
+          '<ul style="margin:6px 0 0 16px;padding:0;line-height:1.55">' +
+            '<li><b>Open-Town PvP:</b> Players can fight in town streets, villages, wilderness, and dungeons!</li>' +
+            '<li><b>Monsters stay outside town gates:</b> Town walls still keep wild creatures &amp; bosses out.</li>' +
+            '<li><b>Safe Protection Zones (blue/gold tiled borders):</b> Banks/Depots, Courthouses, Town Temples, and owned Houses / Clan Halls.</li>' +
+            '<li><b>PZ-Lock (15s):</b> Attacking another player locks you out of Protection Zones for 15 seconds.</li>' +
+          '</ul>' +
+        '</div>' +
+        '<div class="dt-box"><b>Active PZs Loaded:</b> ' + state.pzs.length + ' zones across all settlements.</div>';
+    }
+  }
+
+  function openDuelModal() { activeTab = 'duel'; renderModal(); modal.classList.add('open'); }
+  function openTradeModal() { activeTab = 'trade'; renderModal(); modal.classList.add('open'); }
+
+  // Inject into Game Menu drawer
+  function injectMenuEntry() {
+    const drawer = document.getElementById('tlMenuDrawer');
+    if (!drawer || drawer.querySelector('#miDuelTrade')) return;
+    const court = drawer.querySelector('#miCourt');
+    if (!court || !court.parentElement) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tl-menu-item';
+    btn.id = 'miDuelTrade';
+    btn.innerHTML = '<span class="mi-ic">⚔️</span><span class="mi-tx"><span class="mi-t">Duel Ring &amp; Trade</span><span class="mi-s">No-skull duels, trade &amp; PZ</span></span>';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (window.TL_TIBIA_UI && window.TL_TIBIA_UI.closeMenu) window.TL_TIBIA_UI.closeMenu();
+      openDuelModal();
+    });
+    court.parentElement.insertBefore(btn, court);
+  }
+
+  // ---------------- Canvas Overlay: PZ Ground Borders & Duel Ring ----------------
+  const prevExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, projectFn, scaleFn) {
+    if (typeof prevExtra === 'function') prevExtra(c, projectFn, scaleFn);
+    try {
+      if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+      if (window.TL_ZONES && window.TL_ZONES.active) return;
+      const sc = typeof scaleFn === 'function' ? scaleFn() : (Number(window.TL_ZOOM) || 1);
+      if (!state.pzs.length) rebuildPZs();
+
+      // Draw nearby PZ borders
+      for (const z of state.pzs) {
+        const cx = z.x + z.w / 2, cy = z.y + z.d / 2;
+        if (Math.hypot(cx - P.x, cy - P.y) > 22) continue;
+        const p1 = projectFn(z.x, z.y, 0);
+        const p2 = projectFn(z.x + z.w, z.y, 0);
+        const p3 = projectFn(z.x + z.w, z.y + z.d, 0);
+        const p4 = projectFn(z.x, z.y + z.d, 0);
+        c.save();
+        c.fillStyle = 'rgba(65, 165, 255, 0.11)';
+        c.beginPath(); c.moveTo(p1[0], p1[1]); c.lineTo(p2[0], p2[1]); c.lineTo(p3[0], p3[1]); c.lineTo(p4[0], p4[1]); c.closePath(); c.fill();
+        c.strokeStyle = 'rgba(104, 224, 255, 0.78)';
+        c.lineWidth = Math.max(1.5, 2.2 * sc);
+        c.setLineDash([6 * sc, 4 * sc]);
+        c.stroke();
+        c.setLineDash([]);
+        // Corner badge
+        const top = projectFn(cx, z.y, 0);
+        c.font = '800 ' + Math.max(9, Math.round(10 * sc)) + 'px Inter, system-ui, sans-serif';
+        c.textAlign = 'center';
+        c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,0.85)';
+        c.strokeText('🛡️ PZ', top[0], top[1] - 4 * sc);
+        c.fillStyle = '#9be8ff';
+        c.fillText('🛡️ PZ', top[0], top[1] - 4 * sc);
+        c.restore();
+      }
+
+      // Draw No-Skull Duel Ring
+      if (state.duelRing && Math.hypot(state.duelRing.x - P.x, state.duelRing.y - P.y) <= 22) {
+        const dr = state.duelRing;
+        const center = projectFn(dr.x, dr.y, 0);
+        const edgeX = projectFn(dr.x + dr.r, dr.y, 0);
+        const rx = Math.max(24, Math.hypot(edgeX[0] - center[0], edgeX[1] - center[1]));
+        const ry = rx * 0.54;
+        c.save();
+        c.fillStyle = 'rgba(215, 180, 91, 0.14)';
+        c.beginPath(); c.ellipse(center[0], center[1], rx, ry, 0, 0, Math.PI * 2); c.fill();
+        c.strokeStyle = '#ffd369';
+        c.lineWidth = 2.6 * sc;
+        c.stroke();
+        c.font = '800 ' + Math.max(10, Math.round(11 * sc)) + 'px Inter, system-ui, sans-serif';
+        c.textAlign = 'center';
+        c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,0.85)';
+        c.strokeText('⚔️ DUEL RING (NO SKULL)', center[0], center[1] - ry - 6 * sc);
+        c.fillStyle = '#ffe9a8';
+        c.fillText('⚔️ DUEL RING (NO SKULL)', center[0], center[1] - ry - 6 * sc);
+        c.restore();
+      }
+    } catch (_) {}
+  };
+
+  setInterval(() => {
+    rebuildPZs();
+    ensureDuelRing();
+    hookPvpAndPz();
+    hookNet();
+    injectMenuEntry();
+    enforcePzLockMovement();
+    updateZonePill();
+    checkSparringWin();
+  }, 200);
+
+  window.TL_PZ = {
+    isInPZ,
+    getPZAt,
+    getPZs: () => state.pzs.slice(),
+    isPzLocked,
+    triggerPzLock,
+    getTempleSpawn,
+    getDuelRing: () => state.duelRing,
+    openDuelModal,
+    openTradeModal,
+    startSparringDuel
+  };
+})();
+
+</script>
+<script>
+/* mod26-slayer-rifts-clans.js — tony juice 420 — Slayer Contracts & Bestiary, Endless Scaling Rifts, and Full Clans + Capturable Wilderness Shrines */
+(() => {
+  'use strict';
+  if (window.TL_EXPANSION) return;
+
+  const LS_KEY = 'tl_expansion_v5_1';
+  const SYNC_PREFIX = '[::TLMOD26::]';
+
+  const SLAYER_PERKS = [
+    { id: 'summon', name: "Beastmaster's Fury", cost: 30, desc: '+10% Summon & Employee Damage' },
+    { id: 'luck',   name: 'Treasure Hunter',    cost: 35, desc: '+15% Rare Loot & Lockpick Luck' },
+    { id: 'cdr',    name: 'Quickened Reflexes', cost: 40, desc: '-10% Active Skill Cooldowns' },
+    { id: 'crest',  name: "Slayer's Crest",     cost: 50, desc: 'Permanent 💀 Slayer Title & +5% ATK' }
+  ];
+
+  const RIFT_MODIFIERS = [
+    { id: 'blood_moon',     name: 'Blood Moon',     icon: '🩸', desc: 'Faster mobs, 2× Rare Loot chance' },
+    { id: 'frenzied',       name: 'Frenzied Mobs',  icon: '🔥', desc: '+20% Mob ATK, +40% Rift XP' },
+    { id: 'treasure_trove', name: 'Treasure Trove', icon: '💰', desc: '+80% Gold drops on this floor' },
+    { id: 'arcane_surge',   name: 'Arcane Surge',   icon: '⚡', desc: '-30% Active Skill Cooldowns' }
+  ];
+
+  const SHRINE_DEFS = [
+    { id: 'wisdom',  name: 'Shrine of Wisdom',  icon: '📘', bonus: '+10% XP',        stat: 'xp',   val: 0.10, dir: [0, -1] },
+    { id: 'fortune', name: 'Shrine of Fortune', icon: '🪙', bonus: '+10% Gold',      stat: 'gold', val: 0.10, dir: [1, 0] },
+    { id: 'spoils',  name: 'Shrine of Spoils',  icon: '💎', bonus: '+5% Rare Drops', stat: 'drop', val: 0.05, dir: [0, 1] },
+    { id: 'valor',   name: 'Shrine of Valor',   icon: '⚔️', bonus: '+8% Combat ATK', stat: 'atk',  val: 0.08, dir: [-1, 0] }
+  ];
+
+  const state = {
+    slayerPoints: 0,
+    perks: {},          // perkId -> true
+    contract: null,     // { kind, name, goal, progress, gold, xp, pts }
+    bestiary: {},       // mobKind -> killCount
+    rift: {
+      unlockedFloor: 4,
+      deepestCleared: 0,
+      active: null,     // { floor, mod, kills, goal, guardian, cleared, returnPos }
+      leaderboard: []   // [{ name, floor, at }]
+    },
+    clan: {
+      name: '',
+      tag: '',
+      members: [],
+      vaultGold: 0,
+      vaultItems: [],   // [{ id, qty }]
+      chat: []          // [{ who, text, at }]
+    },
+    shrines: [],        // [{ id, name, icon, bonus, stat, val, x, y, ownerClan, ownerTag, prog, capBy }]
+    landmarks: {
+      slayerMaster: null, // { x, y, name }
+      riftPortal: null    // { x, y, name }
+    }
+  };
+
+  function loadState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+      if (!raw) return;
+      state.slayerPoints = Number(raw.slayerPoints) || 0;
+      state.perks = raw.perks || {};
+      state.contract = raw.contract || null;
+      state.bestiary = raw.bestiary || {};
+      if (raw.rift) {
+        state.rift.unlockedFloor = Math.max(4, Number(raw.rift.unlockedFloor) || 4);
+        state.rift.deepestCleared = Number(raw.rift.deepestCleared) || 0;
+        if (Array.isArray(raw.rift.leaderboard)) state.rift.leaderboard = raw.rift.leaderboard.slice(0, 15);
+      }
+      if (raw.clan) {
+        state.clan.name = raw.clan.name || '';
+        state.clan.tag = raw.clan.tag || '';
+        state.clan.members = Array.isArray(raw.clan.members) ? raw.clan.members : [];
+        state.clan.vaultGold = Number(raw.clan.vaultGold) || 0;
+        state.clan.vaultItems = Array.isArray(raw.clan.vaultItems) ? raw.clan.vaultItems : [];
+        state.clan.chat = Array.isArray(raw.clan.chat) ? raw.clan.chat.slice(-40) : [];
+      }
+    } catch (_) {}
+  }
+  function saveState() {
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify({
+        slayerPoints: state.slayerPoints,
+        perks: state.perks,
+        contract: state.contract,
+        bestiary: state.bestiary,
+        rift: {
+          unlockedFloor: state.rift.unlockedFloor,
+          deepestCleared: state.rift.deepestCleared,
+          leaderboard: state.rift.leaderboard.slice(0, 15)
+        },
+        clan: state.clan
+      }));
+      if (typeof P !== 'undefined' && P && state.clan.name) {
+        P.clan = state.clan.name;
+        P.clanTag = state.clan.tag;
+      }
+    } catch (_) {}
+  }
+  loadState();
+
+  // ---------------- Zero-Overlap Landmark Placement ----------------
+  function boxOf(o) {
+    return { x: Math.floor(o.x || 0), y: Math.floor(o.y || 0), w: Math.max(1, Math.ceil(o.w || 1)), d: Math.max(1, Math.ceil(o.d || 1)) };
+  }
+  function boxesOverlap(a, b, gap) {
+    return a.x - gap < b.x + b.w && a.x + a.w + gap > b.x && a.y - gap < b.y + b.d && a.y + a.d + gap > b.y;
+  }
+  function collectObstacles() {
+    const arr = [];
+    if (typeof W !== 'undefined' && W) {
+      if (W.buildings) for (const b of W.buildings) arr.push(boxOf(b));
+      if (W.totems) for (const t of W.totems) arr.push(boxOf(t));
+    }
+    if (window.TL_CLASSMASTER && typeof window.TL_CLASSMASTER.buildings === 'function') {
+      for (const b of window.TL_CLASSMASTER.buildings()) arr.push(boxOf(b));
+    }
+    if (window.TL_PZ && window.TL_PZ.getDuelRing) {
+      const dr = window.TL_PZ.getDuelRing();
+      if (dr) arr.push({ x: Math.floor(dr.x - 2), y: Math.floor(dr.y - 2), w: 5, d: 5 });
+    }
+    if (state.landmarks.slayerMaster) arr.push(boxOf(state.landmarks.slayerMaster));
+    if (state.landmarks.riftPortal) arr.push(boxOf(state.landmarks.riftPortal));
+    for (const sh of state.shrines) arr.push(boxOf(sh));
+    return arr;
+  }
+  function findClearTile(cx, cy, maxR, gap) {
+    if (typeof W === 'undefined' || !W || typeof inMap !== 'function' || typeof IDX !== 'function') return null;
+    const obs = collectObstacles();
+    for (let r = 0; r <= maxR; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = Math.floor(cx + dx), y = Math.floor(cy + dy);
+          if (!inMap(x, y) || x < 3 || y < 3 || x >= W.w - 3 || y >= W.h - 3) continue;
+          const idx = IDX(x, y);
+          if (W.occ && W.occ[idx]) continue;
+          if (typeof WALKABLE !== 'undefined' && !WALKABLE.has(W.biome[idx])) continue;
+          const cand = { x, y, w: 1, d: 1 };
+          if (obs.some(o => boxesOverlap(cand, o, gap))) continue;
+          return { x, y };
+        }
+      }
+    }
+    return null;
+  }
+
+  function ensureLandmarks() {
+    if (typeof W === 'undefined' || !W || !W.settlements || !W.settlements.length) return;
+    const eden = W.settlements[0];
+    if (!state.landmarks.slayerMaster) {
+      const pt = findClearTile(eden.x - 5, eden.y + 4, 22, 2);
+      if (pt) state.landmarks.slayerMaster = { x: pt.x, y: pt.y, w: 1, d: 1, name: 'Slayer Master Varek' };
+    }
+    if (!state.landmarks.riftPortal) {
+      const pt = findClearTile(eden.x - 10, eden.y - 8, 28, 2);
+      if (pt) state.landmarks.riftPortal = { x: pt.x, y: pt.y, w: 1, d: 1, name: 'Endless Rift Portal' };
+    }
+    if (!state.shrines.length) {
+      const dist = Math.min(28, Math.floor(Math.min(W.w, W.h) * 0.24));
+      for (const def of SHRINE_DEFS) {
+        const tx = Math.max(6, Math.min(W.w - 7, Math.floor(eden.x + def.dir[0] * dist)));
+        const ty = Math.max(6, Math.min(W.h - 7, Math.floor(eden.y + def.dir[1] * dist)));
+        const pt = findClearTile(tx, ty, 18, 2) || { x: tx, y: ty };
+        state.shrines.push({
+          id: def.id, name: def.name, icon: def.icon, bonus: def.bonus, stat: def.stat, val: def.val,
+          x: pt.x, y: pt.y, w: 1, d: 1,
+          ownerClan: '', ownerTag: '', prog: 0, capBy: ''
+        });
+      }
+    }
+  }
+
+  // ---------------- Bestiary & Slayer Logic ----------------
+  function getBestiaryBonus(kind) {
+    const kills = state.bestiary[kind] || 0;
+    if (kills >= 50) return { tier: 3, dmgMult: 1.10, dropBonus: 0.15, kills };
+    if (kills >= 25) return { tier: 2, dmgMult: 1.05, dropBonus: 0.10, kills };
+    if (kills >= 10) return { tier: 1, dmgMult: 1.05, dropBonus: 0.00, kills };
+    return { tier: 0, dmgMult: 1.00, dropBonus: 0.00, kills };
+  }
+
+  function rollSlayerContract() {
+    const pool = (typeof MOBS !== 'undefined' && MOBS)
+      ? Object.keys(MOBS).filter(k => MOBS[k] && !MOBS[k].worldBoss && !MOBS[k].passive && MOBS[k].n)
+      : ['wolf', 'skeleton', 'bandit', 'goblin'];
+    const pickKey = pool[Math.floor(Math.random() * pool.length)] || 'wolf';
+    const def = (typeof MOBS !== 'undefined' && MOBS[pickKey]) ? MOBS[pickKey] : { n: 'Timber Wolf', xp: 25 };
+    const goal = 10 + Math.floor(Math.random() * 11);
+    const lv = (typeof P !== 'undefined' && P) ? (P.level || 1) : 1;
+    state.contract = {
+      kind: pickKey,
+      name: def.n || pickKey,
+      goal,
+      progress: 0,
+      gold: Math.round(goal * (14 + lv * 3)),
+      xp: Math.round(goal * (def.xp || 20) * 0.65),
+      pts: 10 + Math.floor(goal / 2)
+    };
+    saveState();
+    try { if (window.TL_QUESTS && window.TL_QUESTS.onEvent) window.TL_QUESTS.onEvent('slayer_or_tame'); } catch (_) {}
+    if (typeof toast === 'function') toast('💀 New Slayer Contract: Slay ' + goal + '× ' + state.contract.name + '!', 'astral');
+    return state.contract;
+  }
+
+  function onMobKilled(m) {
+    if (!m) return;
+    const kind = m.kind || 'unknown';
+    state.bestiary[kind] = (state.bestiary[kind] || 0) + 1;
+    const kills = state.bestiary[kind];
+    if (kills === 10 || kills === 25 || kills === 50) {
+      const nm = (MOBS && MOBS[kind]) ? MOBS[kind].n : kind;
+      if (typeof toast === 'function') toast('📖 Bestiary Mastery Unlocked for ' + nm + ' (' + kills + ' kills)!', 'astral');
+    }
+    // Slayer Contract progress
+    if (state.contract && (state.contract.kind === kind || (m.name && m.name.toLowerCase().includes(state.contract.name.toLowerCase())))) {
+      state.contract.progress++;
+      if (state.contract.progress >= state.contract.goal) {
+        const c = state.contract;
+        state.slayerPoints += c.pts;
+        if (P) P.gold = (P.gold || 0) + c.gold;
+        if (typeof gainXP === 'function') gainXP(c.xp);
+        if (typeof toast === 'function') toast('💀 Slayer Contract Complete! +' + c.gold + 'g, +' + c.xp + ' XP, +' + c.pts + ' Slayer Pts!', 'good');
+        state.contract = null;
+        if (typeof updHUD === 'function') updHUD();
+      }
+    }
+    // Rift progress
+    if (state.rift.active && !state.rift.active.cleared) {
+      const r = state.rift.active;
+      if (m.isRiftGuardian) {
+        r.cleared = true;
+        if (r.floor > state.rift.deepestCleared) {
+          state.rift.deepestCleared = r.floor;
+          state.rift.unlockedFloor = Math.max(state.rift.unlockedFloor, r.floor + 1);
+          recordRiftLeaderboard(r.floor);
+        }
+        const goldR = 160 + r.floor * 55;
+        const xpR = 120 + r.floor * 40;
+        if (P) P.gold = (P.gold || 0) + goldR;
+        if (typeof gainXP === 'function') gainXP(xpR);
+        if (typeof toast === 'function') toast('🌀 Rift Floor ' + r.floor + ' CLEARED! +' + goldR + 'g, +' + xpR + ' XP! Floor ' + (r.floor + 1) + ' unlocked!', 'good');
+        if (typeof updHUD === 'function') updHUD();
+        updateRiftHud();
+      } else if (m.isRiftMob) {
+        r.kills++;
+        if (r.kills >= r.goal && !r.guardian) spawnRiftGuardian(r);
+        updateRiftHud();
+      }
+    }
+    saveState();
+  }
+
+  // Hook attackMob to track kills + apply Bestiary & Clan Shrine ATK bonuses
+  function hookAttackMob() {
+    if (typeof window.attackMob !== 'function' || window.attackMob.__tlExpWrapped) return;
+    const orig = window.attackMob;
+    const wrapped = function (m) {
+      const wasAlive = m && m.hp > 0;
+      const res = orig.apply(this, arguments);
+      if (wasAlive && m && m.hp > 0) {
+        // Apply extra Bestiary / Slayer Crest / Shrine Valor bonus damage
+        const b = getBestiaryBonus(m.kind);
+        let extraMult = (b.dmgMult - 1) + (state.perks.crest ? 0.05 : 0) + getClanBonus('atk');
+        if (extraMult > 0) {
+          const extra = Math.max(1, Math.round(((P && P.atk) || 10) * extraMult));
+          m.hp -= extra;
+        }
+      }
+      if (wasAlive && m && m.hp <= 0 && !m.__tlKillCounted) {
+        m.__tlKillCounted = true;
+        onMobKilled(m);
+      }
+      return res;
+    };
+    wrapped.__tlExpWrapped = true;
+    window.attackMob = wrapped;
+  }
+
+  // ---------------- Endless Scaling Rifts ----------------
+  function recordRiftLeaderboard(floor) {
+    const nm = (P && P.name) ? P.name : 'Hero';
+    const ex = state.rift.leaderboard.find(e => e.name === nm);
+    if (ex) { if (floor > ex.floor) { ex.floor = floor; ex.at = Date.now(); } }
+    else state.rift.leaderboard.push({ name: nm, floor, at: Date.now() });
+    state.rift.leaderboard.sort((a, b) => b.floor - a.floor);
+    state.rift.leaderboard = state.rift.leaderboard.slice(0, 15);
+    sendMod26({ op: 'tl_rift_lb', name: nm, floor });
+    saveState();
+  }
+
+  function enterRiftFloor(floorNum) {
+    ensureLandmarks();
+    if (!P || !W || !Array.isArray(W.mobs)) return;
+    const fl = Math.max(4, Number(floorNum) || state.rift.unlockedFloor);
+    const mod = RIFT_MODIFIERS[Math.floor(Math.random() * RIFT_MODIFIERS.length)];
+    const rp = state.landmarks.riftPortal || { x: Math.floor(P.x), y: Math.floor(P.y) };
+    const prevPos = state.rift.active ? state.rift.active.returnPos : { x: P.x, y: P.y };
+    // Clear previous rift mobs
+    for (let i = W.mobs.length - 1; i >= 0; i--) {
+      if (W.mobs[i] && (W.mobs[i].isRiftMob || W.mobs[i].isRiftGuardian)) W.mobs.splice(i, 1);
+    }
+    // Teleport near Rift staging area (wilderness edge)
+    const arenaX = Math.max(6, Math.min(W.w - 7, rp.x - 4));
+    const arenaY = Math.max(6, Math.min(W.h - 7, rp.y - 4));
+    P.x = arenaX; P.y = arenaY;
+
+    const goal = 6 + Math.min(10, Math.floor((fl - 3) * 1.5));
+    const scale = 1 + (fl - 3) * 0.22;
+    const kinds = Object.keys(MOBS || {}).filter(k => MOBS[k] && !MOBS[k].worldBoss && !MOBS[k].passive);
+    for (let i = 0; i < goal; i++) {
+      const k = kinds[Math.floor(Math.random() * kinds.length)] || 'skeleton';
+      const def = (MOBS && MOBS[k]) || { n: 'Rift Fiend', hp: 50, atk: 8, xp: 30 };
+      const ang = (i / goal) * Math.PI * 2;
+      const dist = 3.5 + (i % 3) * 1.4;
+      W.mobs.push({
+        id: 'rift_m_' + fl + '_' + i + '_' + Date.now(),
+        kind: k,
+        name: '🌀 [F' + fl + '] ' + def.n,
+        x: Math.max(3, Math.min(W.w - 4, arenaX + Math.cos(ang) * dist)),
+        y: Math.max(3, Math.min(W.h - 4, arenaY + Math.sin(ang) * dist)),
+        hp: Math.round((def.hp || 50) * scale),
+        maxhp: Math.round((def.hp || 50) * scale),
+        atk: Math.round((def.atk || 8) * scale * (mod.id === 'frenzied' ? 1.2 : 1)),
+        xp: Math.round((def.xp || 30) * scale * (mod.id === 'frenzied' ? 1.4 : 1)),
+        aggro: true,
+        isRiftMob: true,
+        home: { x: arenaX, y: arenaY }
+      });
+    }
+    state.rift.active = { floor: fl, mod, kills: 0, goal, guardian: null, cleared: false, arenaX, arenaY, returnPos: prevPos };
+    closeModal();
+    updateRiftHud();
+    try { if (window.TL_QUESTS && window.TL_QUESTS.onEvent) window.TL_QUESTS.onEvent('dungeon_or_rift'); } catch (_) {}
+    if (typeof toast === 'function') toast('🌀 Entered Endless Rift Floor ' + fl + ' — ' + mod.icon + ' ' + mod.name + '!', 'astral');
+  }
+
+  function spawnRiftGuardian(r) {
+    if (!W || !Array.isArray(W.mobs)) return;
+    const scale = 1 + (r.floor - 3) * 0.30;
+    const g = {
+      id: 'rift_guard_' + r.floor + '_' + Date.now(),
+      kind: 'dragon',
+      name: '👑 Rift Guardian [Floor ' + r.floor + ']',
+      x: r.arenaX + 2.5,
+      y: r.arenaY,
+      hp: Math.round(220 * scale),
+      maxhp: Math.round(220 * scale),
+      atk: Math.round(16 * scale),
+      xp: Math.round(180 * scale),
+      aggro: true,
+      isRiftGuardian: true,
+      isWorldBoss: true,
+      home: { x: r.arenaX, y: r.arenaY }
+    };
+    W.mobs.push(g);
+    r.guardian = g;
+    if (typeof toast === 'function') toast('👑 RIFT GUARDIAN HAS APPEARED on Floor ' + r.floor + '! Dodge its telegraphed slams!', 'astral');
+  }
+
+  function exitRift() {
+    if (!state.rift.active) return;
+    const ret = state.rift.active.returnPos;
+    if (W && Array.isArray(W.mobs)) {
+      for (let i = W.mobs.length - 1; i >= 0; i--) {
+        if (W.mobs[i] && (W.mobs[i].isRiftMob || W.mobs[i].isRiftGuardian)) W.mobs.splice(i, 1);
+      }
+    }
+    state.rift.active = null;
+    if (P && ret) { P.x = ret.x; P.y = ret.y; }
+    updateRiftHud();
+    if (typeof toast === 'function') toast('🌀 Returned safely from the Endless Rift.', 'good');
+  }
+
+  // ---------------- Clans & Capturable Wilderness Shrines ----------------
+  function getClanBonus(stat) {
+    let total = 0;
+    const myTag = state.clan.tag || (P ? P.name : '');
+    if (!myTag) return 0;
+    for (const sh of state.shrines) {
+      if (sh.stat === stat && (sh.ownerTag === myTag || (state.clan.name && sh.ownerClan === state.clan.name))) {
+        total += sh.val;
+      }
+    }
+    return total;
+  }
+
+  function tickShrines() {
+    if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+    if (window.TL_ZONES && window.TL_ZONES.active) return;
+    const myClan = state.clan.name || (P.name + "'s Banner");
+    const myTag = state.clan.tag || P.name.slice(0, 4).toUpperCase();
+    for (const sh of state.shrines) {
+      const d = Math.hypot(P.x - sh.x, P.y - sh.y);
+      if (d <= 3.5 && sh.ownerClan !== myClan) {
+        sh.capBy = myClan;
+        sh.prog = Math.min(100, (sh.prog || 0) + 12);
+        if (sh.prog >= 100) {
+          sh.ownerClan = myClan;
+          sh.ownerTag = myTag;
+          sh.prog = 0;
+          sendMod26({ op: 'tl_shrine_cap', id: sh.id, clan: myClan, tag: myTag });
+          if (typeof toast === 'function') toast('⛩️ ' + sh.name + ' captured by [' + myTag + '] ' + myClan + '! (' + sh.bonus + ')', 'astral');
+          try { if (window.TL_AUDIO && window.TL_AUDIO.play) window.TL_AUDIO.play('capture'); } catch (_) {}
+        }
+      } else if (sh.prog > 0 && d > 4) {
+        sh.prog = Math.max(0, sh.prog - 8);
+      }
+    }
+  }
+
+  // ---------------- Multiplayer Relay ----------------
+  function sendMod26(payload) {
+    try {
+      if (typeof S !== 'undefined' && S && S.net && typeof S.net.send === 'function') {
+        S.net.send({ k: 'chat', name: P ? P.name : 'Hero', text: SYNC_PREFIX + JSON.stringify(payload) });
+      }
+    } catch (_) {}
+  }
+
+  function hookNet() {
+    if (typeof Net === 'undefined' || !Net.prototype || Net.prototype.recv.__tlMod26) return;
+    const orig = Net.prototype.recv;
+    const wrapped = function (m) {
+      if (m && m.k === 'chat' && typeof m.text === 'string' && m.text.startsWith(SYNC_PREFIX)) {
+        try {
+          const msg = JSON.parse(m.text.slice(SYNC_PREFIX.length));
+          if (msg.op === 'tl_rift_lb' && msg.name && msg.floor) {
+            const ex = state.rift.leaderboard.find(e => e.name === msg.name);
+            if (ex) { if (msg.floor > ex.floor) ex.floor = msg.floor; }
+            else state.rift.leaderboard.push({ name: msg.name, floor: msg.floor, at: Date.now() });
+            state.rift.leaderboard.sort((a, b) => b.floor - a.floor);
+            saveState();
+          } else if (msg.op === 'tl_shrine_cap') {
+            const sh = state.shrines.find(x => x.id === msg.id);
+            if (sh) { sh.ownerClan = msg.clan; sh.ownerTag = msg.tag; sh.prog = 0; }
+          } else if (msg.op === 'tl_clan_chat' && state.clan.name && msg.clan === state.clan.name) {
+            state.clan.chat.push({ who: msg.who, text: msg.text, at: Date.now() });
+            state.clan.chat = state.clan.chat.slice(-40);
+            saveState();
+            if (modal.classList.contains('open') && activeSection === 'clans') renderModal();
+          }
+        } catch (_) {}
+        return;
+      }
+      return orig.apply(this, arguments);
+    };
+    wrapped.__tlMod26 = true;
+    Net.prototype.recv = wrapped;
+  }
+
+  // ---------------- Styles, Rift HUD & Modal ----------------
+  const css = document.createElement('style');
+  css.id = 'tlMod26Css';
+  css.textContent = [
+    '#tlRiftHud{position:fixed;top:calc(52px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:35;display:none;align-items:center;gap:10px;padding:6px 12px;border-radius:12px;border:1.5px solid #c56cf0;background:rgba(16,12,28,.92);color:#f4e9ff;font:700 12px Inter,system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.55)}',
+    '#tlRiftHud.on{display:flex;flex-wrap:wrap;justify-content:center}',
+    '#tlRiftHud button{padding:4px 9px;border-radius:7px;border:1px solid #d7b45b;background:#3a2b14;color:#ffe9a8;font:700 11px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tlExpModal{position:fixed;inset:0;z-index:67;display:none;align-items:center;justify-content:center;background:rgba(4,7,14,.74);padding:12px}',
+    '#tlExpModal.open{display:flex}',
+    '#tlExpCard{width:min(580px,96vw);max-height:85vh;display:flex;flex-direction:column;border-radius:14px;border:1.5px solid #d7b45b;background:rgba(14,18,30,.96);color:#f3ead2;overflow:hidden;box-shadow:0 14px 42px rgba(0,0,0,.72)}',
+    '#tlExpCard .ex-h{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid rgba(215,180,91,.35);background:rgba(30,24,14,.75)}',
+    '#tlExpCard .ex-tabs{display:flex;gap:6px;padding:8px 12px 0}',
+    '#tlExpCard .ex-tab{flex:1;padding:7px 4px;border-radius:8px;border:1px solid rgba(215,180,91,.35);background:rgba(24,30,46,.85);color:#d7ccb0;font:700 12px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tlExpCard .ex-tab.on{background:linear-gradient(180deg,#4c3a18,#2b200c);color:#ffe9a8;border-color:#d7b45b}',
+    '#tlExpCard .ex-b{padding:12px;overflow-y:auto;display:flex;flex-direction:column;gap:9px;font-size:12.5px}',
+    '#tlExpCard .ex-box{border:1px solid rgba(215,180,91,.28);border-radius:10px;padding:10px;background:rgba(20,25,40,.85)}',
+    '#tlExpCard .ex-btn{padding:7px 11px;border-radius:8px;border:1px solid #d7b45b;background:linear-gradient(180deg,#4a3918,#291e0b);color:#ffe9a8;font:700 12px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tlExpCard .ex-btn.sec{border-color:rgba(197,108,240,.55);background:linear-gradient(180deg,#391f52,#211230);color:#f2d9ff}',
+    '#tlExpCard .ex-inp{background:#0d1220;color:#ffe9a8;border:1px solid rgba(215,180,91,.5);border-radius:7px;padding:6px 8px;font:600 12px Inter,system-ui,sans-serif}',
+    '#tlExpPrompt{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(132px + env(safe-area-inset-bottom));z-index:33;display:none;padding:6px 14px;border-radius:999px;border:1.5px solid #ffd369;background:rgba(20,16,32,.92);color:#ffe9a8;font:800 12px Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.55)}',
+    '#tlExpPrompt.show{display:inline-flex;align-items:center;gap:6px}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const riftHud = document.createElement('div');
+  riftHud.id = 'tlRiftHud';
+  document.body.appendChild(riftHud);
+
+  const promptBtn = document.createElement('button');
+  promptBtn.type = 'button';
+  promptBtn.id = 'tlExpPrompt';
+  document.body.appendChild(promptBtn);
+  let promptTarget = null;
+  promptBtn.addEventListener('click', () => {
+    if (promptTarget === 'slayer') openModal('slayer');
+    else if (promptTarget === 'rift') openModal('rifts');
+  });
+
+  function updateRiftHud() {
+    const r = state.rift.active;
+    if (!r) { riftHud.classList.remove('on'); return; }
+    riftHud.classList.add('on');
+    const progTxt = r.cleared
+      ? '✅ CLEARED!'
+      : (r.guardian ? '👑 Slay the Rift Guardian!' : ('Kills: ' + r.kills + '/' + r.goal));
+    riftHud.innerHTML =
+      '<span>🌀 Rift Floor <b>' + r.floor + '</b> · ' + r.mod.icon + ' ' + r.mod.name + ' · ' + progTxt + '</span>' +
+      (r.cleared ? '<button type="button" id="tlRiftNext">▶ Floor ' + (r.floor + 1) + '</button>' : '') +
+      '<button type="button" id="tlRiftExit">↩ Exit to Town</button>';
+    const nxt = riftHud.querySelector('#tlRiftNext');
+    if (nxt) nxt.addEventListener('click', () => enterRiftFloor(r.floor + 1));
+    const ex = riftHud.querySelector('#tlRiftExit');
+    if (ex) ex.addEventListener('click', exitRift);
+  }
+
+  const modal = document.createElement('div');
+  modal.id = 'tlExpModal';
+  modal.className = 'tl-modal';
+  modal.innerHTML =
+    '<div id="tlExpCard">' +
+      '<div class="ex-h"><b id="tlExpTitle">💀 Slayer, Rifts &amp; Clans</b><button type="button" id="tlExpClose" style="background:none;border:0;color:#ffe9a8;font-size:18px;cursor:pointer">✕</button></div>' +
+      '<div class="ex-tabs">' +
+        '<button type="button" class="ex-tab on" data-sec="slayer">💀 Slayer &amp; Bestiary</button>' +
+        '<button type="button" class="ex-tab" data-sec="rifts">🌀 Endless Rifts</button>' +
+        '<button type="button" class="ex-tab" data-sec="clans">🛡️ Clans &amp; Shrines</button>' +
+      '</div>' +
+      '<div class="ex-b" id="tlExpBody"></div>' +
+      '<div class="tlBottomCloseBar"><button type="button" class="tlBottomCloseBtn" id="tlExpBottomClose">✕ Close</button></div>' +
+    '</div>';
+  document.body.appendChild(modal);
+
+  let activeSection = 'slayer';
+  function closeModal() { modal.classList.remove('open'); }
+  function openModal(sec) {
+    activeSection = sec || 'slayer';
+    modal.querySelectorAll('.ex-tab').forEach(b => b.classList.toggle('on', b.dataset.sec === activeSection));
+    renderModal();
+    modal.classList.add('open');
+  }
+  modal.querySelector('#tlExpClose').addEventListener('click', closeModal);
+  modal.querySelector('#tlExpBottomClose').addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+  modal.querySelectorAll('.ex-tab').forEach(b => {
+    b.addEventListener('click', () => openModal(b.dataset.sec));
+  });
+
+  function renderModal() {
+    const body = modal.querySelector('#tlExpBody');
+    if (activeSection === 'slayer') {
+      const c = state.contract;
+      const perksHtml = SLAYER_PERKS.map(pk => {
+        const owned = !!state.perks[pk.id];
+        return '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
+          '<div><b>' + pk.name + '</b><div style="font-size:11px;opacity:.8">' + pk.desc + '</div></div>' +
+          (owned
+            ? '<span style="color:#45e87a;font-weight:800">✓ Owned</span>'
+            : '<button type="button" class="ex-btn" data-perk="' + pk.id + '">' + pk.cost + ' Pts</button>') +
+        '</div>';
+      }).join('');
+      const bestiaryKeys = Object.keys(state.bestiary).sort((a, b) => state.bestiary[b] - state.bestiary[a]).slice(0, 12);
+      const bestHtml = bestiaryKeys.length
+        ? bestiaryKeys.map(k => {
+            const b = getBestiaryBonus(k);
+            const nm = (MOBS && MOBS[k]) ? MOBS[k].n : k;
+            return '<div style="display:flex;justify-content:space-between;font-size:11.5px;padding:3px 0"><span><b>' + nm + '</b> (' + b.kills + ' kills)</span><span style="color:#ffd369">Tier ' + b.tier + ' (+' + Math.round((b.dmgMult - 1) * 100) + '% DMG, +' + Math.round(b.dropBonus * 100) + '% Drops)</span></div>';
+          }).join('')
+        : '<div style="opacity:.75;font-size:11.5px">Slay monsters to unlock Bestiary Mastery Tiers (10 / 25 / 50 kills)!</div>';
+
+      body.innerHTML =
+        '<div class="ex-box">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center"><b>💀 Slayer Master Varek</b><span style="color:#ffd369;font-weight:800">Slayer Points: ' + state.slayerPoints + '</span></div>' +
+          (c
+            ? '<div style="margin-top:6px">Active Contract: <b>Slay ' + c.goal + '× ' + c.name + '</b> (' + c.progress + '/' + c.goal + ') · Reward: ' + c.gold + 'g, ' + c.xp + ' XP, ' + c.pts + ' Pts</div>' +
+              '<div style="margin-top:6px"><button type="button" class="ex-btn" id="tlRerollSlayer">🔄 Reroll Contract (25g)</button></div>'
+            : '<div style="margin-top:6px"><button type="button" class="ex-btn" id="tlNewSlayer">📜 Accept New Slayer Contract</button></div>') +
+        '</div>' +
+        '<div class="ex-box"><b>⭐ Permanent Slayer Perks</b>' + perksHtml + '</div>' +
+        '<div class="ex-box"><b>📖 Bestiary Mastery</b>' + bestHtml + '</div>';
+
+      const newBtn = body.querySelector('#tlNewSlayer');
+      if (newBtn) newBtn.addEventListener('click', () => { rollSlayerContract(); renderModal(); });
+      const rerollBtn = body.querySelector('#tlRerollSlayer');
+      if (rerollBtn) rerollBtn.addEventListener('click', () => {
+        if (P && (P.gold || 0) < 25) { if (typeof toast === 'function') toast('Need 25g to reroll contract.', 'bad'); return; }
+        if (P) P.gold -= 25;
+        rollSlayerContract();
+        renderModal();
+      });
+      body.querySelectorAll('[data-perk]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const pk = SLAYER_PERKS.find(x => x.id === btn.dataset.perk);
+          if (!pk || state.perks[pk.id]) return;
+          if (state.slayerPoints < pk.cost) { if (typeof toast === 'function') toast('Need ' + pk.cost + ' Slayer Points!', 'bad'); return; }
+          state.slayerPoints -= pk.cost;
+          state.perks[pk.id] = true;
+          saveState();
+          if (typeof toast === 'function') toast('⭐ Unlocked Slayer Perk: ' + pk.name + '!', 'good');
+          renderModal();
+        });
+      });
+    } else if (activeSection === 'rifts') {
+      const lbHtml = state.rift.leaderboard.length
+        ? state.rift.leaderboard.slice(0, 8).map((e, i) => '<div style="display:flex;justify-content:space-between;padding:3px 0"><span>#' + (i + 1) + ' <b>' + e.name + '</b></span><span style="color:#c56cf0;font-weight:800">Floor ' + e.floor + '</span></div>').join('')
+        : '<div style="opacity:.75;font-size:11.5px">Clear Floor 4 to claim #1 on the Deepest Rift Leaderboard!</div>';
+      body.innerHTML =
+        '<div class="ex-box">' +
+          '<b>🌀 Endless Scaling Rifts</b>' +
+          '<div style="opacity:.85;margin-top:4px">Enter infinitely scaling dungeon floors (Floor 4, 5, 6…) with random modifiers and a Rift Guardian boss!</div>' +
+          '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">' +
+            '<button type="button" class="ex-btn sec" id="tlEnterRiftBtn">🌀 Enter Floor ' + state.rift.unlockedFloor + '</button>' +
+            (state.rift.unlockedFloor > 4 ? '<button type="button" class="ex-btn" id="tlEnterRift4">Enter Floor 4</button>' : '') +
+            '<span style="font-size:11.5px;color:#ffd369">Deepest Cleared: <b>' + (state.rift.deepestCleared || 'None') + '</b></span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="ex-box"><b>🎲 Possible Floor Modifiers</b>' +
+          RIFT_MODIFIERS.map(m => '<div style="margin-top:4px">' + m.icon + ' <b>' + m.name + ':</b> <span style="opacity:.8">' + m.desc + '</span></div>').join('') +
+        '</div>' +
+        '<div class="ex-box"><b>🏆 Deepest Rift Leaderboard</b>' + lbHtml + '</div>';
+      const eb = body.querySelector('#tlEnterRiftBtn');
+      if (eb) eb.addEventListener('click', () => enterRiftFloor(state.rift.unlockedFloor));
+      const e4 = body.querySelector('#tlEnterRift4');
+      if (e4) e4.addEventListener('click', () => enterRiftFloor(4));
+    } else {
+      // CLANS & SHRINES (Clans)
+      const cl = state.clan;
+      const shrinesHtml = state.shrines.map(sh =>
+        '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
+          '<div>' + sh.icon + ' <b>' + sh.name + '</b> (' + sh.x + ', ' + sh.y + ')<div style="font-size:11px;opacity:.8">' + sh.bonus + ' · Holder: <b>' + (sh.ownerClan ? '[' + sh.ownerTag + '] ' + sh.ownerClan : 'Unclaimed') + '</b></div></div>' +
+          '<button type="button" class="ex-btn" data-shrine="' + sh.id + '">🧭 Waypoint</button>' +
+        '</div>'
+      ).join('');
+
+      body.innerHTML =
+        '<div class="ex-box">' +
+          '<b>🛡️ Clan Management</b>' +
+          (cl.name
+            ? '<div style="margin-top:6px">Your Clan: <b style="color:#ffd369">[' + cl.tag + '] ' + cl.name + '</b> · Members: ' + Math.max(1, cl.members.length) + '</div>' +
+              '<div style="margin-top:6px"><button type="button" class="ex-btn" id="tlLeaveClan">Leave Clan</button></div>'
+            : '<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">' +
+                '<input id="tlClanName" class="ex-inp" placeholder="Clan Name" maxlength="22" style="flex:1;min-width:130px">' +
+                '<input id="tlClanTag" class="ex-inp" placeholder="TAG (2-5)" maxlength="5" style="width:92px;text-transform:uppercase">' +
+                '<button type="button" class="ex-btn" id="tlCreateClan">✨ Create Clan</button>' +
+              '</div>') +
+        '</div>' +
+        '<div class="ex-box">' +
+          '<b>🏦 Shared Clan Vault</b> · Gold Stored: <b style="color:#ffd369">' + cl.vaultGold + 'g</b>' +
+          '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
+            '<button type="button" class="ex-btn" id="tlVaultDep">+100g Deposit</button>' +
+            '<button type="button" class="ex-btn" id="tlVaultWith">-100g Withdraw</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="ex-box">' +
+          '<b>💬 Clan Chat</b>' +
+          '<div style="max-height:90px;overflow-y:auto;margin:6px 0;font-size:11.5px;background:rgba(0,0,0,.3);padding:6px;border-radius:7px">' +
+            (cl.chat.length ? cl.chat.slice(-8).map(m => '<div><b style="color:#ffd369">' + m.who + ':</b> ' + m.text + '</div>').join('') : '<span style="opacity:.65">No Clan messages yet.</span>') +
+          '</div>' +
+          '<div style="display:flex;gap:6px"><input id="tlClanMsg" class="ex-inp" placeholder="Message your Clan..." style="flex:1"><button type="button" class="ex-btn" id="tlClanSend">Send</button></div>' +
+        '</div>' +
+        '<div class="ex-box"><b>⛩️ Capturable Wilderness Shrines</b>' + shrinesHtml + '</div>';
+
+      const cr = body.querySelector('#tlCreateClan');
+      if (cr) cr.addEventListener('click', () => {
+        const nm = (body.querySelector('#tlClanName').value || '').trim();
+        const tg = (body.querySelector('#tlClanTag').value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+        if (nm.length < 2 || tg.length < 2) { if (typeof toast === 'function') toast('Enter a Clan Name and 2–5 char TAG!', 'bad'); return; }
+        state.clan.name = nm;
+        state.clan.tag = tg;
+        state.clan.members = [P ? P.name : 'Hero'];
+        saveState();
+        if (typeof toast === 'function') toast('🛡️ Founded Clan [' + tg + '] ' + nm + '!', 'good');
+        renderModal();
+      });
+      const lv = body.querySelector('#tlLeaveClan');
+      if (lv) lv.addEventListener('click', () => {
+        state.clan.name = ''; state.clan.tag = ''; state.clan.members = [];
+        if (P) { P.clan = null; P.clanTag = ''; }
+        saveState();
+        renderModal();
+      });
+      const dep = body.querySelector('#tlVaultDep');
+      if (dep) dep.addEventListener('click', () => {
+        if (!P || (P.gold || 0) < 100) { if (typeof toast === 'function') toast('Need 100g to deposit into Clan Vault.', 'bad'); return; }
+        P.gold -= 100; state.clan.vaultGold += 100; saveState(); if (typeof updHUD === 'function') updHUD(); renderModal();
+      });
+      const wth = body.querySelector('#tlVaultWith');
+      if (wth) wth.addEventListener('click', () => {
+        if (state.clan.vaultGold < 100) { if (typeof toast === 'function') toast('Clan Vault has less than 100g.', 'bad'); return; }
+        state.clan.vaultGold -= 100; if (P) P.gold = (P.gold || 0) + 100; saveState(); if (typeof updHUD === 'function') updHUD(); renderModal();
+      });
+      const snd = body.querySelector('#tlClanSend');
+      if (snd) snd.addEventListener('click', () => {
+        const inp = body.querySelector('#tlClanMsg');
+        const txt = (inp && inp.value || '').trim();
+        if (!txt) return;
+        const who = P ? P.name : 'Hero';
+        state.clan.chat.push({ who, text: txt, at: Date.now() });
+        sendMod26({ op: 'tl_clan_chat', clan: state.clan.name || 'Solo', who, text: txt });
+        saveState();
+        renderModal();
+      });
+      body.querySelectorAll('[data-shrine]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const sh = state.shrines.find(x => x.id === btn.dataset.shrine);
+          if (sh) {
+            window.TL_WAYPOINT = { x: sh.x, y: sh.y, label: sh.name };
+            closeModal();
+            if (typeof toast === 'function') toast('🧭 Waypoint set to ' + sh.name + ' (' + sh.x + ', ' + sh.y + ')', 'astral');
+          }
+        });
+      });
+    }
+  }
+
+  // Inject Menu Entries
+  function injectMenuEntries() {
+    const drawer = document.getElementById('tlMenuDrawer');
+    if (!drawer || drawer.querySelector('#miSlayer')) return;
+    const realm = drawer.querySelector('#abRealm');
+    if (!realm || !realm.parentElement) return;
+    const entries = [
+      { id: 'miSlayer', ic: '💀', t: 'Slayer & Bestiary', s: 'Contracts, points & perks', sec: 'slayer' },
+      { id: 'miRifts',  ic: '🌀', t: 'Endless Rifts',     s: 'Scaling floors & leaderboard', sec: 'rifts' },
+      { id: 'miClans',  ic: '🛡️', t: 'Clans & Shrines',   s: 'Clan tags, vault & shrines', sec: 'clans' }
+    ];
+    for (const e of entries) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tl-menu-item';
+      b.id = e.id;
+      b.innerHTML = '<span class="mi-ic">' + e.ic + '</span><span class="mi-tx"><span class="mi-t">' + e.t + '</span><span class="mi-s">' + e.s + '</span></span>';
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (window.TL_TIBIA_UI && window.TL_TIBIA_UI.closeMenu) window.TL_TIBIA_UI.closeMenu();
+        openModal(e.sec);
+      });
+      realm.parentElement.insertBefore(b, realm);
+    }
+  }
+
+  // ---------------- Canvas Overlay: Landmarks, Shrines & Clan [TAG] ----------------
+  const prevExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, projectFn, scaleFn) {
+    if (typeof prevExtra === 'function') prevExtra(c, projectFn, scaleFn);
+    try {
+      if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+      if (window.TL_ZONES && window.TL_ZONES.active) return;
+      const sc = typeof scaleFn === 'function' ? scaleFn() : (Number(window.TL_ZOOM) || 1);
+      const t = performance.now() / 1000;
+
+      // Render player's Clan [TAG] above head
+      if (state.clan.tag) {
+        const pp = projectFn(P.x, P.y, 0);
+        c.save();
+        c.font = '800 ' + Math.max(10, Math.round(11 * sc)) + 'px Inter, system-ui, sans-serif';
+        c.textAlign = 'center';
+        c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,0.88)';
+        const lbl = '[' + state.clan.tag + ']' + (state.perks.crest ? ' 💀' : '');
+        c.strokeText(lbl, pp[0], pp[1] - 42 * sc);
+        c.fillStyle = '#ffd369';
+        c.fillText(lbl, pp[0], pp[1] - 42 * sc);
+        c.restore();
+      }
+
+      // Draw Slayer Master Varek
+      const sm = state.landmarks.slayerMaster;
+      if (sm && Math.hypot(sm.x - P.x, sm.y - P.y) <= 22) {
+        const p = projectFn(sm.x + 0.5, sm.y + 0.5, 0);
+        c.save();
+        c.fillStyle = '#2d1c2e';
+        c.strokeStyle = '#ff6b6b';
+        c.lineWidth = 2 * sc;
+        c.beginPath(); c.arc(p[0], p[1] - 10 * sc, 11 * sc, 0, Math.PI * 2); c.fill(); c.stroke();
+        c.font = Math.round(14 * sc) + 'px serif'; c.textAlign = 'center';
+        c.fillText('💀', p[0], p[1] - 5 * sc);
+        c.font = '800 ' + Math.max(9, Math.round(10 * sc)) + 'px Inter, system-ui, sans-serif';
+        c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.85)';
+        c.strokeText('Slayer Master', p[0], p[1] - 26 * sc);
+        c.fillStyle = '#ff9f9f';
+        c.fillText('Slayer Master', p[0], p[1] - 26 * sc);
+        c.restore();
+      }
+
+      // Draw Endless Rift Portal
+      const rp = state.landmarks.riftPortal;
+      if (rp && Math.hypot(rp.x - P.x, rp.y - P.y) <= 22) {
+        const p = projectFn(rp.x + 0.5, rp.y + 0.5, 0);
+        const pulse = 1 + Math.sin(t * 4) * 0.1;
+        c.save();
+        const gr = c.createRadialGradient(p[0], p[1] - 12 * sc, 2, p[0], p[1] - 12 * sc, 22 * sc * pulse);
+        gr.addColorStop(0, '#f5d0ff'); gr.addColorStop(0.5, '#9b59b6'); gr.addColorStop(1, 'rgba(120,40,200,0)');
+        c.fillStyle = gr;
+        c.beginPath(); c.ellipse(p[0], p[1] - 12 * sc, 16 * sc * pulse, 22 * sc * pulse, 0, 0, Math.PI * 2); c.fill();
+        c.font = '800 ' + Math.max(9, Math.round(10 * sc)) + 'px Inter, system-ui, sans-serif';
+        c.textAlign = 'center'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.85)';
+        c.strokeText('🌀 Endless Rift', p[0], p[1] - 36 * sc);
+        c.fillStyle = '#e5b8ff';
+        c.fillText('🌀 Endless Rift', p[0], p[1] - 36 * sc);
+        c.restore();
+      }
+
+      // Draw Wilderness Shrines
+      for (const sh of state.shrines) {
+        if (Math.hypot(sh.x - P.x, sh.y - P.y) > 22) continue;
+        const p = projectFn(sh.x + 0.5, sh.y + 0.5, 0);
+        c.save();
+        c.strokeStyle = sh.ownerTag ? '#ffd369' : '#68e0ff';
+        c.lineWidth = 2.2 * sc;
+        c.beginPath(); c.ellipse(p[0], p[1], 24 * sc, 13 * sc, 0, 0, Math.PI * 2); c.stroke();
+        c.font = Math.round(16 * sc) + 'px serif'; c.textAlign = 'center';
+        c.fillText('⛩️', p[0], p[1] - 6 * sc);
+        c.font = '800 ' + Math.max(9, Math.round(10 * sc)) + 'px Inter, system-ui, sans-serif';
+        c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.85)';
+        const lbl = sh.icon + ' ' + sh.name + (sh.ownerTag ? ' [' + sh.ownerTag + ']' : '');
+        c.strokeText(lbl, p[0], p[1] - 24 * sc);
+        c.fillStyle = sh.ownerTag ? '#ffe9a8' : '#aeeeff';
+        c.fillText(lbl, p[0], p[1] - 24 * sc);
+        if (sh.prog > 0) {
+          c.fillStyle = 'rgba(0,0,0,.7)';
+          c.fillRect(p[0] - 22 * sc, p[1] + 10 * sc, 44 * sc, 6 * sc);
+          c.fillStyle = '#45e87a';
+          c.fillRect(p[0] - 22 * sc, p[1] + 10 * sc, 44 * sc * (sh.prog / 100), 6 * sc);
+        }
+        c.restore();
+      }
+    } catch (_) {}
+  };
+
+  setInterval(() => {
+    ensureLandmarks();
+    hookAttackMob();
+    hookNet();
+    injectMenuEntries();
+    tickShrines();
+    // Proximity prompt for Slayer Master / Rift Portal
+    try {
+      const running = typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P && !(window.TL_ZONES && window.TL_ZONES.active);
+      if (running && !modal.classList.contains('open')) {
+        const sm = state.landmarks.slayerMaster;
+        const rp = state.landmarks.riftPortal;
+        if (sm && Math.hypot(P.x - sm.x, P.y - sm.y) <= 4) {
+          promptTarget = 'slayer';
+          promptBtn.textContent = '💀 Talk to Slayer Master Varek';
+          promptBtn.classList.add('show');
+        } else if (rp && Math.hypot(P.x - rp.x, P.y - rp.y) <= 4) {
+          promptTarget = 'rift';
+          promptBtn.textContent = '🌀 Enter Endless Rift Portal';
+          promptBtn.classList.add('show');
+        } else {
+          promptBtn.classList.remove('show');
+        }
+      } else {
+        promptBtn.classList.remove('show');
+      }
+    } catch (_) {}
+  }, 450);
+
+  window.TL_EXPANSION = {
+    openSlayer: () => openModal('slayer'),
+    openRifts: () => openModal('rifts'),
+    openClans: () => openModal('clans'),
+    getLandmarks: () => ({ slayerMaster: state.landmarks.slayerMaster, riftPortal: state.landmarks.riftPortal, shrines: state.shrines.slice() }),
+    getBestiaryBonus,
+    getSlayerPerks: () => Object.assign({}, state.perks),
+    getClanBonus,
+    getRiftModifier: () => (state.rift.active ? state.rift.active.mod : null),
+    enterRiftFloor,
+    exitRift,
+    rollSlayerContract
+  };
+})();
+
+</script>
+<script>
+/* mod27-weather-sfx-loot-quests.js — tony juice 420 — Weather & Day/Night, Retro Web Audio SFX, Loot Beams/Filter/Sell Junk, Telegraphed Boss Attacks & 5-Step Starter Questline */
+(() => {
+  'use strict';
+  if (window.TL_WORLD_FX) return;
+
+  const LS_KEY = 'tl_worldfx_v5_1';
+
+  const cfg = {
+    weatherEnabled: true,
+    sfxEnabled: true,
+    sfxVolume: 0.45,
+    lootFilter: 'all', // 'all' | 'uncommon' | 'rare'
+    questDismissed: false,
+    questCollapsed: false,
+    questDone: {}      // stepId -> true
+  };
+
+  function loadCfg() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+      if (raw) Object.assign(cfg, raw);
+    } catch (_) {}
+  }
+  function saveCfg() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(cfg)); } catch (_) {}
+  }
+  loadCfg();
+
+  // ---------------- 1. Retro Web Audio SFX Synthesizer ----------------
+  let audioCtx = null;
+  function getAudio() {
+    if (!cfg.sfxEnabled) return null;
+    try {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    } catch (_) { return null; }
+  }
+
+  function tone(freq, dur, type, vol, slideTo, delay) {
+    const ac = getAudio();
+    if (!ac) return;
+    const t0 = ac.currentTime + (delay || 0);
+    const osc = ac.createOscillator();
+    const g = ac.createGain();
+    osc.type = type || 'square';
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), t0 + dur);
+    const v = Math.max(0.001, (vol || 0.25) * cfg.sfxVolume);
+    g.gain.setValueAtTime(v, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    osc.connect(g); g.connect(ac.destination);
+    osc.start(t0); osc.stop(t0 + dur + 0.02);
+  }
+
+  function playSfx(kind) {
+    if (!cfg.sfxEnabled) return;
+    try {
+      if (kind === 'swing')      { tone(260, 0.09, 'sawtooth', 0.18, 110); }
+      else if (kind === 'hit')   { tone(150, 0.08, 'square', 0.22, 65); }
+      else if (kind === 'crit')  { tone(520, 0.08, 'square', 0.26, 880); tone(780, 0.12, 'triangle', 0.22, 1040, 0.05); }
+      else if (kind === 'skill') { tone(320, 0.14, 'triangle', 0.25, 680); tone(540, 0.15, 'sine', 0.18, 920, 0.06); }
+      else if (kind === 'heal')  { tone(440, 0.10, 'sine', 0.22, 554); tone(659, 0.16, 'sine', 0.22, 880, 0.09); }
+      else if (kind === 'coin')  { tone(987, 0.07, 'square', 0.20, 1318); tone(1318, 0.11, 'square', 0.18, 1568, 0.06); }
+      else if (kind === 'rare_loot') { tone(523, 0.10, 'triangle', 0.25); tone(659, 0.10, 'triangle', 0.25, null, 0.09); tone(784, 0.14, 'triangle', 0.26, null, 0.18); tone(1046, 0.22, 'sine', 0.28, null, 0.27); }
+      else if (kind === 'levelup')   { tone(440, 0.10, 'square', 0.22); tone(554, 0.10, 'square', 0.22, null, 0.10); tone(659, 0.10, 'square', 0.22, null, 0.20); tone(880, 0.26, 'square', 0.26, null, 0.30); }
+      else if (kind === 'raid_horn') { tone(130, 0.45, 'sawtooth', 0.28, 118); tone(196, 0.45, 'sawtooth', 0.20, 185, 0.05); }
+      else if (kind === 'capture')   { tone(392, 0.11, 'triangle', 0.24); tone(523, 0.14, 'triangle', 0.24, null, 0.10); tone(784, 0.20, 'triangle', 0.26, null, 0.20); }
+    } catch (_) {}
+  }
+  window.TL_AUDIO = { play: playSfx, getConfig: () => ({ enabled: cfg.sfxEnabled, volume: cfg.sfxVolume }) };
+
+  // ---------------- 2. Dynamic Weather & Day/Night Cycle ----------------
+  const WEATHERS = ['clear', 'clear', 'rain', 'fog', 'blood_moon'];
+  const weatherState = {
+    phase: 0.18,         // 0..1 (0.0-0.45 Day, 0.45-0.55 Dusk, 0.55-0.85 Night, 0.85-1.0 Dawn)
+    weather: 'clear',
+    nextWeatherAt: Date.now() + 90000,
+    drops: Array.from({ length: 48 }, () => ({ x: Math.random(), y: Math.random(), s: 0.6 + Math.random() * 0.7 }))
+  };
+
+  function getTimeOfDay() {
+    const p = weatherState.phase;
+    if (p < 0.45) return 'Day';
+    if (p < 0.55) return 'Dusk';
+    if (p < 0.85) return 'Night';
+    return 'Dawn';
+  }
+
+  // ---------------- 3. Diablo-Style Ground Loot Beams, Filter & Sell Junk ----------------
+  const groundLoot = []; // { id, itemId, name, rar, x, y, born }
+  const RAR_COLORS = { rare: '#4aa3ff', epic: '#c56cf0', legendary: '#ffd369', mythic: '#ff6b6b' };
+  const RAR_ORDER = { common: 0, uncommon: 1, rare: 2, epic: 3, legendary: 4, mythic: 5 };
+
+  function spawnGroundLoot(x, y, itemId, rar) {
+    const def = (typeof ITEMS !== 'undefined' && ITEMS[itemId]) ? ITEMS[itemId] : { n: itemId, rar: rar || 'rare' };
+    const r = rar || def.rar || 'rare';
+    groundLoot.push({ id: 'gl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), itemId, name: def.n || itemId, rar: r, x, y, born: Date.now() });
+    if (groundLoot.length > 24) groundLoot.shift();
+    if (RAR_COLORS[r]) playSfx('rare_loot');
+  }
+
+  function checkPickupGroundLoot() {
+    if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+    const minRank = cfg.lootFilter === 'rare' ? 2 : (cfg.lootFilter === 'uncommon' ? 1 : 0);
+    for (let i = groundLoot.length - 1; i >= 0; i--) {
+      const gl = groundLoot[i];
+      if (Date.now() - gl.born > 90000) { groundLoot.splice(i, 1); continue; }
+      if (Math.hypot(P.x - gl.x, P.y - gl.y) <= 1.6) {
+        if ((RAR_ORDER[gl.rar] || 0) < minRank) continue;
+        groundLoot.splice(i, 1);
+        if (typeof addItem === 'function') addItem(gl.itemId, 1);
+        if (typeof floatText === 'function') floatText(gl.x, gl.y - 0.5, '✨ ' + gl.name, RAR_COLORS[gl.rar] || '#ffe9a8');
+        if (typeof toast === 'function') toast('✨ Looted ' + gl.name + ' (' + gl.rar + ')!', 'good');
+        playSfx('coin');
+      }
+    }
+  }
+
+  function sellAllJunk() {
+    if (typeof P === 'undefined' || !P || !Array.isArray(P.inv) || typeof ITEMS === 'undefined') return 0;
+    const keepIds = new Set(['health_potion', 'mana_potion', 'lockpick', 'torch', 'recall_scroll', 'bandage', 'elixir_power']);
+    let soldCount = 0, totalGold = 0;
+    for (let i = P.inv.length - 1; i >= 0; i--) {
+      const it = P.inv[i];
+      if (!it || !it.id || keepIds.has(it.id)) continue;
+      const def = ITEMS[it.id];
+      if (!def) continue;
+      const rar = (def.rar || 'common').toLowerCase();
+      if (rar === 'common' && (def.t === 'mat' || def.t === 'junk' || def.t === 'loot' || (def.v || 0) <= 30)) {
+        const qty = it.qty || 1;
+        const val = Math.max(1, Math.round((def.v || 5) * 0.62)) * qty;
+        totalGold += val;
+        soldCount += qty;
+        P.inv.splice(i, 1);
+      }
+    }
+    if (soldCount > 0) {
+      P.gold = (P.gold || 0) + totalGold;
+      playSfx('coin');
+      if (typeof updHUD === 'function') updHUD();
+      if (typeof toast === 'function') toast('🪙 Sold ' + soldCount + ' junk/common items for +' + totalGold + 'g!', 'good');
+    } else {
+      if (typeof toast === 'function') toast('No common/junk items to sell.', 'bad');
+    }
+    return totalGold;
+  }
+
+  // Inject "Sell All Junk" button into Merchant / Shop panel when open
+  function injectSellJunkBtn() {
+    const panel = document.getElementById('panel');
+    if (!panel || !panel.classList.contains('on')) return;
+    const txt = panel.textContent || '';
+    if (!/shop|store|merchant|buy|sell/i.test(txt)) return;
+    if (panel.querySelector('#tlSellJunkBtn')) return;
+    const head = panel.querySelector('.ph, h2, h3') || panel.firstElementChild;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'tlSellJunkBtn';
+    btn.textContent = '🪙 Sell All Junk / Common';
+    btn.style.cssText = 'margin:6px 12px;padding:7px 12px;border-radius:8px;border:1px solid #d7b45b;background:linear-gradient(180deg,#4a3918,#291e0b);color:#ffe9a8;font:800 12px Inter,system-ui,sans-serif;cursor:pointer';
+    btn.addEventListener('click', (e) => { e.stopPropagation(); sellAllJunk(); });
+    if (head && head.parentElement) head.parentElement.insertBefore(btn, head.nextSibling);
+    else panel.prepend(btn);
+  }
+
+  // ---------------- 4. Telegraphed World Boss & Rift Guardian Attacks ----------------
+  const telegraphs = []; // { x, y, r, born, dur, dmg, bossName, detonated }
+  let lastTelegraphAt = 0;
+
+  function tickBossTelegraphs() {
+    if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+    const now = Date.now();
+    // Spawn telegraph from nearby World Boss / Rift Guardian every 5.5s
+    if (now - lastTelegraphAt >= 5500 && W && Array.isArray(W.mobs)) {
+      const boss = W.mobs.find(m => m && m.hp > 0 && (m.isWorldBoss || m.isRiftGuardian) && Math.hypot(m.x - P.x, m.y - P.y) <= 10);
+      if (boss) {
+        lastTelegraphAt = now;
+        telegraphs.push({
+          x: P.x, y: P.y, r: 2.3, born: now, dur: 1500,
+          dmg: Math.max(14, Math.round((boss.atk || 16) * 1.4)),
+          bossName: boss.name || 'Boss', detonated: false
+        });
+        if (typeof floatText === 'function') floatText(boss.x, boss.y - 0.8, '⚠️ BOSS SLAM — DODGE!', '#ff5e57');
+        playSfx('raid_horn');
+      }
+    }
+    // Detonate expired telegraphs
+    for (let i = telegraphs.length - 1; i >= 0; i--) {
+      const tg = telegraphs[i];
+      if (now >= tg.born + tg.dur) {
+        if (!tg.detonated) {
+          tg.detonated = true;
+          if (Math.hypot(P.x - tg.x, P.y - tg.y) <= tg.r) {
+            if (typeof window.damagePlayer === 'function') window.damagePlayer(tg.dmg, { boss: true });
+            else P.hp = Math.max(1, (P.hp || 100) - tg.dmg);
+            if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '💥 -' + tg.dmg + ' SLAM!', '#ff4d4d');
+            playSfx('hit');
+          } else {
+            if (typeof floatText === 'function') floatText(P.x, P.y - 0.5, '✓ DODGED SLAM!', '#45e87a');
+          }
+        }
+        telegraphs.splice(i, 1);
+      }
+    }
+  }
+
+  // ---------------- 5. Optional 5-Step Starter Questline ----------------
+  const QUEST_STEPS = [
+    { id: 'kill',          label: 'Defeat your first monster',         gold: 50,  xp: 40 },
+    { id: 'skill_or_item', label: 'Use an Active Skill or Quick Item', gold: 60,  xp: 50 },
+    { id: 'cosmetic',      label: 'Visit the Cosmetic Totem',          gold: 75,  xp: 60 },
+    { id: 'slayer_or_tame',label: 'Accept a Slayer Contract or Tame',  gold: 100, xp: 80 },
+    { id: 'dungeon_or_rift',label: 'Enter a Dungeon or Endless Rift',  gold: 150, xp: 120 }
+  ];
+
+  function completeQuestStep(stepId) {
+    if (cfg.questDone[stepId]) return;
+    const step = QUEST_STEPS.find(s => s.id === stepId);
+    if (!step) return;
+    cfg.questDone[stepId] = true;
+    if (typeof P !== 'undefined' && P) P.gold = (P.gold || 0) + step.gold;
+    if (typeof gainXP === 'function') gainXP(step.xp);
+    if (typeof updHUD === 'function') updHUD();
+    if (typeof toast === 'function') toast('🧭 Starter Guide Complete: ' + step.label + '! (+' + step.gold + 'g, +' + step.xp + ' XP)', 'good');
+    playSfx('levelup');
+    saveCfg();
+    renderQuestWidget();
+  }
+  window.TL_QUESTS = { onEvent: completeQuestStep, getDone: () => Object.assign({}, cfg.questDone) };
+
+  // ---------------- Hook Combat / XP / Cosmetic Totem ----------------
+  function hookGameEvents() {
+    if (typeof window.attackMob === 'function' && !window.attackMob.__tlWfxWrapped) {
+      const orig = window.attackMob;
+      const wrapped = function (m) {
+        const wasAlive = m && m.hp > 0;
+        const res = orig.apply(this, arguments);
+        playSfx('hit');
+        if (wasAlive && m && m.hp <= 0) {
+          completeQuestStep('kill');
+          // Chance for Diablo-style glowing rare loot beam on ground!
+          const bloodMult = (weatherState.weather === 'blood_moon') ? 2 : 1;
+          const blessingMult = (window.TL_AUBBOOM && window.TL_AUBBOOM.hasBlessing && window.TL_AUBBOOM.hasBlessing()) ? 1.15 : 1;
+          if (Math.random() < 0.24 * bloodMult * blessingMult) {
+            const roll = Math.random();
+            const rar = roll < 0.08 ? 'legendary' : (roll < 0.28 ? 'epic' : 'rare');
+            const pool = ['gem_ruby', 'gem_amethyst', 'elixir_power', 'recall_scroll', 'lockpick'].filter(k => ITEMS && ITEMS[k]);
+            if (pool.length) spawnGroundLoot(m.x, m.y, pool[Math.floor(Math.random() * pool.length)], rar);
+          }
+        }
+        return res;
+      };
+      wrapped.__tlWfxWrapped = true;
+      window.attackMob = wrapped;
+    }
+    if (typeof window.gainXP === 'function' && !window.gainXP.__tlWfxWrapped) {
+      const origXp = window.gainXP;
+      const wrappedXp = function (n) {
+        const prevLv = (P && P.level) || 1;
+        // Apply Clan Shrine XP + Aubboom Blessing XP bonus
+        let mult = 1;
+        if (window.TL_EXPANSION && window.TL_EXPANSION.getClanBonus) mult += window.TL_EXPANSION.getClanBonus('xp');
+        if (window.TL_AUBBOOM && window.TL_AUBBOOM.hasBlessing && window.TL_AUBBOOM.hasBlessing()) mult += 0.15;
+        const out = origXp.call(this, Math.round((Number(n) || 0) * mult));
+        if (P && P.level > prevLv) playSfx('levelup');
+        return out;
+      };
+      wrappedXp.__tlWfxWrapped = true;
+      window.gainXP = wrappedXp;
+    }
+    // Detect Cosmetic Totem opened
+    const cosModal = document.getElementById('tlCosmeticModal');
+    if (cosModal && cosModal.classList.contains('open')) completeQuestStep('cosmetic');
+  }
+
+  // ---------------- Settings Controls Injection (SFX, Weather, Loot Filter) ----------------
+  function injectSettingsControls() {
+    const boxes = Array.from(document.querySelectorAll('.tlSettingsBox'));
+    for (const d of document.querySelectorAll('body > div')) {
+      if (boxes.includes(d)) continue;
+      const h3 = d.querySelector(':scope > h3');
+      if (h3 && /settings/i.test(h3.textContent || '')) boxes.push(d);
+    }
+    for (const box of boxes) {
+      if (box.querySelector('.tlMod27Settings')) continue;
+      const sec = document.createElement('div');
+      sec.className = 'tlMod27Settings';
+      sec.style.cssText = 'margin:8px 0;padding:9px 10px;border-radius:10px;border:1px solid rgba(215,180,91,.35);background:rgba(16,20,34,.85);display:flex;flex-direction:column;gap:7px;font-size:12px;color:#f3ead2';
+      sec.innerHTML =
+        '<b style="color:#ffe9a8">🌦️ Weather, Retro SFX &amp; Loot Filter</b>' +
+        '<label style="display:flex;justify-content:space-between;align-items:center"><span>Weather &amp; Day/Night Cycle</span><input type="checkbox" id="tlSetWeather"' + (cfg.weatherEnabled ? ' checked' : '') + '></label>' +
+        '<label style="display:flex;justify-content:space-between;align-items:center"><span>🔊 Retro Sound Effects</span><input type="checkbox" id="tlSetSfx"' + (cfg.sfxEnabled ? ' checked' : '') + '></label>' +
+        '<label style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>SFX Volume</span><input type="range" id="tlSetSfxVol" min="0" max="100" value="' + Math.round(cfg.sfxVolume * 100) + '" style="flex:1"></label>' +
+        '<label style="display:flex;justify-content:space-between;align-items:center"><span>✨ Auto-Loot Filter</span>' +
+          '<select id="tlSetLootFilter" style="background:#0d1220;color:#ffe9a8;border:1px solid #d7b45b;border-radius:6px;padding:3px 6px">' +
+            '<option value="all"' + (cfg.lootFilter === 'all' ? ' selected' : '') + '>All Drops</option>' +
+            '<option value="uncommon"' + (cfg.lootFilter === 'uncommon' ? ' selected' : '') + '>Uncommon+</option>' +
+            '<option value="rare"' + (cfg.lootFilter === 'rare' ? ' selected' : '') + '>Rare+ Only</option>' +
+          '</select>' +
+        '</label>';
+      sec.querySelector('#tlSetWeather').addEventListener('change', (e) => { cfg.weatherEnabled = e.target.checked; saveCfg(); });
+      sec.querySelector('#tlSetSfx').addEventListener('change', (e) => { cfg.sfxEnabled = e.target.checked; saveCfg(); if (cfg.sfxEnabled) playSfx('coin'); });
+      sec.querySelector('#tlSetSfxVol').addEventListener('input', (e) => { cfg.sfxVolume = Math.max(0, Math.min(1, Number(e.target.value) / 100)); saveCfg(); });
+      sec.querySelector('#tlSetLootFilter').addEventListener('change', (e) => { cfg.lootFilter = e.target.value; saveCfg(); });
+      const closeBar = box.querySelector('.tlBottomCloseBar');
+      if (closeBar) box.insertBefore(sec, closeBar);
+      else box.appendChild(sec);
+    }
+  }
+
+  // ---------------- Starter Questline Compact Widget ----------------
+  const css = document.createElement('style');
+  css.id = 'tlMod27Css';
+  css.textContent = [
+    '#tlStarterGuide{position:fixed;left:8px;top:calc(124px + env(safe-area-inset-top));z-index:26;display:none;flex-direction:column;gap:4px;max-width:215px;padding:7px 9px;border-radius:10px;border:1px solid rgba(215,180,91,.42);background:rgba(12,15,24,var(--tl-hud-opacity,.82));color:#f3ead2;font:600 11px Inter,system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.45)}',
+    '#tlStarterGuide.show{display:flex}',
+    '#tlStarterGuide .sg-h{display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;color:#ffe9a8;font-weight:800}',
+    '#tlStarterGuide .sg-x{background:none;border:0;color:#c9bfa4;font-size:14px;cursor:pointer;padding:0 2px}',
+    '#tlStarterGuide .sg-list{display:flex;flex-direction:column;gap:3px}',
+    '#tlStarterGuide.collapsed .sg-list{display:none}',
+    '@media (max-width:640px){#tlStarterGuide{top:calc(96px + env(safe-area-inset-top));max-width:165px;padding:5px 7px;font-size:10px}}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const guideEl = document.createElement('div');
+  guideEl.id = 'tlStarterGuide';
+  document.body.appendChild(guideEl);
+
+  // Default collapsed on narrow mobile screens so viewport stays clean
+  if (window.innerWidth <= 640 && localStorage.getItem(LS_KEY) === null) cfg.questCollapsed = true;
+
+  function renderQuestWidget() {
+    const running = typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P;
+    const doneCount = QUEST_STEPS.filter(s => cfg.questDone[s.id]).length;
+    if (!running || cfg.questDismissed || doneCount >= QUEST_STEPS.length) {
+      guideEl.classList.remove('show');
+      return;
+    }
+    guideEl.classList.add('show');
+    try { const hudTl = document.querySelector('#hud .tl'); if (hudTl) { const r = hudTl.getBoundingClientRect(); if (r.bottom > 40) guideEl.style.top = Math.round(r.bottom + 8) + 'px'; } } catch (_) {}
+    guideEl.classList.toggle('collapsed', !!cfg.questCollapsed);
+    guideEl.innerHTML =
+      '<div class="sg-h" id="tlSgToggle"><span>🧭 Guide (' + doneCount + '/5) ' + (cfg.questCollapsed ? '▸' : '▾') + '</span><button type="button" class="sg-x" id="tlSgDismiss" title="Dismiss Guide">×</button></div>' +
+      '<div class="sg-list">' +
+        QUEST_STEPS.map(s => '<div style="opacity:' + (cfg.questDone[s.id] ? '.55;text-decoration:line-through' : '1') + '">' + (cfg.questDone[s.id] ? '✓ ' : '○ ') + s.label + '</div>').join('') +
+      '</div>';
+    guideEl.querySelector('#tlSgToggle').addEventListener('click', (e) => {
+      if (e.target.id === 'tlSgDismiss') return;
+      cfg.questCollapsed = !cfg.questCollapsed;
+      saveCfg();
+      renderQuestWidget();
+    });
+    guideEl.querySelector('#tlSgDismiss').addEventListener('click', (e) => {
+      e.stopPropagation();
+      cfg.questDismissed = true;
+      saveCfg();
+      renderQuestWidget();
+    });
+  }
+
+  // ---------------- Canvas Overlay: Weather, Day/Night, Loot Beams & Boss Telegraphs ----------------
+  const prevExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, projectFn, scaleFn) {
+    if (typeof prevExtra === 'function') prevExtra(c, projectFn, scaleFn);
+    try {
+      if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+      const sc = typeof scaleFn === 'function' ? scaleFn() : (Number(window.TL_ZOOM) || 1);
+      const now = Date.now();
+
+      // 1. Diablo-Style Ground Loot Beams
+      for (const gl of groundLoot) {
+        if (Math.hypot(gl.x - P.x, gl.y - P.y) > 22) continue;
+        const p = projectFn(gl.x, gl.y, 0);
+        const col = RAR_COLORS[gl.rar] || '#ffe9a8';
+        c.save();
+        const beamH = 72 * sc;
+        const grad = c.createLinearGradient(p[0], p[1], p[0], p[1] - beamH);
+        grad.addColorStop(0, col);
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        c.globalAlpha = 0.72;
+        c.fillStyle = grad;
+        c.fillRect(p[0] - 4 * sc, p[1] - beamH, 8 * sc, beamH);
+        c.globalAlpha = 1;
+        c.fillStyle = col;
+        c.beginPath(); c.ellipse(p[0], p[1], 8 * sc, 4 * sc, 0, 0, Math.PI * 2); c.fill();
+        c.font = '800 ' + Math.max(9, Math.round(10 * sc)) + 'px Inter, system-ui, sans-serif';
+        c.textAlign = 'center'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.85)';
+        c.strokeText(gl.name, p[0], p[1] - 12 * sc);
+        c.fillStyle = col;
+        c.fillText(gl.name, p[0], p[1] - 12 * sc);
+        c.restore();
+      }
+
+      // 2. Telegraphed Boss Attacks (Red pulsing warning circle)
+      for (const tg of telegraphs) {
+        const k = Math.min(1, (now - tg.born) / tg.dur);
+        const p = projectFn(tg.x, tg.y, 0);
+        const edge = projectFn(tg.x + tg.r, tg.y, 0);
+        const rx = Math.max(24, Math.hypot(edge[0] - p[0], edge[1] - p[1]));
+        const ry = rx * 0.54;
+        c.save();
+        c.fillStyle = 'rgba(255, 50, 50, ' + (0.14 + k * 0.25) + ')';
+        c.beginPath(); c.ellipse(p[0], p[1], rx, ry, 0, 0, Math.PI * 2); c.fill();
+        c.strokeStyle = '#ff4d4d';
+        c.lineWidth = 2.5 * sc;
+        c.stroke();
+        // Inner filling ring
+        c.fillStyle = 'rgba(255, 90, 60, 0.32)';
+        c.beginPath(); c.ellipse(p[0], p[1], rx * k, ry * k, 0, 0, Math.PI * 2); c.fill();
+        c.restore();
+      }
+
+      // 3. Dynamic Weather & Day/Night Atmosphere
+      if (cfg.weatherEnabled && !(window.TL_ZONES && window.TL_ZONES.active)) {
+        const W_CV = c.canvas.width, H_CV = c.canvas.height;
+        const p = weatherState.phase;
+        let nightAlpha = 0;
+        if (p >= 0.45 && p < 0.55) nightAlpha = ((p - 0.45) / 0.10) * 0.34;
+        else if (p >= 0.55 && p < 0.85) nightAlpha = 0.34;
+        else if (p >= 0.85) nightAlpha = ((1.0 - p) / 0.15) * 0.34;
+
+        if (nightAlpha > 0.01 || weatherState.weather === 'blood_moon') {
+          const pp = projectFn(P.x, P.y, 0);
+          const torchActive = window.TL_TORCH_UNTIL && now < window.TL_TORCH_UNTIL;
+          const lightR = (torchActive ? 250 : 145) * sc;
+          c.save();
+          const gr = c.createRadialGradient(pp[0], pp[1], lightR * 0.15, pp[0], pp[1], lightR);
+          if (weatherState.weather === 'blood_moon') {
+            gr.addColorStop(0, 'rgba(255, 160, 90, 0.04)');
+            gr.addColorStop(1, 'rgba(95, 10, 22, 0.34)');
+          } else {
+            gr.addColorStop(0, 'rgba(255, 215, 130, 0.04)');
+            gr.addColorStop(1, 'rgba(8, 14, 38, ' + nightAlpha.toFixed(3) + ')');
+          }
+          c.fillStyle = gr;
+          c.fillRect(0, 0, W_CV, H_CV);
+          c.restore();
+        }
+        if (weatherState.weather === 'rain') {
+          c.save();
+          c.strokeStyle = 'rgba(155, 210, 255, 0.36)';
+          c.lineWidth = 1.2;
+          for (const d of weatherState.drops) {
+            d.y = (d.y + 0.018 * d.s) % 1;
+            d.x = (d.x - 0.004 * d.s + 1) % 1;
+            const rx = d.x * W_CV, ry = d.y * H_CV;
+            c.beginPath(); c.moveTo(rx, ry); c.lineTo(rx - 4, ry + 13); c.stroke();
+          }
+          c.restore();
+        } else if (weatherState.weather === 'fog') {
+          c.save();
+          c.fillStyle = 'rgba(200, 215, 230, 0.12)';
+          c.fillRect(0, 0, W_CV, H_CV);
+          c.restore();
+        }
+      }
+    } catch (_) {}
+  };
+
+  setInterval(() => {
+    // Advance Day/Night smoothly (~6 min full cycle)
+    weatherState.phase = (weatherState.phase + 0.0009) % 1;
+    if (Date.now() >= weatherState.nextWeatherAt) {
+      weatherState.weather = WEATHERS[Math.floor(Math.random() * WEATHERS.length)];
+      weatherState.nextWeatherAt = Date.now() + 90000 + Math.floor(Math.random() * 60000);
+    }
+    hookGameEvents();
+    checkPickupGroundLoot();
+    tickBossTelegraphs();
+    injectSellJunkBtn();
+    injectSettingsControls();
+    renderQuestWidget();
+  }, 350);
+
+  window.TL_WORLD_FX = {
+    getTimeOfDay,
+    getWeather: () => weatherState.weather,
+    setWeather: (w) => { weatherState.weather = w; },
+    setPhase: (p) => { weatherState.phase = Number(p) || 0; },
+    sellAllJunk,
+    spawnGroundLoot,
+    getConfig: () => Object.assign({}, cfg)
+  };
+})();
+
+</script>
+<script>
+/* mod28-music-and-rules.js — tony juice 420 — Music Options (Web Audio Multi-Genre Synth + Custom URL), Rules & Terms Modal, AUBBOOM Subtitle & Crest, Aubboom Plaza & Wishing Fountain, Aubboom Starlight Aura, and Owner/Co-Owner Reserved Names */
+(() => {
+  'use strict';
+  if (window.TL_AUBBOOM) return;
+
+  const LS_MUSIC = 'tl_music_v5_1';
+  const LS_BLESS = 'tl_aubboom_blessing_v5_1';
+  const LS_AURA  = 'tl_aubboom_aura_v5_1';
+  const OWNER_EMAIL = 'ninjaman787@hotmail.com';
+  const RESERVED_NAMES = new Set(['tonyjuice', 'tonyjuice420', 'juice420', 'juice', 'aubboom', 'auboom', 'aubbom']);
+
+  // Set page <title>
+  try { document.title = "Tony's Life — AUBBOOM"; } catch (_) {}
+
+  // ---------------- 1. Owner / Co-Owner Reserved Names ----------------
+  function normalizeName(n) {
+    return String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+  function isOwnerSession() {
+    try {
+      const acc = JSON.parse(localStorage.getItem('tlAuthAccountV5') || 'null');
+      if (acc && acc.email && String(acc.email).trim().toLowerCase() === OWNER_EMAIL) return true;
+    } catch (_) {}
+    // Allow in local Single Player mode on owner's own session
+    try {
+      const isOnline = typeof S !== 'undefined' && S && S.net && S.net.connected;
+      if (!isOnline && !document.getElementById('tlAuthModal')?.style?.display?.includes('flex')) return true;
+    } catch (_) {}
+    return false;
+  }
+  function checkReservedName(candidate, forceStrict) {
+    const norm = normalizeName(candidate);
+    if (!RESERVED_NAMES.has(norm)) return { ok: true };
+    if (!forceStrict && isOwnerSession()) return { ok: true };
+    // Even if strict (e.g. multiplayer / auth registration), allow if owner email is logged in
+    try {
+      const acc = JSON.parse(localStorage.getItem('tlAuthAccountV5') || 'null');
+      if (acc && acc.email && String(acc.email).trim().toLowerCase() === OWNER_EMAIL) return { ok: true };
+    } catch (_) {}
+    return { ok: false, msg: 'That name is reserved exclusively for the Realm Owner / Co-Owner.' };
+  }
+
+  // Guard character name inputs in auth modal, multiplayer join, and rename forms
+  document.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!btn) return;
+    const id = btn.id || '';
+    const txt = (btn.textContent || '').toLowerCase();
+    // Multiplayer join or Auth Register/Login/Create Character
+    if (id === 'btnMulti' || /register|create|rename|join realm|sign up/i.test(txt)) {
+      const modal = btn.closest('#tlAuthCard, #boot, .tl-modal, #panel');
+      if (!modal) return;
+      const inputs = modal.querySelectorAll('input[type="text"], input:not([type])');
+      const emailInp = modal.querySelector('input[type="email"]');
+      const typedEmail = emailInp ? String(emailInp.value || '').trim().toLowerCase() : '';
+      if (typedEmail === OWNER_EMAIL) return;
+      for (const inp of inputs) {
+        const val = (inp.value || '').trim();
+        if (!val) continue;
+        const chk = checkReservedName(val, true);
+        if (!chk.ok) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (typeof toast === 'function') toast('👑 ' + chk.msg, 'bad');
+          const msgEl = modal.querySelector('.auth-msg');
+          if (msgEl) { msgEl.className = 'auth-msg err'; msgEl.textContent = chk.msg; }
+          return;
+        }
+      }
+    }
+  }, true);
+
+  // ---------------- 2. Layered Web Audio Music Engine (15 Built-in Tracks + Custom URL) ----------------
+  const TRACKS = [
+    // (a) 6 Classic Retro Themes & Jingles
+    { id: 'retro_eden',    cat: 'Classic Retro Themes & Jingles', name: 'Eden Town (8-Bit)',          bpm: 112, wave: 'square',   bass: 'triangle', notes: [262,330,392,523,440,392,330,294], chords: [[262,330,392],[220,262,330],[175,220,262],[196,247,294]], zone: 'town' },
+    { id: 'retro_dungeon', cat: 'Classic Retro Themes & Jingles', name: 'Dungeon Crawl 8-Bit',        bpm: 104, wave: 'square',   bass: 'sawtooth', notes: [196,233,262,233,196,175,185,196], chords: [[196,233,294],[175,208,262],[156,196,233],[147,185,220]], zone: 'dungeon' },
+    { id: 'retro_boss',    cat: 'Classic Retro Themes & Jingles', name: 'Boss Raid Fanfare',          bpm: 144, wave: 'sawtooth', bass: 'square',   notes: [330,330,392,440,392,330,294,330], chords: [[165,247,330],[175,262,349],[196,294,392],[165,247,330]], zone: 'boss' },
+    { id: 'retro_tavern',  cat: 'Classic Retro Themes & Jingles', name: 'Tavern Jig',                 bpm: 132, wave: 'triangle', bass: 'triangle', notes: [294,370,440,587,494,440,370,330], chords: [[294,370,440],[196,247,294],[220,277,330],[294,370,440]], zone: 'town' },
+    { id: 'retro_forest',  cat: 'Classic Retro Themes & Jingles', name: 'Mystic Forest Chiptune',     bpm: 98,  wave: 'triangle', bass: 'sine',     notes: [330,392,494,659,587,494,392,330], chords: [[165,196,247],[147,185,220],[131,165,196],[147,185,220]], zone: 'wild' },
+    { id: 'retro_victory', cat: 'Classic Retro Themes & Jingles', name: 'Victory Fanfare',            bpm: 128, wave: 'square',   bass: 'triangle', notes: [523,523,523,523,415,466,523,587], chords: [[262,330,392],[208,262,311],[233,294,349],[262,330,392]], zone: 'any' },
+
+    // (b) 6 Realistic Multi-Track Genre Songs (Drums + Bass + Chords + Lead)
+    { id: 'gen_hiphop',    cat: 'Multi-Track Genre Songs',        name: 'Hip-Hop Boom-Bap',           bpm: 92,  wave: 'sine',     bass: 'triangle', drums: 'boombap', notes: [220,0,262,294,262,0,196,220], chords: [[220,262,330,392],[175,220,262,330]], zone: 'town' },
+    { id: 'gen_lofi',      cat: 'Multi-Track Genre Songs',        name: 'Lo-Fi Chill',                bpm: 80,  wave: 'sine',     bass: 'sine',     drums: 'lofi',    notes: [349,440,523,494,392,440,330,294], chords: [[175,220,262,330],[196,247,294,349],[165,196,247,294],[220,262,330,392]], zone: 'town' },
+    { id: 'gen_rock',      cat: 'Multi-Track Genre Songs',        name: 'Rock / Metal Battle',        bpm: 148, wave: 'sawtooth', bass: 'sawtooth', drums: 'rock',    notes: [165,165,196,220,165,165,247,220], chords: [[165,247,330],[196,294,392],[147,220,294],[165,247,330]], zone: 'boss' },
+    { id: 'gen_synthwave', cat: 'Multi-Track Genre Songs',        name: 'Synthwave Night Drive',      bpm: 118, wave: 'sawtooth', bass: 'square',   drums: 'synth',   notes: [220,262,330,440,392,330,294,262], chords: [[220,262,330],[175,220,262],[131,165,196],[196,247,294]], zone: 'wild' },
+    { id: 'gen_orch',      cat: 'Multi-Track Genre Songs',        name: 'Orchestral Epic Fantasy',    bpm: 108, wave: 'triangle', bass: 'sine',     drums: 'epic',    notes: [294,349,440,587,523,440,392,440], chords: [[147,220,294],[117,175,233],[131,196,262],[147,220,294]], zone: 'wild' },
+    { id: 'gen_jazz',      cat: 'Multi-Track Genre Songs',        name: 'Smooth Jazz Lounge',         bpm: 96,  wave: 'sine',     bass: 'triangle', drums: 'jazz',    notes: [294,349,440,523,494,392,330,262], chords: [[147,175,220,262],[196,247,294,349],[131,165,196,247],[220,262,330,392]], zone: 'town' },
+
+    // (c) 3 Public-Domain Classics
+    { id: 'pd_mountain',   cat: 'Public-Domain Classics',         name: 'Hall of the Mountain King',  bpm: 124, wave: 'triangle', bass: 'sawtooth', notes: [247,277,294,330,370,294,370,349,277,349,330,262,330,247,277,294], chords: [[123,185,247],[123,185,247]], zone: 'dungeon' },
+    { id: 'pd_moonlight',  cat: 'Public-Domain Classics',         name: 'Moonlight Sonata (Adagio)',  bpm: 64,  wave: 'sine',     bass: 'sine',     notes: [208,277,330,208,277,330,208,277,330,220,277,330], chords: [[139,208,277],[123,208,277],[110,165,220]], zone: 'town' },
+    { id: 'pd_winter',     cat: 'Public-Domain Classics',         name: "Vivaldi's Winter (Allegro)", bpm: 138, wave: 'sawtooth', bass: 'triangle', notes: [349,349,349,349,392,392,392,392,415,415,415,415,392,349,330,349], chords: [[175,208,262],[196,233,294],[131,165,196],[175,208,262]], zone: 'wild' }
+  ];
+
+  const musicCfg = {
+    playing: false,
+    trackId: 'retro_eden',
+    volume: 0.35,
+    mode: 'normal', // 'normal' | 'shuffle' | 'adaptive'
+    customUrl: ''
+  };
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_MUSIC) || 'null');
+    if (raw) Object.assign(musicCfg, raw, { playing: false }); // start paused until user hits Play
+  } catch (_) {}
+  function saveMusicCfg() {
+    try { localStorage.setItem(LS_MUSIC, JSON.stringify({ trackId: musicCfg.trackId, volume: musicCfg.volume, mode: musicCfg.mode, customUrl: musicCfg.customUrl })); } catch (_) {}
+  }
+
+  let mCtx = null, mTimer = null, mStep = 0, customAudio = null;
+  function getMusicCtx() {
+    if (!mCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      mCtx = new AC();
+    }
+    if (mCtx.state === 'suspended') mCtx.resume().catch(() => {});
+    return mCtx;
+  }
+
+  function playSynthNote(ac, freq, dur, type, vol, when) {
+    if (!freq || freq <= 0) return;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'triangle';
+    o.frequency.setValueAtTime(freq, when);
+    const v = Math.max(0.0005, vol * musicCfg.volume);
+    g.gain.setValueAtTime(0.0005, when);
+    g.gain.linearRampToValueAtTime(v, when + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0005, when + dur);
+    o.connect(g); g.connect(ac.destination);
+    o.start(when); o.stop(when + dur + 0.03);
+  }
+  function playDrum(ac, kind, when) {
+    const g = ac.createGain();
+    if (kind === 'kick') {
+      const o = ac.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(135, when);
+      o.frequency.exponentialRampToValueAtTime(42, when + 0.11);
+      g.gain.setValueAtTime(Math.max(0.001, 0.34 * musicCfg.volume), when);
+      g.gain.exponentialRampToValueAtTime(0.001, when + 0.13);
+      o.connect(g); g.connect(ac.destination);
+      o.start(when); o.stop(when + 0.14);
+    } else {
+      // Snare / Hi-hat noise burst
+      const dur = kind === 'snare' ? 0.09 : 0.035;
+      const buf = ac.createBuffer(1, Math.floor(ac.sampleRate * dur), ac.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      g.gain.setValueAtTime(Math.max(0.001, (kind === 'snare' ? 0.18 : 0.08) * musicCfg.volume), when);
+      g.gain.exponentialRampToValueAtTime(0.001, when + dur);
+      src.connect(g); g.connect(ac.destination);
+      src.start(when);
+    }
+  }
+
+  function stopMusic() {
+    musicCfg.playing = false;
+    if (mTimer) { clearInterval(mTimer); mTimer = null; }
+    if (customAudio) { try { customAudio.pause(); } catch (_) {} }
+    syncMusicUI();
+  }
+
+  function startMusic() {
+    stopMusic();
+    musicCfg.playing = true;
+    if (musicCfg.trackId === '__custom__' && musicCfg.customUrl) {
+      try {
+        if (!customAudio) customAudio = new Audio();
+        customAudio.src = musicCfg.customUrl;
+        customAudio.loop = true;
+        customAudio.volume = musicCfg.volume;
+        customAudio.play().catch(() => {});
+        syncMusicUI();
+        return;
+      } catch (_) {}
+    }
+    const tr = TRACKS.find(t => t.id === musicCfg.trackId) || TRACKS[0];
+    const ac = getMusicCtx();
+    if (!ac) { musicCfg.playing = false; syncMusicUI(); return; }
+    mStep = 0;
+    const stepMs = Math.max(110, Math.round((60000 / tr.bpm) / 2));
+    const tick = () => {
+      if (!musicCfg.playing) return;
+      const now = ac.currentTime + 0.02;
+      const dur = (stepMs / 1000) * 0.92;
+      const note = tr.notes[mStep % tr.notes.length];
+      playSynthNote(ac, note, dur, tr.wave, 0.16, now);
+      if (mStep % 4 === 0 && tr.chords && tr.chords.length) {
+        const ch = tr.chords[Math.floor(mStep / 4) % tr.chords.length];
+        playSynthNote(ac, ch[0] / 2, dur * 3.6, tr.bass, 0.15, now);
+        for (const f of ch) playSynthNote(ac, f, dur * 3.2, 'sine', 0.055, now);
+      }
+      if (tr.drums) {
+        const b = mStep % 8;
+        if (b === 0 || (tr.drums === 'rock' && b === 4) || (tr.drums === 'boombap' && b === 5)) playDrum(ac, 'kick', now);
+        if (b === 2 || b === 6) playDrum(ac, 'snare', now);
+        if (b % 2 === 1) playDrum(ac, 'hat', now);
+      }
+      mStep++;
+      if (musicCfg.mode === 'shuffle' && mStep >= 64) nextTrack();
+    };
+    tick();
+    mTimer = setInterval(tick, stepMs);
+    syncMusicUI();
+  }
+
+  function nextTrack() {
+    const idx = TRACKS.findIndex(t => t.id === musicCfg.trackId);
+    const nextIdx = musicCfg.mode === 'shuffle'
+      ? Math.floor(Math.random() * TRACKS.length)
+      : (idx + 1) % TRACKS.length;
+    musicCfg.trackId = TRACKS[nextIdx].id;
+    saveMusicCfg();
+    if (musicCfg.playing) startMusic();
+    else syncMusicUI();
+  }
+
+  function syncMusicUI() {
+    const cur = musicCfg.trackId === '__custom__'
+      ? { name: 'Custom Stream URL' }
+      : (TRACKS.find(t => t.id === musicCfg.trackId) || TRACKS[0]);
+    document.querySelectorAll('.tlMusicNow').forEach(el => {
+      el.textContent = (musicCfg.playing ? '▶ ' : '⏸ ') + cur.name;
+    });
+    document.querySelectorAll('.tlMusicPlayBtn').forEach(el => {
+      el.textContent = musicCfg.playing ? '⏸ Pause' : '▶ Play';
+    });
+    document.querySelectorAll('.tlMusicSel').forEach(el => {
+      if (el.value !== musicCfg.trackId) el.value = musicCfg.trackId;
+    });
+  }
+
+  function injectMusicSettings() {
+    const boxes = Array.from(document.querySelectorAll('.tlSettingsBox'));
+    for (const d of document.querySelectorAll('body > div')) {
+      if (boxes.includes(d)) continue;
+      const h3 = d.querySelector(':scope > h3');
+      if (h3 && /settings/i.test(h3.textContent || '')) boxes.push(d);
+    }
+    for (const box of boxes) {
+      if (box.querySelector('.tlMusicSettings')) continue;
+      const cats = ['Classic Retro Themes & Jingles', 'Multi-Track Genre Songs', 'Public-Domain Classics'];
+      const optGroups = cats.map(cat =>
+        '<optgroup label="' + cat + '">' +
+          TRACKS.filter(t => t.cat === cat).map(t => '<option value="' + t.id + '"' + (t.id === musicCfg.trackId ? ' selected' : '') + '>' + t.name + '</option>').join('') +
+        '</optgroup>'
+      ).join('') + '<optgroup label="Custom"><option value="__custom__"' + (musicCfg.trackId === '__custom__' ? ' selected' : '') + '>Custom MP3 / Stream URL</option></optgroup>';
+
+      const sec = document.createElement('div');
+      sec.className = 'tlMusicSettings';
+      sec.style.cssText = 'margin:8px 0;padding:10px;border-radius:10px;border:1px solid rgba(215,180,91,.42);background:rgba(16,20,34,.88);display:flex;flex-direction:column;gap:7px;font-size:12px;color:#f3ead2';
+      sec.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#ffe9a8">🎵 Music Options</b><span class="tlMusicNow" style="font-size:11px;color:#68e0ff"></span></div>' +
+        '<select class="tlMusicSel" style="background:#0d1220;color:#ffe9a8;border:1px solid #d7b45b;border-radius:7px;padding:5px 7px;font-size:12px">' + optGroups + '</select>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button type="button" class="tlMusicPlayBtn" style="flex:1;padding:6px 10px;border-radius:7px;border:1px solid #d7b45b;background:#3a2c12;color:#ffe9a8;font-weight:700;cursor:pointer">▶ Play</button>' +
+          '<button type="button" class="tlMusicNextBtn" style="padding:6px 10px;border-radius:7px;border:1px solid #d7b45b;background:#252c42;color:#ffe9a8;font-weight:700;cursor:pointer">⏭ Next</button>' +
+          '<select class="tlMusicMode" style="background:#0d1220;color:#ffe9a8;border:1px solid #d7b45b;border-radius:7px;padding:4px 6px;font-size:11.5px">' +
+            '<option value="normal"' + (musicCfg.mode === 'normal' ? ' selected' : '') + '>Loop Track</option>' +
+            '<option value="shuffle"' + (musicCfg.mode === 'shuffle' ? ' selected' : '') + '>🔀 Shuffle</option>' +
+            '<option value="adaptive"' + (musicCfg.mode === 'adaptive' ? ' selected' : '') + '>🗺️ Zone-Adaptive</option>' +
+          '</select>' +
+        '</div>' +
+        '<label style="display:flex;align-items:center;gap:8px"><span>Music Volume</span><input type="range" class="tlMusicVol" min="0" max="100" value="' + Math.round(musicCfg.volume * 100) + '" style="flex:1"></label>' +
+        '<input type="url" class="tlMusicUrl" placeholder="Optional custom legal MP3 / stream URL..." value="' + (musicCfg.customUrl || '') + '" style="background:#0d1220;color:#f3ead2;border:1px solid rgba(215,180,91,.35);border-radius:7px;padding:5px 7px;font-size:11px">';
+
+      sec.querySelector('.tlMusicSel').addEventListener('change', (e) => {
+        musicCfg.trackId = e.target.value;
+        saveMusicCfg();
+        if (musicCfg.playing) startMusic(); else syncMusicUI();
+      });
+      sec.querySelector('.tlMusicPlayBtn').addEventListener('click', () => {
+        if (musicCfg.playing) stopMusic(); else startMusic();
+      });
+      sec.querySelector('.tlMusicNextBtn').addEventListener('click', nextTrack);
+      sec.querySelector('.tlMusicMode').addEventListener('change', (e) => { musicCfg.mode = e.target.value; saveMusicCfg(); });
+      sec.querySelector('.tlMusicVol').addEventListener('input', (e) => {
+        musicCfg.volume = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+        if (customAudio) customAudio.volume = musicCfg.volume;
+        saveMusicCfg();
+      });
+      sec.querySelector('.tlMusicUrl').addEventListener('change', (e) => {
+        musicCfg.customUrl = (e.target.value || '').trim();
+        if (musicCfg.customUrl) musicCfg.trackId = '__custom__';
+        saveMusicCfg();
+        syncMusicUI();
+      });
+      const closeBar = box.querySelector('.tlBottomCloseBar');
+      if (closeBar) box.insertBefore(sec, closeBar);
+      else box.appendChild(sec);
+      syncMusicUI();
+    }
+  }
+
+  // ---------------- 3. AUBBOOM Subtitle Crest, World Map Header & Rules & Terms Modal ----------------
+  const css = document.createElement('style');
+  css.id = 'tlMod28Css';
+  css.textContent = [
+    '.tl-aubboom-crest{display:inline-flex;align-items:center;justify-content:center;gap:8px;margin:6px auto 10px;padding:4px 16px;border-radius:999px;border:1px solid rgba(255,215,105,.65);background:linear-gradient(180deg,rgba(62,42,14,.82),rgba(28,18,40,.88));color:#ffe9a8;font:900 clamp(12px,2.8vw,16px) Inter,system-ui,sans-serif;letter-spacing:.26em;text-transform:uppercase;text-shadow:0 0 12px rgba(255,210,110,.85),0 1px 3px #000;box-shadow:0 0 18px rgba(215,180,91,.35)}',
+    '#tlRulesTitleBtn{margin-top:8px;padding:8px 18px;border-radius:999px;border:1px solid rgba(215,180,91,.6);background:rgba(18,22,36,.84);color:#ffe9a8;font:700 13px Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,.45)}',
+    '#tlRulesTitleBtn:hover{background:rgba(52,40,18,.92)}',
+    '#tlRulesModal{position:fixed;inset:0;z-index:10090;display:none;align-items:center;justify-content:center;background:rgba(4,7,14,.80);padding:12px}',
+    '#tlRulesModal.open{display:flex}',
+    '#tlRulesCard{width:min(620px,96vw);max-height:86vh;display:flex;flex-direction:column;border-radius:14px;border:1.5px solid #d7b45b;background:rgba(14,18,30,.97);color:#f3ead2;overflow:hidden;box-shadow:0 16px 46px rgba(0,0,0,.78)}',
+    '#tlRulesCard .rl-h{display:flex;align-items:center;justify-content:space-between;padding:12px 15px;border-bottom:1px solid rgba(215,180,91,.4);background:linear-gradient(180deg,rgba(44,32,16,.85),rgba(20,16,28,.85))}',
+    '#tlRulesCard .rl-b{padding:14px;overflow-y:auto;display:flex;flex-direction:column;gap:11px;font-size:12.5px;line-height:1.55}',
+    '#tlRulesCard .rl-sec{border:1px solid rgba(215,180,91,.28);border-radius:10px;padding:10px 12px;background:rgba(20,25,40,.86)}',
+    '#tlRulesCard h4{margin:0 0 6px;color:#ffd369;font-size:13.5px}',
+    '#tlFountainPrompt{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(132px + env(safe-area-inset-bottom));z-index:34;display:none;padding:6px 14px;border-radius:999px;border:1.5px solid #ffd369;background:linear-gradient(180deg,rgba(48,32,68,.94),rgba(22,16,38,.96));color:#ffe9a8;font:800 12px Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(215,180,91,.45)}',
+    '#tlFountainPrompt.show{display:inline-flex;align-items:center;gap:6px}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const rulesModal = document.createElement('div');
+  rulesModal.id = 'tlRulesModal';
+  rulesModal.className = 'tl-modal';
+  rulesModal.innerHTML =
+    '<div id="tlRulesCard">' +
+      '<div class="rl-h">' +
+        '<div><b style="font-size:15px;color:#ffe9a8">📜 Rules &amp; Terms — Tony&#39;s Life</b><div style="font-size:11px;color:#ffd369;letter-spacing:.18em;font-weight:800">★ AUBBOOM ★ · Owner: TonyJuice420 "A.V" · Co-Owner: Aubboom "A.V"</div></div>' +
+        '<button type="button" id="tlRulesClose" style="background:none;border:0;color:#ffe9a8;font-size:18px;cursor:pointer">✕</button>' +
+      '</div>' +
+      '<div class="rl-b">' +
+        '<div class="rl-sec">' +
+          '<h4>1. Player Rules &amp; Code of Conduct</h4>' +
+          '<ul style="margin:0 0 0 16px;padding:0">' +
+            '<li><b>Fair Play &amp; Anti-Cheat:</b> No memory editing, packet tampering, speedhacks, or modified clients.</li>' +
+            '<li><b>No Exploits or Botting:</b> Automated farming scripts, macros, and bug/duplication exploits are strictly prohibited. Report bugs to staff.</li>' +
+            '<li><b>Respectful Conduct:</b> No hate speech, harassment, doxxing, real-world threats, or impersonating the Realm Owner (<b>Tony Juice</b>) or Co-Owner (<b>Aubboom</b>).</li>' +
+            '<li><b>Fair Economy &amp; No RMT:</b> Real-money trading (buying/selling gold, items, or accounts for real currency) is forbidden.</li>' +
+            '<li><b>Account Responsibility:</b> You are responsible for all activity on your account. Never share your password.</li>' +
+            '<li><b>PvP &amp; Clan Conduct:</b> Open-world and town-street PvP outside Protection Zones (PZ) is part of the game and allowed. Respect No-Skull Duel Ring agreements and Clan rules.</li>' +
+          '</ul>' +
+        '</div>' +
+        '<div class="rl-sec">' +
+          '<h4>2. Prospective Punishments Ladder &amp; Appeals</h4>' +
+          '<ul style="margin:0 0 0 16px;padding:0">' +
+            '<li><b>Tier 1 (Minor Offense):</b> Official Warning, Chat Mute, or temporary Courthouse restriction.</li>' +
+            '<li><b>Tier 2 (Moderate / Repeat Offense):</b> Temporary Account Suspension, In-Game Jail sentence, Gold Fine, or confiscation of exploited items.</li>' +
+            '<li><b>Tier 3 (Severe Offense — Cheating, RMT, Harassment):</b> Permanent Account Ban, Character/Inventory Wipe, and IP/Device Block.</li>' +
+            '<li><b>Appeals:</b> Players may respectfully appeal Tier 2/3 actions directly to the Realm Owner (<b>Tony Juice</b>) or Co-Owner (<b>Aubboom</b>). Staff decisions are final.</li>' +
+          '</ul>' +
+        '</div>' +
+        '<div class="rl-sec">' +
+          '<h4>3. Terms of Use, Clauses &amp; Limitation of Liability</h4>' +
+          '<ul style="margin:0 0 0 16px;padding:0">' +
+            '<li><b>"As-Is" Service:</b> Tony&#39;s Life — AUBBOOM is provided on an "as-is" and "as-available" basis with no guarantee of uninterrupted uptime, server availability, or permanent data retention.</li>' +
+            '<li><b>Virtual Items Have Zero Real-World Value:</b> All virtual gold, gear, cosmetics, houses, Clan vaults, and characters have zero real-world monetary value and cannot be redeemed for cash.</li>' +
+            '<li><b>User-Generated Content &amp; Chat:</b> Players are solely responsible for messages, Clan names, and content they post in chat.</li>' +
+            '<li><b>Right to Modify:</b> Realm Owner <b>Tony Juice</b> and Co-Owner <b>Aubboom</b> reserve the right to update rules, game balance, features, or reset test data at any time.</li>' +
+            '<li><b>Limitation of Liability:</b> To the maximum extent permitted by law, the Realm Owner, Co-Owner, and contributors shall not be liable for any indirect, incidental, or consequential damages arising from use of the game.</li>' +
+          '</ul>' +
+        '</div>' +
+      '</div>' +
+      '<div class="tlBottomCloseBar"><button type="button" class="tlBottomCloseBtn" id="tlRulesBottomClose">✕ Close</button></div>' +
+    '</div>';
+  document.body.appendChild(rulesModal);
+
+  function openRulesModal() { rulesModal.classList.add('open'); }
+  function closeRulesModal() { rulesModal.classList.remove('open'); }
+  rulesModal.querySelector('#tlRulesClose').addEventListener('click', closeRulesModal);
+  rulesModal.querySelector('#tlRulesBottomClose').addEventListener('click', closeRulesModal);
+  rulesModal.addEventListener('click', (e) => { if (e.target === rulesModal) closeRulesModal(); });
+
+  function injectTitleScreenUI() {
+    const boot = document.getElementById('boot');
+    if (!boot) return;
+    const h1 = boot.querySelector('h1');
+    if (h1 && !boot.querySelector('.tl-aubboom-crest')) {
+      const crest = document.createElement('div');
+      crest.className = 'tl-aubboom-crest';
+      crest.innerHTML = '<span>★ AUBBOOM ★</span>';
+      crest.title = 'Owner: TonyJuice420 "A.V" · Co-Owner: Aubboom "A.V"';
+      h1.insertAdjacentElement('afterend', crest);
+    }
+    if (!boot.querySelector('#tlRulesTitleBtn')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'tlRulesTitleBtn';
+      btn.textContent = '📜 Rules & Terms';
+      btn.addEventListener('click', (e) => { e.stopPropagation(); openRulesModal(); });
+      const anchor = boot.querySelector('#btnSingle')?.parentElement || boot;
+      anchor.appendChild(btn);
+    }
+  }
+
+  // World Map Header Crest
+  function injectWorldMapCrest() {
+    const panel = document.getElementById('panel');
+    if (!panel || !panel.classList.contains('on')) return;
+    const titleEl = panel.querySelector('.ph h2, h2, h3');
+    if (titleEl && /atlas|world map/i.test(titleEl.textContent || '') && !panel.querySelector('.tl-map-crest')) {
+      const tag = document.createElement('span');
+      tag.className = 'tl-map-crest';
+      tag.textContent = ' ★ AUBBOOM ★';
+      tag.style.cssText = 'margin-left:8px;font-size:11px;color:#ffd369;letter-spacing:.16em;font-weight:800';
+      titleEl.appendChild(tag);
+    }
+  }
+
+  // ---------------- 4. Aubboom Plaza & Aubboom Wishing Fountain ----------------
+  let fountain = null; // { x, y, name }
+  let blessingUntil = 0;
+  let lastBlessDay = '';
+  const fountainSparks = [];
+
+  try {
+    const b = JSON.parse(localStorage.getItem(LS_BLESS) || 'null');
+    if (b) { blessingUntil = Number(b.until) || 0; lastBlessDay = b.day || ''; }
+  } catch (_) {}
+  function saveBlessing() {
+    try { localStorage.setItem(LS_BLESS, JSON.stringify({ until: blessingUntil, day: lastBlessDay })); } catch (_) {}
+  }
+  function hasBlessing() { return Date.now() < blessingUntil; }
+
+  function boxOf(o) {
+    return { x: Math.floor(o.x || 0), y: Math.floor(o.y || 0), w: Math.max(1, Math.ceil(o.w || 1)), d: Math.max(1, Math.ceil(o.d || 1)) };
+  }
+  function boxesOverlap(a, b, gap) {
+    return a.x - gap < b.x + b.w && a.x + a.w + gap > b.x && a.y - gap < b.y + b.d && a.y + a.d + gap > b.y;
+  }
+  function ensureAubboomFountain() {
+    if (fountain) return true;
+    if (typeof W === 'undefined' || !W || !W.settlements || !W.settlements.length) return false;
+    const eden = W.settlements[0];
+    const obs = [];
+    if (W.buildings) for (const b of W.buildings) obs.push(boxOf(b));
+    if (W.totems) for (const t of W.totems) obs.push(boxOf(t));
+    if (window.TL_CLASSMASTER && typeof window.TL_CLASSMASTER.buildings === 'function') {
+      for (const b of window.TL_CLASSMASTER.buildings()) obs.push(boxOf(b));
+    }
+    if (window.TL_PZ && window.TL_PZ.getDuelRing) {
+      const dr = window.TL_PZ.getDuelRing();
+      if (dr) obs.push({ x: Math.floor(dr.x - 2), y: Math.floor(dr.y - 2), w: 5, d: 5 });
+    }
+    if (window.TL_EXPANSION && window.TL_EXPANSION.getLandmarks) {
+      const lm = window.TL_EXPANSION.getLandmarks();
+      if (lm.slayerMaster) obs.push(boxOf(lm.slayerMaster));
+      if (lm.riftPortal) obs.push(boxOf(lm.riftPortal));
+    }
+    const cx = Math.floor(eden.x) + 2, cy = Math.floor(eden.y) + 2;
+    for (let r = 0; r <= 24; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = cx + dx, y = cy + dy;
+          if (typeof inMap === 'function' && !inMap(x, y)) continue;
+          if (x < 3 || y < 3 || x >= W.w - 3 || y >= W.h - 3) continue;
+          const idx = IDX(x, y);
+          if (W.occ && W.occ[idx]) continue;
+          if (typeof WALKABLE !== 'undefined' && !WALKABLE.has(W.biome[idx])) continue;
+          if (obs.some(o => boxesOverlap({ x, y, w: 1, d: 1 }, o, 3))) continue;
+          if (Math.hypot(x - 45, y - 54) < 4.5) continue;
+          fountain = { x, y, w: 1, d: 1, name: 'Aubboom Wishing Fountain' };
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function claimAubboomBlessing() {
+    const today = new Date().toISOString().slice(0, 10);
+    if (lastBlessDay === today && hasBlessing()) {
+      const mins = Math.ceil((blessingUntil - Date.now()) / 60000);
+      if (typeof toast === 'function') toast('✨ Aubboom Blessing already active! (' + mins + ' min remaining: +15% XP & +15% Loot Luck)', 'astral');
+      return false;
+    }
+    lastBlessDay = today;
+    blessingUntil = Date.now() + 30 * 60 * 1000;
+    saveBlessing();
+    for (let i = 0; i < 18; i++) {
+      const ang = (i / 18) * Math.PI * 2;
+      fountainSparks.push({ x: fountain ? fountain.x + 0.5 : P.x, y: fountain ? fountain.y + 0.5 : P.y, vx: Math.cos(ang) * 1.8, vy: Math.sin(ang) * 1.8, born: performance.now() });
+    }
+    if (typeof floatText === 'function' && P) floatText(P.x, P.y - 0.7, '✨ AUBBOOM BLESSING (+15% XP & LUCK!)', '#ffd369');
+    if (typeof toast === 'function') toast('✨ Aubboom Wishing Fountain blessed you! +15% XP & +15% Loot Luck for 30 minutes!', 'good');
+    try { if (window.TL_AUDIO && window.TL_AUDIO.play) window.TL_AUDIO.play('rare_loot'); } catch (_) {}
+    return true;
+  }
+
+  const fountainPrompt = document.createElement('button');
+  fountainPrompt.type = 'button';
+  fountainPrompt.id = 'tlFountainPrompt';
+  fountainPrompt.textContent = '✨ Make a Wish at Aubboom Fountain';
+  fountainPrompt.addEventListener('click', claimAubboomBlessing);
+  document.body.appendChild(fountainPrompt);
+
+  // ---------------- 5. Aubboom Starlight Aura (Cosmetic Totem Option + Orbiting Sparkles) ----------------
+  let starlightAura = false;
+  try { starlightAura = localStorage.getItem(LS_AURA) === '1'; } catch (_) {}
+  function setStarlightAura(on) {
+    starlightAura = !!on;
+    try { localStorage.setItem(LS_AURA, starlightAura ? '1' : '0'); } catch (_) {}
+  }
+
+  function injectCosmeticAuraToggle() {
+    const cosCard = document.getElementById('tlCosCard');
+    if (!cosCard || cosCard.querySelector('#tlAubboomAuraRow')) return;
+    const opEl = cosCard.querySelector('#tlCosOpacity');
+    const host = opEl ? opEl.closest('div') : cosCard.querySelector('.cos-body, .cos-right');
+    if (!host || !host.parentElement) return;
+    const row = document.createElement('label');
+    row.id = 'tlAubboomAuraRow';
+    row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 10px;border-radius:8px;border:1px solid rgba(255,211,105,.45);background:linear-gradient(90deg,rgba(62,40,92,.45),rgba(78,56,18,.45));color:#ffe9a8;font:700 12px Inter,system-ui,sans-serif;cursor:pointer';
+    row.innerHTML = '<span>✨ Aubboom Starlight Aura <small style="opacity:.75;font-weight:500">(Golden/Violet orbiting sparkles)</small></span><input type="checkbox" id="tlAubboomAuraChk"' + (starlightAura ? ' checked' : '') + '>';
+    row.querySelector('#tlAubboomAuraChk').addEventListener('change', (e) => {
+      setStarlightAura(e.target.checked);
+      if (typeof toast === 'function') toast(starlightAura ? '✨ Aubboom Starlight Aura enabled!' : 'Aubboom Starlight Aura disabled.', 'astral');
+    });
+    host.parentElement.insertBefore(row, host.nextSibling);
+  }
+
+  // ---------------- Canvas Overlay: Aubboom Fountain, Plaza Label & Starlight Aura ----------------
+  const prevExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, projectFn, scaleFn) {
+    if (typeof prevExtra === 'function') prevExtra(c, projectFn, scaleFn);
+    try {
+      if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+      const sc = typeof scaleFn === 'function' ? scaleFn() : (Number(window.TL_ZOOM) || 1);
+      const t = performance.now() / 1000;
+
+      // 1. Aubboom Starlight Aura around player
+      if (starlightAura) {
+        const pp = projectFn(P.x, P.y, 0);
+        c.save();
+        for (let i = 0; i < 6; i++) {
+          const ang = t * 2.2 + (i / 6) * Math.PI * 2;
+          const ox = Math.cos(ang) * 20 * sc;
+          const oy = Math.sin(ang) * 11 * sc - 12 * sc + Math.sin(t * 4 + i) * 3 * sc;
+          c.fillStyle = (i % 2 === 0) ? '#ffd369' : '#d699ff';
+          c.beginPath();
+          c.arc(pp[0] + ox, pp[1] + oy, (2.2 + Math.sin(t * 5 + i) * 0.8) * sc, 0, Math.PI * 2);
+          c.fill();
+        }
+        c.restore();
+      }
+
+      // 2. Aubboom Plaza & Wishing Fountain
+      if (!(window.TL_ZONES && window.TL_ZONES.active) && fountain && Math.hypot(fountain.x - P.x, fountain.y - P.y) <= 22) {
+        const fp = projectFn(fountain.x + 0.5, fountain.y + 0.5, 0);
+        const pulse = 1 + Math.sin(t * 3.2) * 0.08;
+        c.save();
+        const gr = c.createRadialGradient(fp[0], fp[1] - 8 * sc, 2, fp[0], fp[1] - 8 * sc, 24 * sc * pulse);
+        gr.addColorStop(0, 'rgba(255, 240, 175, 0.92)');
+        gr.addColorStop(0.5, 'rgba(186, 128, 255, 0.45)');
+        gr.addColorStop(1, 'rgba(255, 211, 105, 0)');
+        c.fillStyle = gr;
+        c.beginPath(); c.ellipse(fp[0], fp[1] - 4 * sc, 20 * sc * pulse, 13 * sc * pulse, 0, 0, Math.PI * 2); c.fill();
+        c.strokeStyle = '#ffd369'; c.lineWidth = 2 * sc;
+        c.beginPath(); c.ellipse(fp[0], fp[1], 14 * sc, 8 * sc, 0, 0, Math.PI * 2); c.stroke();
+        c.font = Math.round(16 * sc) + 'px serif'; c.textAlign = 'center';
+        c.fillText('⛲', fp[0], fp[1] - 4 * sc);
+        c.font = '800 ' + Math.max(9, Math.round(10 * sc)) + 'px Inter, system-ui, sans-serif';
+        c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.88)';
+        c.strokeText('✨ Aubboom Wishing Fountain', fp[0], fp[1] - 26 * sc);
+        c.fillStyle = '#ffe9a8';
+        c.fillText('✨ Aubboom Wishing Fountain', fp[0], fp[1] - 26 * sc);
+        c.font = '700 ' + Math.max(8, Math.round(9 * sc)) + 'px Inter, system-ui, sans-serif';
+        c.strokeText('★ Aubboom Plaza ★', fp[0], fp[1] + 18 * sc);
+        c.fillStyle = '#e5c3ff';
+        c.fillText('★ Aubboom Plaza ★', fp[0], fp[1] + 18 * sc);
+        c.restore();
+      }
+
+      // 3. Fountain burst sparkles
+      const nowMs = performance.now();
+      for (let i = fountainSparks.length - 1; i >= 0; i--) {
+        const sp = fountainSparks[i];
+        const age = (nowMs - sp.born) / 900;
+        if (age >= 1) { fountainSparks.splice(i, 1); continue; }
+        const p = projectFn(sp.x + sp.vx * age, sp.y + sp.vy * age, 0);
+        c.save();
+        c.globalAlpha = 1 - age;
+        c.fillStyle = (i % 2 === 0) ? '#ffd369' : '#d699ff';
+        c.beginPath(); c.arc(p[0], p[1] - age * 28 * sc, 3 * sc, 0, Math.PI * 2); c.fill();
+        c.restore();
+      }
+    } catch (_) {}
+  };
+
+  setInterval(() => {
+    injectTitleScreenUI();
+    injectMusicSettings();
+    injectWorldMapCrest();
+    injectCosmeticAuraToggle();
+    ensureAubboomFountain();
+    try {
+      const running = typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P && !(window.TL_ZONES && window.TL_ZONES.active);
+      if (running && fountain && Math.hypot(P.x - (fountain.x + 0.5), P.y - (fountain.y + 0.5)) <= 4.2) {
+        fountainPrompt.classList.add('show');
+      } else {
+        fountainPrompt.classList.remove('show');
+      }
+    } catch (_) {}
+  }, 400);
+
+  window.TL_AUBBOOM = {
+    TRACKS,
+    startMusic,
+    stopMusic,
+    nextTrack,
+    getMusicConfig: () => Object.assign({}, musicCfg),
+    openRulesModal,
+    closeRulesModal,
+    checkReservedName,
+    normalizeName,
+    RESERVED_NAMES: Array.from(RESERVED_NAMES),
+    getFountain: () => fountain,
+    claimAubboomBlessing,
+    hasBlessing,
+    setStarlightAura,
+    hasStarlightAura: () => starlightAura
+  };
+})();
+
+</script>
 <!-- TL_RPG_MODULES_END -->
 </body>
 <!-- tonyjuice420 -->
 </html>
+
+<!--
+  ============================================================
+  Owner: TonyJuice420 "A.V"
+  Co-Owner: Aubboom "A.V"
+  ============================================================
+-->
