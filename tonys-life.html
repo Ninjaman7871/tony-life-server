@@ -6742,6 +6742,10 @@ setInterval(() => {
 
 
 
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -27849,6 +27853,500 @@ setInterval(() => {
   window.addEventListener('resize', () => { for (const w of WIDGETS) applyWidget(w.id); });
 
   window.TL_HUD_WIDGETS = { state: () => JSON.parse(JSON.stringify(st)), setShown, resetAll, widgets: WIDGETS.map(w => w.id) };
+})();
+
+</script>
+<script>
+/* mod31-auto-attack-pro.js — tony juice 420 — Auto-Attack Pro: Follow Creatures, Distance Auto-Attack + Range Slider (2–10 tiles), 🔔 Alarm (Low HP / PvP / Boss) */
+(() => {
+  'use strict';
+  if (window.TL_AUTO_PRO) return;
+
+  const LS_KEY = 'tl_auto_pro_v1';
+  const cfg = { follow: true, distance: false, range: 4, alarm: false };
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+    if (raw && typeof raw === 'object') {
+      if (typeof raw.follow === 'boolean') cfg.follow = raw.follow;
+      if (typeof raw.distance === 'boolean') cfg.distance = raw.distance;
+      if (typeof raw.alarm === 'boolean') cfg.alarm = raw.alarm;
+      if (isFinite(raw.range)) cfg.range = Math.max(2, Math.min(10, Math.round(raw.range)));
+      if (cfg.distance) cfg.follow = false;
+    }
+  } catch (_) {}
+  function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(cfg)); } catch (_) {} }
+
+  const stats = { rangedShots: 0, kites: 0, approaches: 0, alarms: [], lastAlarmAt: 0, blockedWalks: 0 };
+  let internalMove = false;
+  let manualUntil = 0;
+  let lastRangedAt = 0;
+  let lastAlarmCheck = 0;
+  let lastAlarmChime = 0;
+  let kiteDir = null;
+
+  const G = () => (typeof P !== 'undefined' && P) ? P : null;
+  const running = () => (typeof S !== 'undefined' && S && S.running && G() && !(P.jailed > 0));
+  const D = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+  const walkable = (x, y) => { try { return typeof canWalk === 'function' ? canWalk(x, y) : true; } catch (_) { return true; } };
+  function toastMsg(m, k) { try { if (typeof toast === 'function') toast(m, k); else if (typeof window.toast === 'function') window.toast(m, k); } catch (_) {} }
+
+  function autoState() { return (window.TL_AUTO && window.TL_AUTO.state) ? window.TL_AUTO.state : null; }
+  function autoActive() { const s = autoState(); return !!(s && s.on && (s.monsters || s.players)); }
+
+  // ---------------- Target resolution ----------------
+  function findPlayerByName(name) {
+    if (!name) return null;
+    try {
+      const o = (S.others || []).find(p => p && p.name === name);
+      if (o) return { kind: 'player', ref: o, name: o.name };
+    } catch (_) {}
+    try {
+      if (window.TL_PVP && window.TL_PVP.getAiPlayers) {
+        const a = window.TL_PVP.getAiPlayers().find(p => p && p.name === name && p.hp > 0);
+        if (a) return { kind: 'player', ref: a, name: a.name };
+      }
+    } catch (_) {}
+    return null;
+  }
+  function nearestPlayer(maxD) {
+    let best = null, bd = maxD;
+    try { for (const o of (S.others || [])) { if (!o) continue; const d = D(P.x, P.y, o.x, o.y); if (d < bd) { bd = d; best = { kind: 'player', ref: o, name: o.name }; } } } catch (_) {}
+    try {
+      if (window.TL_PVP && window.TL_PVP.getAiPlayers) for (const a of window.TL_PVP.getAiPlayers()) {
+        if (!a || a.hp <= 0) continue; const d = D(P.x, P.y, a.x, a.y); if (d < bd) { bd = d; best = { kind: 'player', ref: a, name: a.name }; }
+      }
+    } catch (_) {}
+    return best;
+  }
+  function nearestMob(maxD) {
+    let best = null, bd = maxD;
+    try {
+      if (typeof W !== 'undefined' && W && Array.isArray(W.mobs)) for (const m of W.mobs) {
+        if (!m || m.hp <= 0) continue;
+        const d = D(P.x, P.y, m.x, m.y); if (d < bd) { bd = d; best = m; }
+      }
+    } catch (_) {}
+    return best ? { kind: 'mob', ref: best } : null;
+  }
+  function currentTarget() {
+    const s = autoState(); if (!s) return null;
+    if (s.players && P.foe) { const p = findPlayerByName(P.foe); if (p && D(P.x, P.y, p.ref.x, p.ref.y) < 16) return p; }
+    if (s.monsters && P.target && P.target.hp > 0 && D(P.x, P.y, P.target.x, P.target.y) < 16) return { kind: 'mob', ref: P.target };
+    if (s.players) { const p = nearestPlayer(16); if (p) return p; }
+    if (s.monsters) return nearestMob(16);
+    return null;
+  }
+
+  // ---------------- Movement helpers ----------------
+  function pzBlocked(x, y) {
+    try {
+      const pz = window.TL_PZ;
+      if (pz && pz.isPzLocked && pz.isPzLocked() && pz.isInPZ && pz.isInPZ(x, y) && !pz.isInPZ(P.x, P.y)) return true;
+    } catch (_) {}
+    return false;
+  }
+  function clearPath() { P.tx = null; P.ty = null; P.path = null; }
+  function moveTo(x, y) {
+    if (typeof window.walkTo !== 'function') return;
+    internalMove = true;
+    try { window.walkTo(P, x, y); } finally { internalMove = false; }
+  }
+  function pathGoesToTarget(tw) {
+    const t = tw.ref || tw;
+    if (P.tx == null && !P.path) return false;
+    let ex = P.tx, ey = P.ty;
+    if (P.path && P.path.length) { ex = P.path[P.path.length - 1][0]; ey = P.path[P.path.length - 1][1]; }
+    if (ex == null || ey == null) return false;
+    return D(ex, ey, t.x, t.y) < 2.2;
+  }
+  function kiteAway(tw) {
+    const t = tw.ref || tw;
+    const dx = P.x - t.x, dy = P.y - t.y;
+    let base = Math.atan2(dy, dx);
+    if (Math.hypot(dx, dy) < 0.05) base = Math.random() * Math.PI * 2;
+    const angles = [0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8, Math.PI];
+    // keep previous kite direction if still valid (smoother)
+    for (const a of angles) {
+      const ang = base + a;
+      for (const step of [1.6, 1.0]) {
+        const nx = P.x + Math.cos(ang) * step, ny = P.y + Math.sin(ang) * step;
+        if (!walkable(nx, ny)) continue;
+        if (pzBlocked(nx, ny)) continue;
+        if (D(nx, ny, t.x, t.y) <= D(P.x, P.y, t.x, t.y) + 0.2) continue;
+        kiteDir = ang;
+        moveTo(nx, ny);
+        stats.kites++;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Wrap global walkTo so the base chase logic doesn't drag us into melee while Distance mode holds range,
+  // and so Follow OFF doesn't chase targets.
+  function wrapWalkTo() {
+    if (typeof window.walkTo !== 'function' || window.walkTo.__tlAutoPro) return;
+    const orig = window.walkTo;
+    const wrapped = function (e, x, y, cb) {
+      try {
+        const p = G();
+        if (p && e === p && !internalMove && autoActive() && running()) {
+          const t = currentTarget();
+          if (t && D(x, y, t.ref.x, t.ref.y) < 1.8) {
+            const d = D(p.x, p.y, t.ref.x, t.ref.y);
+            if (cfg.distance) {
+              if (d <= cfg.range + 0.6) { stats.blockedWalks++; return; } // hold / kite handled by controller
+            } else if (!cfg.follow) {
+              stats.blockedWalks++; return;
+            }
+          }
+        }
+      } catch (_) {}
+      return orig.apply(this, arguments);
+    };
+    wrapped.__tlAutoPro = true;
+    window.walkTo = wrapped;
+  }
+
+  // Detect manual ground taps / keyboard movement → pause auto-movement briefly
+  window.addEventListener('keydown', e => {
+    const k = (e.key || '').toLowerCase();
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) manualUntil = Date.now() + 900;
+  }, true);
+  function hookManualTap() {
+    const cv = document.querySelector('canvas');
+    if (!cv || cv.__tlAutoProTap) return;
+    cv.__tlAutoProTap = true;
+    const mark = () => { manualUntil = Date.now() + 1200; };
+    cv.addEventListener('pointerdown', mark, true);
+  }
+
+  // ---------------- Ranged distance attack ----------------
+  function weaponClass() {
+    try { if (window.TL_VFX && window.TL_VFX.classifyWeapon && P.equip) return window.TL_VFX.classifyWeapon(P.equip.weapon) || ''; } catch (_) {}
+    return '';
+  }
+  function projectileFx(tx, ty) {
+    try {
+      const v = window.TL_VFX; if (!v) return;
+      const cls = weaponClass();
+      if (cls === 'magic' && v.spawnSpell) v.spawnSpell(P.x, P.y, tx, ty, 'arcane', {});
+      else if (v.spawnArrow) v.spawnArrow(P.x, P.y, tx, ty, { bolt: cls !== 'bow', color: cls === 'bow' ? '#e8dcc0' : '#9fd8ff' });
+      else if (v.spawnSpell) v.spawnSpell(P.x, P.y, tx, ty, 'arcane', {});
+      if (v.playSfx) v.playSfx(cls === 'magic' ? 'spell' : 'bow');
+    } catch (_) {}
+  }
+  function attackPower() {
+    let atk = 6;
+    try { if (typeof itemStats === 'function') atk = itemStats().atk || atk; } catch (_) {}
+    return atk;
+  }
+  function rangedAttack(t) {
+    const now = Date.now();
+    if (now - lastRangedAt < 950) return;
+    lastRangedAt = now;
+    stats.rangedShots++;
+    projectileFx(t.ref.x, t.ref.y);
+    if (t.kind === 'mob') {
+      if (typeof window.attackMob === 'function') window.attackMob(t.ref);
+    } else {
+      try {
+        if (window.TL_PZ && window.TL_PZ.isInPZ && window.TL_PZ.isInPZ(P.x, P.y)) return;
+        if (window.TL_PVP && window.TL_PVP.attackPvpTarget) {
+          const dmg = Math.max(5, Math.round(attackPower() * (0.9 + Math.random() * 0.25)));
+          window.TL_PVP.attackPvpTarget(t.name, dmg, '🏹');
+        }
+      } catch (_) {}
+    }
+  }
+
+  // ---------------- Movement / combat controller ----------------
+  function controller() {
+    try {
+      wrapWalkTo(); hookManualTap();
+      if (!running() || !autoActive()) return;
+      const t = currentTarget();
+      if (!t) return;
+      const manual = Date.now() < manualUntil;
+      const d = D(P.x, P.y, t.ref.x, t.ref.y);
+      const reach = (t.kind === 'player') ? (P.reach || 1.8) + 0.5 : (P.reach || 1.7);
+
+      if (cfg.distance) {
+        const R = cfg.range;
+        if (t.kind === 'mob' && P.target !== t.ref) P.target = t.ref;
+        if (t.kind === 'player' && P.foe !== t.name) P.foe = t.name;
+        if (!manual) {
+          if (d < R - 0.6) {
+            // too close → kite away (unless already moving away)
+            const movingAway = (P.tx != null || P.path) && !pathGoesToTarget(t);
+            if (!movingAway) kiteAway(t);
+          } else if (d > R + 0.6) {
+            if (P.tx == null && !P.path) { moveTo(t.ref.x, t.ref.y); stats.approaches++; }
+          } else {
+            // within band → hold position; cancel any chase path toward the target
+            if (pathGoesToTarget(t)) clearPath();
+          }
+        }
+        if (d <= R + 0.6 && d > reach) rangedAttack(t);
+        else if (d <= R + 0.6 && t.kind === 'player' && d > reach) rangedAttack(t);
+      } else if (cfg.follow) {
+        if (!manual && d > reach && P.tx == null && !P.path) moveTo(t.ref.x, t.ref.y);
+      } else {
+        // neither stance: stand ground — cancel chase paths toward the target
+        if (!manual && pathGoesToTarget(t)) clearPath();
+      }
+    } catch (e) { if (!window.__tlAutoProErr) window.__tlAutoProErr = String(e && e.stack || e); }
+  }
+  setInterval(controller, 110);
+
+  // ---------------- Alarm ----------------
+  let actx = null;
+  function chime() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
+      if (!actx) actx = new AC();
+      if (actx.state === 'suspended') actx.resume();
+      const t0 = actx.currentTime;
+      const vol = (window.opt && isFinite(window.opt.vol)) ? Math.max(0.2, Math.min(1.5, window.opt.vol)) : 1;
+      [[880, 0], [587.33, 0.2], [880, 0.4]].forEach(([f, off], i) => {
+        const o = actx.createOscillator(), g = actx.createGain();
+        o.type = 'square'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t0 + off);
+        g.gain.exponentialRampToValueAtTime(0.18 * vol, t0 + off + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + off + 0.18);
+        o.connect(g); g.connect(actx.destination);
+        o.start(t0 + off); o.stop(t0 + off + 0.2);
+      });
+      return true;
+    } catch (_) { return false; }
+  }
+  function alarmToast(msg) {
+    let el = document.getElementById('tlAutoAlarmToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'tlAutoAlarmToast';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+    clearTimeout(el.__t); el.__t = setTimeout(() => el.classList.remove('show'), 3200);
+  }
+  function fireAlarm(kind, msg) {
+    lastAlarmChime = Date.now();
+    stats.alarms.push({ kind, at: lastAlarmChime });
+    chime();
+    alarmToast(msg);
+  }
+  function isBoss(m) {
+    if (!m) return false;
+    if (m.isWorldBoss || m.isRiftGuardian || m.boss || m.raid) return true;
+    try { const def = (typeof MOBS !== 'undefined') ? MOBS[m.kind] : null; if (def && (def.worldBoss || def.boss)) return true; } catch (_) {}
+    const nm = String(m.name || m.kind || '');
+    return /boss|guardian|champion/i.test(nm);
+  }
+  function checkAlarm() {
+    try {
+      if (!cfg.alarm || !autoActive() || !running()) return;
+      if (Date.now() - lastAlarmChime < 4000) return;
+      if (P.maxhp > 0 && P.hp / P.maxhp < 0.30 && P.hp > 0) { fireAlarm('lowhp', '🔔 ALARM: Low Health!'); return; }
+      let inPz = false;
+      try { inPz = !!(window.TL_PZ && window.TL_PZ.isInPZ && window.TL_PZ.isInPZ(P.x, P.y)); } catch (_) {}
+      if (!inPz && nearestPlayer(9)) { fireAlarm('pvp', '🔔 ALARM: Player nearby!'); return; }
+      try {
+        if (typeof W !== 'undefined' && W && Array.isArray(W.mobs) && W.mobs.some(m => m && m.hp > 0 && isBoss(m) && D(P.x, P.y, m.x, m.y) <= 12)) {
+          fireAlarm('boss', '🔔 ALARM: Boss spotted nearby!'); return;
+        }
+      } catch (_) {}
+    } catch (e) { if (!window.__tlAutoProErr) window.__tlAutoProErr = String(e && e.stack || e); }
+  }
+  setInterval(checkAlarm, 500);
+
+  // ---------------- UI ----------------
+  const css = document.createElement('style');
+  css.id = 'tlAutoProCss';
+  css.textContent = [
+    '#autoAtkPop.tl-ap-ready{width:min(330px,94vw);max-height:calc(100vh - 210px);overflow-y:auto;overflow-x:hidden;padding:10px 12px 10px!important;box-sizing:border-box}',
+    '#autoAtkPop .tl-ap-sec{margin-top:8px;padding-top:7px;border-top:1px solid rgba(201,162,74,.28)}',
+    '#autoAtkPop .tl-ap-title{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#d7b45b;margin-bottom:5px}',
+    '#autoAtkPop .tl-ap-pills{display:flex;gap:6px}',
+    '#autoAtkPop .tl-ap-pill{flex:1;min-height:38px;padding:5px 6px;border-radius:9px;border:1.5px solid rgba(201,162,74,.4);background:rgba(255,255,255,.05);color:#f0e8d6;font:700 12px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}',
+    '#autoAtkPop .tl-ap-pill.on{border-color:#4ee87a;background:rgba(30,90,48,.55);color:#a6ffbe;box-shadow:0 0 10px rgba(78,232,122,.35)}',
+    '#autoAtkPop .tl-ap-pill.dist.on{border-color:#6cc4ff;background:rgba(28,64,110,.6);color:#bfe4ff;box-shadow:0 0 10px rgba(108,196,255,.35)}',
+    '#autoAtkPop .tl-ap-slider{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px}',
+    '#autoAtkPop .tl-ap-slider input[type=range]{flex:1;min-width:90px;accent-color:#6cc4ff;height:26px}',
+    '#autoAtkPop .tl-ap-val{min-width:52px;text-align:right;font-weight:800;color:#bfe4ff}',
+    '#autoAtkPop .tl-ap-alarmrow{display:flex;align-items:center;justify-content:space-between;gap:6px}',
+    '#autoAtkPop .tl-ap-test{background:none;border:none;color:#ffd868;font-size:11.5px;text-decoration:underline;cursor:pointer;padding:4px}',
+    '#autoAtkPop .tl-ap-hint{font-size:10.5px;opacity:.72;margin-top:3px;line-height:1.3}',
+    '#autoAtkPop .tl-ap-closebar{margin-top:9px}',
+    '#autoAtkPop .tl-ap-closebar button{width:100%;min-height:38px;border-radius:9px;border:1.5px solid #d7b45b;background:linear-gradient(180deg,#3a2f17,#221b0d);color:#ffe9a8;font:800 13px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#actionbar #abAuto{position:relative}',
+    '#abAutoGear{position:absolute;top:-7px;left:-6px;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;line-height:1;background:#1b2233;border:1px solid #d7b45b;color:#ffe9a8;cursor:pointer;z-index:3;box-shadow:0 2px 6px rgba(0,0,0,.6);padding:0}',
+    '#tlAutoAlarmToast{position:fixed;top:calc(64px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:10060;display:none;padding:9px 16px;border-radius:12px;font:800 14px Inter,system-ui,sans-serif;color:#fff4d0;background:linear-gradient(180deg,rgba(150,24,24,.96),rgba(90,12,12,.96));border:2px solid #ffd868;box-shadow:0 8px 26px rgba(0,0,0,.6);pointer-events:none;white-space:nowrap}',
+    '#tlAutoAlarmToast.show{display:block;animation:tlAlarmFlash .45s ease-in-out infinite alternate}',
+    '@keyframes tlAlarmFlash{from{background:linear-gradient(180deg,rgba(170,26,26,.97),rgba(100,12,12,.97));border-color:#ffd868}to{background:linear-gradient(180deg,rgba(120,70,10,.97),rgba(80,40,6,.97));border-color:#ff5a4a}}',
+    '#tlAutoProSettings{margin:6px 0 10px;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.25);border-radius:8px;font-size:13px}',
+    '#tlAutoProSettings .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+    '#tlAutoProSettings input[type=range]{flex:1;min-width:120px;accent-color:#6cc4ff}',
+    '#tlAutoProSettings label.ck{display:flex!important;justify-content:flex-start!important;align-items:center;gap:8px;margin-top:5px;cursor:pointer;width:auto!important;text-align:left}',
+    '#tlAutoProSettings label.ck input[type=checkbox]{margin:0!important;flex:0 0 auto;width:17px;height:17px;accent-color:#4ee87a}',
+    '#tlAutoProSettings label.ck span{flex:0 1 auto;text-align:left}',
+    '@media (max-width:640px){#autoAtkPop.tl-ap-ready{max-height:calc(100vh - 200px)}#autoAtkPop label{padding:4px 0!important}}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  function pop() { return document.getElementById('autoAtkPop'); }
+  function isOpen() { const p = pop(); return !!p && getComputedStyle(p).display !== 'none'; }
+  function openPop() { const p = pop(); if (!p) return; p.style.display = 'block'; syncUI(); placePop(); }
+  function closePop() { const p = pop(); if (p) p.style.display = 'none'; }
+
+  function placePop() {
+    const p = pop(); if (!p || !isOpen()) return;
+    const sb = document.getElementById('tlSkillItemBar');
+    let bottomPx = 0;
+    const ab = document.getElementById('actionbar');
+    if (ab) { const r = ab.getBoundingClientRect(); bottomPx = window.innerHeight - r.top + 8; }
+    if (sb && sb.getClientRects().length) {
+      const r = sb.getBoundingClientRect();
+      if (r.height > 0) bottomPx = Math.max(bottomPx, window.innerHeight - r.top + 8);
+    }
+    if (bottomPx > 0) { p.style.setProperty('bottom', Math.round(bottomPx) + 'px', 'important'); p.style.setProperty('top', 'auto', 'important'); }
+    p.style.setProperty('z-index', '10020', 'important');
+  }
+
+  function buildPanel() {
+    const p = pop(); if (!p || p.dataset.tlApReady === '1') return;
+    p.dataset.tlApReady = '1';
+    p.classList.add('tl-ap-ready');
+    const sec = document.createElement('div');
+    sec.id = 'tlAutoProSection';
+    sec.innerHTML =
+      '<div class="tl-ap-sec"><div class="tl-ap-title">Combat Movement</div>' +
+        '<div class="tl-ap-pills">' +
+          '<button type="button" class="tl-ap-pill" id="apFollow" aria-pressed="false">🏃 Follow Creatures</button>' +
+          '<button type="button" class="tl-ap-pill dist" id="apDistance" aria-pressed="false">🏹 Distance Auto-Attack</button>' +
+        '</div>' +
+        '<div class="tl-ap-hint" id="apStanceHint"></div>' +
+      '</div>' +
+      '<div class="tl-ap-sec"><div class="tl-ap-title">Distance Auto-Attack Range</div>' +
+        '<div class="tl-ap-slider"><span>🏹 Range</span><input type="range" id="apRange" min="2" max="10" step="1" value="' + cfg.range + '" aria-label="Distance Auto-Attack Range"><span class="tl-ap-val" id="apRangeVal">' + cfg.range + ' tiles</span></div>' +
+      '</div>' +
+      '<div class="tl-ap-sec"><div class="tl-ap-alarmrow">' +
+        '<label><input type="checkbox" id="apAlarm"> <span>🔔 Alarm (Low HP / PvP / Boss)</span></label>' +
+        '<button type="button" class="tl-ap-test" id="apTestAlarm">Test Alarm</button>' +
+      '</div></div>';
+    const toggleRow = p.querySelector('#aaToggle');
+    if (toggleRow && toggleRow.parentElement) toggleRow.parentElement.insertAdjacentElement('afterend', sec);
+    else p.appendChild(sec);
+
+    sec.querySelector('#apFollow').addEventListener('click', () => {
+      cfg.follow = !cfg.follow;
+      if (cfg.follow) cfg.distance = false;
+      save(); syncUI();
+    });
+    sec.querySelector('#apDistance').addEventListener('click', () => {
+      cfg.distance = !cfg.distance;
+      if (cfg.distance) cfg.follow = false;
+      save(); syncUI();
+    });
+    sec.querySelector('#apRange').addEventListener('input', e => setRange(e.target.value));
+    sec.querySelector('#apAlarm').addEventListener('change', e => { cfg.alarm = !!e.target.checked; save(); syncUI(); });
+    sec.querySelector('#apTestAlarm').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); chime(); alarmToast('🔔 ALARM: Test — alarm sound OK!'); stats.alarms.push({ kind: 'test', at: Date.now() }); });
+  }
+
+  function setRange(v) {
+    cfg.range = Math.max(2, Math.min(10, Math.round(+v || 4)));
+    save(); syncUI();
+  }
+
+  function syncUI() {
+    const p = pop(); if (!p) return;
+    const f = p.querySelector('#apFollow'), d = p.querySelector('#apDistance');
+    if (f) { f.classList.toggle('on', cfg.follow); f.setAttribute('aria-pressed', String(cfg.follow)); }
+    if (d) { d.classList.toggle('on', cfg.distance); d.setAttribute('aria-pressed', String(cfg.distance)); }
+    const hint = p.querySelector('#apStanceHint');
+    if (hint) hint.textContent = cfg.distance
+      ? ('Keeps about ' + cfg.range + ' tiles from the target, kites away if it closes in, and fires ranged shots.')
+      : (cfg.follow ? 'Chases the target to stay within attack range.' : 'Stands ground: attacks only targets already in range.');
+    p.querySelectorAll('#apRange').forEach(r => { if (+r.value !== cfg.range) r.value = cfg.range; });
+    const rv = p.querySelector('#apRangeVal'); if (rv) rv.textContent = cfg.range + ' tiles';
+    const al = p.querySelector('#apAlarm'); if (al && al.checked !== cfg.alarm) al.checked = cfg.alarm;
+    document.querySelectorAll('.tl-ap-set-range').forEach(r => { if (+r.value !== cfg.range) r.value = cfg.range; });
+    document.querySelectorAll('.tl-ap-set-val').forEach(v => { v.textContent = cfg.range + ' tiles'; });
+    document.querySelectorAll('.tl-ap-set-alarm').forEach(c => { if (c.checked !== cfg.alarm) c.checked = cfg.alarm; });
+    document.querySelectorAll('.tl-ap-set-follow').forEach(c => { if (c.checked !== cfg.follow) c.checked = cfg.follow; });
+    document.querySelectorAll('.tl-ap-set-dist').forEach(c => { if (c.checked !== cfg.distance) c.checked = cfg.distance; });
+  }
+
+  // ⚙ on the Auto button + long-press opens the options
+  let suppressClickUntil = 0;
+  function ensureGear() {
+    const b = document.getElementById('abAuto'); if (!b) return;
+    if (!b.querySelector('#abAutoGear')) {
+      const g = document.createElement('span');
+      g.id = 'abAutoGear';
+      g.setAttribute('role', 'button');
+      g.setAttribute('aria-label', 'Auto-Attack options');
+      g.title = 'Auto-Attack options (Follow / Distance / Alarm)';
+      g.textContent = '⚙';
+      g.addEventListener('pointerdown', e => e.stopPropagation());
+      g.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); if (isOpen()) closePop(); else openPop(); });
+      b.appendChild(g);
+    }
+    if (!b.__tlApLong) {
+      b.__tlApLong = true;
+      let timer = null;
+      b.addEventListener('pointerdown', () => { clearTimeout(timer); timer = setTimeout(() => { suppressClickUntil = Date.now() + 700; openPop(); }, 480); });
+      const cancel = () => clearTimeout(timer);
+      b.addEventListener('pointerup', cancel);
+      b.addEventListener('pointerleave', cancel);
+      b.addEventListener('pointercancel', cancel);
+      b.addEventListener('click', e => {
+        if (Date.now() < suppressClickUntil) { e.stopImmediatePropagation(); e.preventDefault(); suppressClickUntil = 0; openPop(); }
+      }, true);
+    }
+  }
+
+  // Settings mirror (Settings → Game)
+  function ensureSettings() {
+    const heads = [...document.querySelectorAll('h3')].filter(h => h.textContent.trim() === 'Settings');
+    for (const h3 of heads) {
+      const panel = h3.parentElement; if (!panel || panel.querySelector('#tlAutoProSettings')) continue;
+      const sec = document.createElement('div');
+      sec.id = 'tlAutoProSettings';
+      sec.innerHTML =
+        '<b style="color:#ffe9a8">⚔️ Auto-Attack — Distance &amp; Alarm</b>' +
+        '<div class="row" style="margin-top:5px"><span>🏹 Distance Auto-Attack Range: <b class="tl-ap-set-val">' + cfg.range + ' tiles</b></span><input type="range" class="tl-ap-set-range" min="2" max="10" step="1" value="' + cfg.range + '" aria-label="Distance Auto-Attack Range"></div>' +
+        '<label class="ck"><input type="checkbox" class="tl-ap-set-follow"> <span>🏃 Follow Creatures</span></label>' +
+        '<label class="ck"><input type="checkbox" class="tl-ap-set-dist"> <span>🏹 Distance Auto-Attack</span></label>' +
+        '<label class="ck"><input type="checkbox" class="tl-ap-set-alarm"> <span>🔔 Alarm (Low HP / PvP / Boss)</span></label>';
+      const gameH = [...panel.querySelectorAll('h4')].find(h => h.textContent.trim() === 'Game');
+      if (gameH) gameH.insertAdjacentElement('afterend', sec); else panel.appendChild(sec);
+      sec.querySelector('.tl-ap-set-range').addEventListener('input', e => setRange(e.target.value));
+      sec.querySelector('.tl-ap-set-follow').addEventListener('change', e => { cfg.follow = e.target.checked; if (cfg.follow) cfg.distance = false; save(); syncUI(); });
+      sec.querySelector('.tl-ap-set-dist').addEventListener('change', e => { cfg.distance = e.target.checked; if (cfg.distance) cfg.follow = false; save(); syncUI(); });
+      sec.querySelector('.tl-ap-set-alarm').addEventListener('change', e => { cfg.alarm = e.target.checked; save(); syncUI(); });
+    }
+    syncUI();
+  }
+
+  setInterval(() => {
+    try {
+      buildPanel(); ensureGear(); ensureSettings();
+      if (isOpen()) placePop();
+    } catch (e) { if (!window.__tlAutoProErr) window.__tlAutoProErr = String(e && e.stack || e); }
+  }, 400);
+
+  window.TL_AUTO_PRO = {
+    cfg,
+    stats,
+    open: openPop,
+    close: closePop,
+    setRange,
+    target: () => { const t = currentTarget(); return t ? { kind: t.kind, name: t.ref.name || t.ref.kind, x: t.ref.x, y: t.ref.y, d: G() ? D(P.x, P.y, t.ref.x, t.ref.y) : null } : null; },
+    testAlarm: () => { chime(); alarmToast('🔔 ALARM: Test — alarm sound OK!'); },
+    checkAlarm
+  };
 })();
 
 </script>
