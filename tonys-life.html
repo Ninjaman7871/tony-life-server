@@ -6765,6 +6765,15 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -10541,7 +10550,7 @@ setInterval(() => {
     '#tlWinResizeHandle{position:fixed;z-index:10031;display:none;width:22px;height:22px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 45%,#d7b45b 45%,#d7b45b 62%,transparent 62%,transparent 75%,#d7b45b 75%);border-radius:0 0 8px 0;touch-action:none}',
     '#tlMinDock{position:fixed;bottom:14px;right:14px;z-index:10040;display:none;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;background:linear-gradient(180deg,#1d263d,#111622);border:1.5px solid #d7b45b;color:#fff2cc;font-size:13px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.7);cursor:pointer}',
     'body.tl-win-min #game,body.tl-win-min #hud,body.tl-win-min #tlZoomCtrl,body.tl-win-min #tlHudMiniWrap,body.tl-win-min #tlTargetFrame,body.tl-win-min #tlQuickHealBtn,body.tl-win-min #tlWaypointHud{display:none!important}',
-    '#tlQuickHealBtn{position:fixed;bottom:calc(74px + env(safe-area-inset-bottom));right:14px;z-index:96;display:none;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;background:linear-gradient(180deg,#8f1d28,#591018);border:1.5px solid #ff7888;color:#fff;font-size:12px;font-weight:700;box-shadow:0 5px 16px rgba(0,0,0,.55);cursor:pointer;pointer-events:auto}',
+    '#tlQuickHealBtn{display:none!important;visibility:hidden!important;pointer-events:none!important;position:fixed;bottom:calc(74px + env(safe-area-inset-bottom));right:14px;z-index:96;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;background:linear-gradient(180deg,#8f1d28,#591018);border:1.5px solid #ff7888;color:#fff;font-size:12px;font-weight:700;box-shadow:0 5px 16px rgba(0,0,0,.55);cursor:pointer;pointer-events:auto}',
     '#tlQuickHealBtn:hover{filter:brightness(1.15)}',
     '#tlTargetFrame{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:94;display:none;min-width:210px;max-width:60vw;background:rgba(12,16,28,.92);border:1.5px solid rgba(201,162,74,.55);border-radius:10px;padding:6px 11px;color:#f3ebd8;box-shadow:0 6px 18px rgba(0,0,0,.55);pointer-events:none}',
     '#tlTargetFrame .tf-top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;font-weight:700}',
@@ -10681,6 +10690,10 @@ setInterval(() => {
   qhBtn.id = 'tlQuickHealBtn';
   qhBtn.type = 'button';
   qhBtn.title = 'Quick-Heal (Press Q)';
+  // GB-20: the floating Heal button moved onto the ⚡ Skills bar (mod24). Keep the element + [Q] hotkey, never render it.
+  qhBtn.style.setProperty('display', 'none', 'important');
+  qhBtn.setAttribute('aria-hidden', 'true');
+  qhBtn.tabIndex = -1;
   document.body.appendChild(qhBtn);
 
   function findBestHealItem() {
@@ -10741,10 +10754,9 @@ setInterval(() => {
       wpHud.style.display = 'none';
       return;
     }
-    // Quick-Heal pill
+    // Quick-Heal pill removed from screen (GB-20) — Heal [Q] now lives on the ⚡ Skills bar.
     const h = findBestHealItem();
-    qhBtn.style.display = 'inline-flex';
-    qhBtn.innerHTML = '❤️ Heal [Q] <span style="opacity:.85">(' + (h ? h.totalCount : 0) + ')</span>';
+    if (qhBtn.style.getPropertyValue('display') !== 'none') qhBtn.style.setProperty('display', 'none', 'important');
 
     // Target Info Frame
     let tgt = null;
@@ -10903,6 +10915,7 @@ setInterval(() => {
     getWindowMode: () => winMode,
     setWindowMode,
     doQuickHeal,
+    quickHealCount: () => { const h = findBestHealItem(); return h ? h.totalCount : 0; },
     getBestiary: () => bestiary,
     getAchievements: () => achState
   };
@@ -24375,6 +24388,16 @@ setInterval(() => {
     '#tlSkillItemBar.mode-items .sib-track{transform:translateX(-50%)}',
     '#tlSkillItemBar .sib-page{width:50%;display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding:4px 5px;box-sizing:border-box}',
     '#tlSkillItemBar .sib-page.items-page{grid-template-columns:repeat(5,1fr) 34px}',
+    '#tlSkillItemBar .sib-page.skills-page{display:flex;gap:4px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;touch-action:pan-x}',
+    '#tlSkillItemBar .sib-page.skills-page::-webkit-scrollbar{display:none}',
+    '#tlSkillItemBar .sib-page.skills-page .sib-btn{flex:1 1 0;min-width:46px}',
+    '@media (max-width:640px){#tlSkillItemBar .sib-page.skills-page{gap:3px;padding-left:3px;padding-right:3px}}',
+    '#tlSkillItemBar .sib-btn.sib-quickheal{border-color:rgba(95,224,138,.7);background:linear-gradient(180deg,rgba(28,84,48,.94),rgba(12,40,24,.96))}',
+    '#tlSkillItemBar .sib-btn.sib-quickheal .sib-nm{color:#b8ffd0}',
+    '#tlSkillItemBar .sib-btn.sib-quickheal .sib-key{color:#b8ffd0;opacity:1}',
+    '#tlSkillItemBar .sib-btn.sib-quickheal .sib-qty{color:#b8ffd0}',
+    '#tlSkillItemBar .sib-btn.sib-quickheal.empty{opacity:.62}',
+    '@media (max-width:640px){#tlSkillItemBar .sib-btn.sib-quickheal .sib-key{display:block}}',
     '#tlSkillItemBar .sib-btn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:46px;padding:3px 2px;border-radius:8px;border:1px solid rgba(215,180,91,.36);background:linear-gradient(180deg,rgba(36,42,60,.92),rgba(18,22,34,.95));color:#f4ebd4;cursor:pointer;overflow:hidden;touch-action:manipulation}',
     '#tlSkillItemBar .sib-btn:active{transform:scale(.95)}',
     '#tlSkillItemBar .sib-btn.on-cd{opacity:.75;border-color:rgba(160,160,175,.35)}',
@@ -24418,6 +24441,32 @@ setInterval(() => {
 
   // Build Skill Buttons
   const skillsEl = bar.querySelector('#tlSibSkills');
+
+  // GB-20: 💚 Heal [Q] — instant quick-heal (uses best potion/food in satchel), moved here from the floating Heal button.
+  function quickHealCount() {
+    try { if (window.TL_QOL && typeof window.TL_QOL.quickHealCount === 'function') return window.TL_QOL.quickHealCount(); } catch (_) {}
+    if (typeof P === 'undefined' || !P || !Array.isArray(P.inv) || typeof ITEMS === 'undefined') return 0;
+    let n = 0;
+    for (const s of P.inv) { const it = ITEMS[s.id]; if (it && it.t === 'consume' && it.use && it.use.hp > 0 && s.qty > 0) n += s.qty; }
+    return n;
+  }
+  function doBarQuickHeal() {
+    if (window.TL_QOL && typeof window.TL_QOL.doQuickHeal === 'function') return window.TL_QOL.doQuickHeal();
+    return false;
+  }
+  const healBtn = document.createElement('button');
+  healBtn.type = 'button';
+  healBtn.className = 'sib-btn sib-quickheal';
+  healBtn.id = 'tlSibHealBtn';
+  healBtn.dataset.quickheal = '1';
+  healBtn.title = 'Quick Heal [Q] — instantly uses the best healing potion or food in your satchel. (Aegis Heal is the separate mana skill on [4].)';
+  healBtn.innerHTML =
+    '<span class="sib-key">Q</span>' +
+    '<span class="sib-qty">0</span>' +
+    '<span class="sib-ic">💚</span>' +
+    '<span class="sib-nm">Heal [Q]</span>';
+  healBtn.addEventListener('click', (e) => { e.stopPropagation(); doBarQuickHeal(); });
+  skillsEl.appendChild(healBtn);
   SKILLS.forEach((sk, idx) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -24585,8 +24634,13 @@ setInterval(() => {
     if (!running) return;
     syncBarPosition();
     const now = Date.now();
-    skillsEl.querySelectorAll('.sib-btn').forEach((b, idx) => {
-      const sk = SKILLS[idx];
+    const hc = quickHealCount();
+    const hq = healBtn.querySelector('.sib-qty');
+    if (hq && hq.textContent !== String(hc)) hq.textContent = String(hc);
+    healBtn.classList.toggle('empty', hc <= 0);
+    skillsEl.querySelectorAll('.sib-btn[data-skill]').forEach((b) => {
+      const sk = SKILLS.find(s => s.id === b.dataset.skill);
+      if (!sk) return;
       const rem = Math.max(0, (state.cdUntil[sk.id] || 0) - now);
       b.classList.toggle('on-cd', rem > 0);
       const cdEl = b.querySelector('.sib-cd');
@@ -24676,6 +24730,7 @@ setInterval(() => {
     SKILLS,
     UTILITY_ITEMS,
     useSkill,
+    doQuickHeal: doBarQuickHeal,
     useQuickSlot,
     setMode,
     openSlotPicker,
@@ -27652,7 +27707,6 @@ setInterval(() => {
   const WIDGETS = [
     { id: 'player', label: 'Player Card', el: () => document.querySelector('#hud .tl'), min: true },
     { id: 'map', label: 'Pop-out Map', el: () => document.getElementById('tlHudMiniWrap'), external: true },
-    { id: 'heal', label: 'Heal [Q] Button', el: () => document.getElementById('tlQuickHealBtn'), min: false },
     { id: 'guide', label: 'Starter Guide', el: () => document.getElementById('tlStarterGuide'), min: true },
     { id: 'pvp', label: 'PvP / PZ Status', el: () => document.getElementById('joinbar'), min: true },
     { id: 'skills', label: 'Skills & Items Bar', el: () => document.getElementById('tlSkillItemBar'), min: true },
@@ -27769,15 +27823,7 @@ setInterval(() => {
       bar.appendChild(tools('player', { min: true }));
       tl.insertBefore(bar, tl.firstChild);
     }
-    // Heal button
-    const heal = document.getElementById('tlQuickHealBtn');
-    if (heal && !heal.querySelector('.tl-hw-grip')) {
-      const t = tools('heal', { min: false });
-      heal.insertBefore(t.firstChild, heal.firstChild); // grip at start
-      heal.appendChild(t.querySelector('.tl-hw-close'));
-      // prevent grip/close taps from healing
-      heal.addEventListener('click', (e) => { if (e.target.closest('.tl-hw-grip')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
-    }
+    // Heal button removed from screen (GB-20): no grip/close controls needed.
     // PvP / PZ status (joinbar)
     const jb = document.getElementById('joinbar');
     if (jb && !jb.querySelector('[data-hw-tools="pvp"]')) jb.appendChild(tools('pvp', { min: true }));
@@ -29136,7 +29182,6 @@ setInterval(() => {
   const MOD30 = [
     { id: 'player', label: '🧍 Player Card' },
     { id: 'map', label: '🗺️ Pop-out Minimap' },
-    { id: 'heal', label: '❤️ Heal [Q] Button' },
     { id: 'guide', label: '🧭 Starter Guide' },
     { id: 'pvp', label: '⚔️ PvP / PZ Status' },
     { id: 'skills', label: '⚡ Skills / Items / Gather Bar' },
@@ -31272,6 +31317,1061 @@ setInterval(() => {
     stats: () => JSON.parse(JSON.stringify(stats)),
     tab: (t) => { if (t && TABS.some(x => x[0] === t)) { activeTab = t; tick(); } return activeTab; },
     err: () => window.__tl36Err || null
+  };
+})();
+
+</script>
+<script>
+/* tony juice 420 — Module 37: Skill Bar Interact + Customize + translucent Skill Bar + Minimap 10% smaller, drag-to-resize, resize toggle */
+(function () {
+  'use strict';
+  if (window.__tlMod37) return;
+  window.__tlMod37 = true;
+
+  const LS_SIZE = 'tlMinimapCustomSizeV37';   // { w, h } custom dragged size (square px)
+  const LS_ALLOW = 'tlMinimapAllowResizeV37'; // '0' | '1'
+  const LS_POPMAP = 'tlPopMapV5';
+  const POP_SIZES = { S: 120, M: 176, L: 240 };
+  const SHRINK = 0.9; // 10% smaller default
+  const MIN_PX = 96, MAX_PX = 420;
+
+  const lsGet = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
+  const lsDel = (k) => { try { localStorage.removeItem(k); } catch (_) {} };
+
+  let custom = null;
+  try { const s = JSON.parse(lsGet(LS_SIZE) || 'null'); if (s && Number.isFinite(s.w) && s.w > 0) custom = Math.round(s.w); } catch (_) {}
+  let allowResize = lsGet(LS_ALLOW) !== '0';
+
+  function vp() {
+    const vv = window.visualViewport;
+    if (vv && vv.width && vv.height) return { x: vv.offsetLeft || 0, y: vv.offsetTop || 0, w: vv.width, h: vv.height };
+    return { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+  }
+  function presetSize() {
+    let size = 'M';
+    try { const s = JSON.parse(lsGet(LS_POPMAP) || 'null'); if (s && POP_SIZES[s.size]) size = s.size; } catch (_) {}
+    return POP_SIZES[size];
+  }
+  function maxPx() {
+    const v = vp();
+    return Math.max(MIN_PX, Math.floor(Math.min(MAX_PX, v.w * 0.85, v.h * 0.65)));
+  }
+  function clampPx(px) { return Math.round(Math.min(Math.max(px, MIN_PX), maxPx())); }
+  // Mirrors mod22's popMapPx(), then applies the 10% smaller default (or the user's dragged size).
+  function baseDefaultPx() {
+    const v = vp();
+    return Math.max(80, Math.floor(Math.min(presetSize(), v.w - 24, v.h - 180)));
+  }
+  function desiredPx() {
+    if (custom) return clampPx(custom);
+    return Math.max(72, Math.round(baseDefaultPx() * SHRINK));
+  }
+
+  // ================================================================ Styles
+  const css = document.createElement('style');
+  css.id = 'tlMod37Css';
+  const PROMPTS = ['tlGatherNear', 'tlFishPrompt', 'tlCosPrompt', 'tlFountainPrompt', 'tlExpPrompt', 'tlTamePrompt', 'corpsePrompt', 'lootPrompt', 'enterPrompt'];
+  const sel = PROMPTS.map(id => '#' + id).join(',');
+  const selHover = PROMPTS.map(id => '#' + id + ':hover,#' + id + ':active,#' + id + ':focus-within,#' + id + '.tl37-lit').join(',');
+  css.textContent = [
+    '/* Floating proximity action pop-ups removed from the game screen (handled by the Skill Bar Interact button) */',
+    sel + '{display:none!important;visibility:hidden!important;pointer-events:none!important}',
+    '/* Skill Bar: softly translucent shell; buttons slightly more visible than the bar */',
+    '#tlSkillItemBar .sib-head{background:rgba(12,16,26,.36)!important;border-color:rgba(215,180,91,.26)!important;box-shadow:0 1px 6px rgba(0,0,0,.25)!important;backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}',
+    '#tlSkillItemBar .sib-viewport{background:rgba(12,16,26,.36)!important;border-color:rgba(215,180,91,.28)!important;box-shadow:0 2px 10px rgba(0,0,0,.28)!important;backdrop-filter:blur(2px)!important;-webkit-backdrop-filter:blur(2px)}',
+    '#tlSkillItemBar .sib-btn{background:linear-gradient(180deg,rgba(40,47,68,.66),rgba(20,24,38,.70))!important;border-color:rgba(215,180,91,.5)!important}',
+    '#tlSkillItemBar .sib-btn.sib-quickheal{background:linear-gradient(180deg,rgba(28,84,48,.68),rgba(12,40,24,.72))!important}',
+    '#tlSkillItemBar .sib-btn.gb-auto.on{background:linear-gradient(180deg,rgba(26,80,44,.7),rgba(12,40,24,.72))!important}',
+    '#tlSkillItemBar .sib-edit{background:linear-gradient(180deg,rgba(58,47,23,.66),rgba(34,27,13,.7))!important}',
+    '#tlSkillItemBar .sib-btn.tl37-interact{border-color:rgba(122,192,224,.6)!important}',
+    '#tlSkillItemBar .sib-btn.tl37-interact.ready{border-color:rgba(255,233,168,.95)!important;box-shadow:0 0 8px rgba(255,216,120,.45)}',
+    '#tlSkillItemBar .sib-btn.tl37-hidden-btn{display:none!important}',
+    '#tl37CustBtn{border:0;background:transparent;color:#ffe9a8;font-size:13px;line-height:1;padding:2px 6px;border-radius:999px;cursor:pointer}',
+    '#tl37CustBtn:active{background:rgba(255,233,168,.2)}',
+    '#tl37CustModal{position:fixed;inset:0;z-index:10060;display:none;align-items:center;justify-content:center;pointer-events:none}',
+    '#tl37CustModal.open{display:flex}',
+    '#tl37CustModal > .tlBottomCloseBar{display:none!important}',
+    '#tl37CustCard{pointer-events:auto;position:relative;width:min(380px,94vw);max-height:min(78vh,620px);display:flex;flex-direction:column;border-radius:14px;border:1.5px solid #d7b45b;background:rgba(14,18,30,.96);color:#f3ead2;box-shadow:0 12px 36px rgba(0,0,0,.65);font-family:Inter,system-ui,sans-serif;overflow:hidden}',
+    '#tl37CustCard .c-h{display:flex;align-items:center;gap:6px;padding:9px 10px;cursor:grab;touch-action:none;user-select:none;background:rgba(28,24,14,.8);border-bottom:1px solid rgba(215,180,91,.35);font-weight:800;font-size:14px;color:#ffe9a8}',
+    '#tl37CustCard .c-h .t{flex:1}',
+    '#tl37CustCard .c-h button{width:30px;height:28px;border-radius:7px;border:1px solid rgba(215,180,91,.5);background:rgba(12,14,20,.6);color:#fff;font-weight:800;cursor:pointer}',
+    '#tl37CustCard.tl37-cmin .c-b,#tl37CustCard.tl37-cmin .c-f,#tl37CustCard.tl37-cmin .c-tabs{display:none}',
+    '#tl37CustCard .c-tabs{display:flex;gap:4px;padding:8px 10px 0}',
+    '#tl37CustCard .c-tabs button{flex:1;padding:6px 4px;border-radius:8px;border:1px solid rgba(215,180,91,.4);background:rgba(255,255,255,.05);color:#f3ead2;font:700 12px Inter,sans-serif;cursor:pointer}',
+    '#tl37CustCard .c-tabs button.on{background:rgba(215,180,91,.25);border-color:#d7b45b;color:#ffe9a8}',
+    '#tl37CustCard .c-b{overflow:auto;padding:8px 10px;flex:1}',
+    '#tl37CustCard .c-row{display:flex;align-items:center;gap:8px;padding:5px 6px;margin:4px 0;border-radius:8px;border:1px solid rgba(215,180,91,.25);background:rgba(255,255,255,.04);font-size:12.5px}',
+    '#tl37CustCard .c-row .n{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '#tl37CustCard .c-row .pos{width:20px;text-align:center;opacity:.7;font-variant-numeric:tabular-nums}',
+    '#tl37CustCard .c-row button{width:32px;height:30px;border-radius:7px;border:1px solid rgba(215,180,91,.45);background:rgba(12,14,20,.6);color:#ffe9a8;font-weight:800;cursor:pointer}',
+    '#tl37CustCard .c-row button:disabled{opacity:.3;cursor:default}',
+    '#tl37CustCard .c-row input{width:19px;height:19px;accent-color:#4ee87a;margin:0}',
+    '#tl37CustCard .c-f{display:flex;gap:6px;padding:8px 10px;border-top:1px solid rgba(215,180,91,.3)}',
+    '#tl37CustCard .c-f button{flex:1;min-height:36px;border-radius:8px;border:1px solid rgba(215,180,91,.5);background:rgba(58,47,23,.8);color:#ffe9a8;font:700 12.5px Inter,sans-serif;cursor:pointer}',
+    '/* Minimap resize handles */',
+    '#tlHudMiniWrap.tl-popmap{overflow:visible!important}',
+    '#tlHudMiniWrap.tl-popmap #tlPopMapBody{overflow:hidden;border-radius:0 0 10px 10px}',
+    '.tl37-rs{position:absolute;z-index:6;touch-action:none;-webkit-user-select:none;user-select:none;display:none}',
+    '#tlHudMiniWrap.tl37-resize-on .tl37-rs{display:block}',
+    '#tlHudMiniWrap.tl33-min .tl37-rs,#tlHudMiniWrap.tl-popmap-closed .tl37-rs{display:none!important}',
+    '.tl37-rs-b{left:22px;right:22px;bottom:-7px;height:16px;cursor:ns-resize}',
+    '.tl37-rs-b::after{content:"";position:absolute;left:50%;bottom:5px;width:38px;height:4px;margin-left:-19px;border-radius:3px;background:rgba(255,233,168,.75);box-shadow:0 1px 3px rgba(0,0,0,.8)}',
+    '.tl37-rs-bl,.tl37-rs-br{bottom:-8px;width:24px;height:24px}',
+    '.tl37-rs-bl{left:-8px;cursor:nesw-resize}',
+    '.tl37-rs-br{right:-8px;cursor:nwse-resize}',
+    '.tl37-rs-bl::after,.tl37-rs-br::after{content:"";position:absolute;width:11px;height:11px;border:2px solid rgba(255,233,168,.9);bottom:7px}',
+    '.tl37-rs-bl::after{left:7px;border-top:0;border-right:0;border-radius:0 0 0 4px}',
+    '.tl37-rs-br::after{right:7px;border-top:0;border-left:0;border-radius:0 0 4px 0}',
+    '#tl37MapFoot{display:flex;align-items:center;justify-content:center;gap:5px;padding:2px 6px 4px;font:700 10.5px Inter,system-ui,sans-serif;color:#ffe9a8;cursor:pointer;user-select:none;-webkit-user-select:none;white-space:nowrap;background:rgba(255,233,168,.08)}',
+    '#tl37MapFoot input{width:14px;height:14px;margin:0;accent-color:#d7b45b;cursor:pointer}',
+    '#tlHudMiniWrap.tl33-min #tl37MapFoot{display:none!important}',
+    '#tl37ResizeRow{margin:6px 0;padding:6px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.3);border-radius:8px}',
+    '#tl37ResizeRow label{display:flex!important;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;cursor:pointer}',
+    '#tl37ResizeRow input[type=checkbox]{width:18px;height:18px;accent-color:#d7b45b}',
+    '#tl37ResizeRow .note{font-size:11px;opacity:.72;margin-top:3px}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  // ================================================================ 1. Floating prompts removed; Skill Bar Interact + Customize
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.classList.contains('tl33-hidden')) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    return el.getClientRects().length > 0;
+  }
+  function rectIfVisible(el) { return isVisible(el) ? el.getBoundingClientRect() : null; }
+
+  function toast37(msg, kind) {
+    try { if (typeof toast === 'function') { toast(msg, kind); return; } } catch (_) {}
+    try { if (typeof window.toast === 'function') window.toast(msg, kind); } catch (_) {}
+  }
+  // A floating prompt is "active" (player is in range) based on the state its own module sets,
+  // even though mod37 keeps it hidden from the screen.
+  function promptActive(id) {
+    const el = document.getElementById(id);
+    if (!el) return null;
+    if (el.classList.contains('tl33-hidden')) return null;
+    if (id === 'tlFishPrompt') return el.style.display && el.style.display !== 'none' ? el : null;
+    if (id === 'enterPrompt' || id === 'lootPrompt' || id === 'corpsePrompt') return el.classList.contains('on') ? el : null;
+    if (id === 'tlGatherNear') return el.classList.contains('show') ? el : null;
+    return el.classList.contains('show') ? el : null;
+  }
+  function shortLabel(id, el) {
+    const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (id === 'tlCosPrompt') return '✨ Totem';
+    if (id === 'tlFountainPrompt') return '⛲ Fountain';
+    if (id === 'tlFishPrompt') return /reel/i.test(t) ? '❗ Reel in' : (/waiting/i.test(t) ? '🎣 Waiting…' : '🎣 Fish');
+    if (id === 'tlGatherNear') {
+      const k = el.dataset.kind;
+      if (k === 'chop') return '🪓 Chop';
+      if (k === 'mine') return '⛏️ Mine';
+      if (k === 'fish') return '🎣 Fish';
+      if (k === 'forage') return /harvest/i.test(t) ? '🦴 Harvest' : '🌿 Forage';
+      return t.slice(0, 14) || '✋ Interact';
+    }
+    if (id === 'tlExpPrompt') return /rift/i.test(t) ? '🌀 Rift' : (/slayer|varek/i.test(t) ? '💀 Slayer' : (t.slice(0, 14) || '⛩️ Shrine'));
+    if (id === 'enterPrompt') return '🚪 Enter';
+    if (id === 'lootPrompt') return '🎒 Loot';
+    if (id === 'corpsePrompt') return '🦴 Loot';
+    return t.slice(0, 14) || '✋ Interact';
+  }
+  // Priority: active fishing line first, then special interactables, then gathering, then loot/enter.
+  const INTERACT_ORDER = ['tlFishPrompt', 'tlCosPrompt', 'tlFountainPrompt', 'tlExpPrompt', 'tlGatherNear', 'enterPrompt', 'lootPrompt', 'corpsePrompt'];
+  function currentInteract() {
+    const fishingNow = (() => { try { return !!(window.TL_WORLD && TL_WORLD.fishing && TL_WORLD.fishing()); } catch (_) { return false; } })();
+    const list = fishingNow ? INTERACT_ORDER : INTERACT_ORDER.filter(id => id !== 'tlFishPrompt').concat(['tlFishPrompt']);
+    for (const id of list) {
+      const el = promptActive(id);
+      if (!el) continue;
+      if (id === 'tlFishPrompt' && !fishingNow) {
+        // Prefer a closer gather target (tree/ore/herb) over plain water when both are near.
+        const g = promptActive('tlGatherNear');
+        if (g && g.dataset.kind !== 'fish') continue;
+      }
+      return { id, el, label: shortLabel(id, el) };
+    }
+    return null;
+  }
+  function doInteract() {
+    const cur = currentInteract();
+    if (!cur) { toast37('✋ Nothing to interact with nearby.', ''); return false; }
+    const el = cur.el;
+    try {
+      if (cur.id === 'enterPrompt' || cur.id === 'lootPrompt') { const b = el.querySelector('button') || el; b.click(); }
+      else if (cur.id === 'corpsePrompt') { const b = el.querySelector('button'); if (b) b.click(); else el.click(); }
+      else el.click();
+    } catch (e) { window.__tl37Err = String(e && e.stack || e); }
+    return true;
+  }
+
+  let interactBtn = null;
+  function ensureSkillBarBits() {
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar) return;
+    const skills = bar.querySelector('#tlSibSkills');
+    if (skills && !document.getElementById('tlSibInteractBtn')) {
+      interactBtn = document.createElement('button');
+      interactBtn.type = 'button';
+      interactBtn.className = 'sib-btn tl37-interact';
+      interactBtn.id = 'tlSibInteractBtn';
+      interactBtn.title = 'Interact with the nearest object (Totem, Fountain, Fish, Tree, Ore, Herb…)';
+      interactBtn.innerHTML = '<span class="sib-ic">✋</span><span class="sib-nm">Interact</span>';
+      interactBtn.addEventListener('click', (e) => { e.stopPropagation(); doInteract(); });
+      const heal = skills.querySelector('#tlSibHealBtn');
+      if (heal) heal.after(interactBtn); else skills.insertBefore(interactBtn, skills.firstChild);
+    }
+    const head = bar.querySelector('.sib-head');
+    if (head && !document.getElementById('tl37CustBtn')) {
+      const cb = document.createElement('button');
+      cb.type = 'button';
+      cb.id = 'tl37CustBtn';
+      cb.title = 'Customize Skill Bar — reorder or hide buttons';
+      cb.setAttribute('aria-label', 'Customize Skill Bar');
+      cb.textContent = '⚙️';
+      cb.addEventListener('click', (e) => { e.stopPropagation(); openCustomize(); });
+      head.appendChild(cb);
+    }
+    applyBarLayout();
+  }
+
+  function tickInteract() {
+    ensureSkillBarBits();
+    const b = document.getElementById('tlSibInteractBtn');
+    if (!b) return;
+    const cur = currentInteract();
+    const ic = b.querySelector('.sib-ic'), nm = b.querySelector('.sib-nm');
+    const label = cur ? cur.label : '✋ Interact';
+    const icon = cur ? label.split(' ')[0] : '✋';
+    const name = cur ? label.split(' ').slice(1).join(' ') || label : 'Interact';
+    if (ic && ic.textContent !== icon) ic.textContent = icon;
+    if (nm && nm.textContent !== name) nm.textContent = name;
+    b.classList.toggle('ready', !!cur);
+    b.dataset.target = cur ? cur.id : '';
+  }
+
+  // ---------------- Customize Skill Bar ----------------
+  const LS_BAR = 'tlSkillBarLayoutV37';
+  const PAGES = [
+    ['skills', '⚡ Skills', '#tlSibSkills'],
+    ['items', '🎒 Items', '#tlSibItems'],
+    ['gather', '🪓 Gather', '#tlSibGather']
+  ];
+  let barLayout = {};
+  try { const s = JSON.parse(lsGet(LS_BAR) || 'null'); if (s && typeof s === 'object') barLayout = s; } catch (_) {}
+  function saveBar() { lsSet(LS_BAR, JSON.stringify(barLayout)); }
+  function btnKey(b) {
+    if (b.id === 'tlSibHealBtn') return 'heal';
+    if (b.id === 'tlSibInteractBtn') return 'interact';
+    if (b.id === 'tlGatherAutoBtn') return 'gather:auto';
+    if (b.id === 'tlSibEditBtn') return 'items:edit';
+    if (b.dataset.skill) return 'skill:' + b.dataset.skill;
+    if (b.dataset.slot !== undefined) return 'item:' + b.dataset.slot;
+    if (b.dataset.gather) return 'gather:' + b.dataset.gather;
+    return null;
+  }
+  function btnLabel(b) {
+    const ic = b.querySelector('.sib-ic');
+    const nm = b.querySelector('.sib-nm');
+    if (b.id === 'tlSibEditBtn') return '⚙️ Assign Quick Items';
+    return ((ic ? ic.textContent + ' ' : '') + (nm ? nm.textContent : b.textContent)).trim();
+  }
+  function pageButtons(sel) {
+    const page = document.querySelector(sel);
+    if (!page) return [];
+    return Array.from(page.children).filter(c => btnKey(c));
+  }
+  function orderedKeys(pageId, sel) {
+    const keys = pageButtons(sel).map(btnKey);
+    const saved = (barLayout[pageId] && Array.isArray(barLayout[pageId].order)) ? barLayout[pageId].order : [];
+    const out = saved.filter(k => keys.includes(k));
+    for (const k of keys) if (!out.includes(k)) out.push(k);
+    return out;
+  }
+  function applyBarLayout() {
+    for (const [pid, , sel] of PAGES) {
+      const btns = pageButtons(sel);
+      if (!btns.length) continue;
+      const order = orderedKeys(pid, sel);
+      const hidden = (barLayout[pid] && barLayout[pid].hidden) || [];
+      for (const b of btns) {
+        const k = btnKey(b);
+        const o = String(order.indexOf(k));
+        if (b.style.order !== o) b.style.order = o;
+        b.classList.toggle('tl37-hidden-btn', hidden.includes(k));
+      }
+    }
+  }
+  let custModal = null, custPage = 'skills';
+  function buildCustomize() {
+    if (custModal) return;
+    custModal = document.createElement('div');
+    custModal.id = 'tl37CustModal';
+    custModal.innerHTML = '<div id="tl37CustCard">' +
+      '<div class="c-h" id="tl37CustHead"><span>⚙️</span><span class="t">Customize Skill Bar</span>' +
+      '<button type="button" id="tl37CustMin" title="Minimize / restore">–</button>' +
+      '<button type="button" id="tl37CustClose" title="Close">✕</button></div>' +
+      '<div class="c-tabs">' + PAGES.map(([k, l]) => '<button type="button" data-page="' + k + '">' + l + '</button>').join('') + '</div>' +
+      '<div class="c-b" id="tl37CustList"></div>' +
+      '<div class="c-f"><button type="button" id="tl37CustReset">↺ Reset Default Order</button><button type="button" id="tl37CustDone">✕ Close</button></div>' +
+      '</div>';
+    document.body.appendChild(custModal);
+    const card = custModal.querySelector('#tl37CustCard');
+    custModal.querySelector('#tl37CustClose').addEventListener('click', closeCustomize);
+    custModal.querySelector('#tl37CustDone').addEventListener('click', closeCustomize);
+    custModal.querySelector('#tl37CustMin').addEventListener('click', (e) => {
+      card.classList.toggle('tl37-cmin');
+      e.currentTarget.textContent = card.classList.contains('tl37-cmin') ? '+' : '–';
+    });
+    custModal.querySelector('#tl37CustReset').addEventListener('click', () => { barLayout = {}; saveBar(); applyBarLayout(); renderCustomize(); });
+    custModal.querySelector('.c-tabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-page]'); if (!b) return;
+      custPage = b.dataset.page; renderCustomize();
+    });
+    custModal.querySelector('#tl37CustList').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-mv]'); if (!b) return;
+      moveKey(custPage, b.dataset.key, b.dataset.mv === 'up' ? -1 : 1);
+    });
+    custModal.querySelector('#tl37CustList').addEventListener('change', (e) => {
+      const cb = e.target.closest('input[data-show]'); if (!cb) return;
+      const sel = PAGES.find(p => p[0] === custPage)[2];
+      barLayout[custPage] = barLayout[custPage] || {};
+      barLayout[custPage].order = orderedKeys(custPage, sel);
+      const hid = new Set(barLayout[custPage].hidden || []);
+      if (cb.checked) hid.delete(cb.dataset.show); else hid.add(cb.dataset.show);
+      barLayout[custPage].hidden = Array.from(hid);
+      saveBar(); applyBarLayout(); renderCustomize();
+    });
+    // Drag the header to move the window (mouse + touch)
+    const head = custModal.querySelector('#tl37CustHead');
+    let drag = null;
+    head.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      const r = card.getBoundingClientRect();
+      drag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+      card.style.position = 'fixed'; card.style.margin = '0';
+      try { head.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
+    });
+    head.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const L = Math.max(4, Math.min(window.innerWidth - 60, e.clientX - drag.dx));
+      const T = Math.max(4, Math.min(window.innerHeight - 40, e.clientY - drag.dy));
+      card.style.left = Math.round(L) + 'px'; card.style.top = Math.round(T) + 'px';
+    });
+    const end = (e) => { if (drag && (!e || e.pointerId === drag.id)) drag = null; };
+    head.addEventListener('pointerup', end);
+    head.addEventListener('pointercancel', end);
+  }
+  function moveKey(pid, key, dir) {
+    const sel = PAGES.find(p => p[0] === pid)[2];
+    const order = orderedKeys(pid, sel);
+    const i = order.indexOf(key), j = i + dir;
+    if (i < 0 || j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]];
+    barLayout[pid] = barLayout[pid] || {};
+    barLayout[pid].order = order;
+    saveBar(); applyBarLayout(); renderCustomize();
+  }
+  function renderCustomize() {
+    if (!custModal) return;
+    custModal.querySelectorAll('.c-tabs button').forEach(b => b.classList.toggle('on', b.dataset.page === custPage));
+    const sel = PAGES.find(p => p[0] === custPage)[2];
+    const order = orderedKeys(custPage, sel);
+    const btns = pageButtons(sel);
+    const hidden = (barLayout[custPage] && barLayout[custPage].hidden) || [];
+    const list = custModal.querySelector('#tl37CustList');
+    list.innerHTML = order.map((k, i) => {
+      const b = btns.find(x => btnKey(x) === k);
+      const label = b ? btnLabel(b) : k;
+      return '<div class="c-row" data-key="' + k + '"><span class="pos">' + (i + 1) + '</span><span class="n">' + label.replace(/</g, '&lt;') + '</span>' +
+        '<button type="button" data-mv="up" data-key="' + k + '" title="Move earlier"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
+        '<button type="button" data-mv="down" data-key="' + k + '" title="Move later"' + (i === order.length - 1 ? ' disabled' : '') + '>▼</button>' +
+        '<input type="checkbox" data-show="' + k + '" title="Show on bar"' + (hidden.includes(k) ? '' : ' checked') + ' aria-label="Show ' + label.replace(/"/g, '') + '"></div>';
+    }).join('') || '<div style="opacity:.7;font-size:12px">No buttons on this page yet.</div>';
+  }
+  function openCustomize() {
+    buildCustomize();
+    ensureSkillBarBits();
+    custModal.classList.add('open');
+    renderCustomize();
+  }
+  function closeCustomize() { if (custModal) custModal.classList.remove('open'); }
+
+  // ================================================================ 2. Minimap size + resize
+  const wrapOf = () => document.getElementById('tlHudMiniWrap');
+
+  function ensureMapDom() {
+    const wrap = wrapOf();
+    if (!wrap || !wrap.classList.contains('tl-popmap')) return null;
+    const body = wrap.querySelector('#tlPopMapBody');
+    if (!body) return wrap;
+    if (!wrap.querySelector('#tl37MapFoot')) {
+      const foot = document.createElement('label');
+      foot.id = 'tl37MapFoot';
+      foot.title = 'Allow dragging the minimap edges/corners to resize it';
+      foot.innerHTML = '<input type="checkbox" id="tl37MapResizeCb"> <span>Resize</span>';
+      body.after(foot);
+      foot.querySelector('input').addEventListener('change', (e) => setAllow(e.target.checked));
+      ['pointerdown', 'mousedown', 'touchstart', 'click'].forEach(t => foot.addEventListener(t, (e) => e.stopPropagation()));
+    }
+    if (!wrap.querySelector('.tl37-rs-b')) {
+      for (const [cls, mode, title] of [['tl37-rs-b', 'b', 'Drag up/down to resize the minimap'], ['tl37-rs-bl', 'bl', 'Drag diagonally to resize the minimap'], ['tl37-rs-br', 'br', 'Drag diagonally to resize the minimap']]) {
+        const h = document.createElement('div');
+        h.className = 'tl37-rs ' + cls;
+        h.dataset.mode = mode;
+        h.title = title;
+        wrap.appendChild(h);
+        wireHandle(h, mode);
+      }
+    }
+    wrap.classList.toggle('tl37-resize-on', allowResize);
+    const cb = wrap.querySelector('#tl37MapResizeCb');
+    if (cb && cb.checked !== allowResize) cb.checked = allowResize;
+    return wrap;
+  }
+
+  // The camera orbit buttons sit on the right just under the minimap (z-index above it),
+  // so keep them below the minimap's bottom resize handles instead of covering them.
+  function clearCamOrbit(wrap) {
+    const cam = document.getElementById('tlCamOrbit');
+    if (!cam || !wrap) return;
+    const wr = rectIfVisible(wrap);
+    const cr = rectIfVisible(cam);
+    if (!wr || !cr) { if (cam.dataset.tl37Shift) { cam.style.removeProperty('top'); delete cam.dataset.tl37Shift; } return; }
+    const baseTop = cam.dataset.tl37Shift ? parseFloat(cam.dataset.tl37Base || '0') : cr.top;
+    const need = wr.bottom + 12;
+    const overlapsX = cr.right > wr.left - 10 && cr.left < wr.right + 10;
+    if (overlapsX && baseTop < need && baseTop + cr.height > wr.top) {
+      if (!cam.dataset.tl37Shift) { cam.dataset.tl37Shift = '1'; cam.dataset.tl37Base = String(cr.top); }
+      const t = Math.round(need) + 'px';
+      if (cam.style.getPropertyValue('top') !== t) cam.style.setProperty('top', t, 'important');
+    } else if (cam.dataset.tl37Shift && !(overlapsX && baseTop < need)) {
+      cam.style.removeProperty('top'); delete cam.dataset.tl37Shift; delete cam.dataset.tl37Base;
+    }
+  }
+
+  function applyMapSize() {
+    const wrap = ensureMapDom();
+    if (!wrap) return;
+    const px = desiredPx();
+    const val = px + 'px';
+    if (wrap.style.getPropertyValue('--tl-popmap-size') !== val) wrap.style.setProperty('--tl-popmap-size', val);
+    if (!wrap.classList.contains('tl-popmap-closed') && getComputedStyle(wrap).display !== 'none' && wrap.getClientRects().length) {
+      // Keep the map inside the viewport after its size changes (keep right edge anchored when docked top-right).
+      const v = vp();
+      const r = wrap.getBoundingClientRect();
+      let L = r.left, T = r.top;
+      const maxL = v.x + v.w - 8 - r.width, maxT = v.y + v.h - 8 - r.height;
+      L = Math.min(Math.max(L, v.x + 4), Math.max(v.x + 4, maxL));
+      T = Math.min(Math.max(T, v.y + 4), Math.max(v.y + 4, maxT));
+      if (Math.abs(L - r.left) > 0.5) wrap.style.setProperty('left', Math.round(L) + 'px', 'important');
+      if (Math.abs(T - r.top) > 0.5) wrap.style.setProperty('top', Math.round(T) + 'px', 'important');
+    }
+    try { clearCamOrbit(wrap); } catch (_) {}
+  }
+
+  function setCustom(px, persist) {
+    custom = clampPx(px);
+    if (persist) lsSet(LS_SIZE, JSON.stringify({ w: custom, h: custom }));
+    applyMapSize();
+  }
+
+  function wireHandle(h, mode) {
+    let drag = null;
+    h.addEventListener('pointerdown', (e) => {
+      if (!allowResize) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const wrap = wrapOf(); if (!wrap) return;
+      const c = document.getElementById('tlHudMini');
+      const r = wrap.getBoundingClientRect();
+      const size = c ? c.getBoundingClientRect().width : r.width;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, size, right: r.right, left: r.left };
+      try { h.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault(); e.stopPropagation();
+    });
+    h.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id || !allowResize) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      let delta;
+      if (mode === 'b') delta = dy;                 // bottom edge: vertical
+      else if (mode === 'br') delta = (dx + dy) / 2; // bottom-right: diagonal
+      else delta = (-dx + dy) / 2;                   // bottom-left: diagonal
+      const next = clampPx(drag.size + delta);
+      const wrap = wrapOf();
+      // Anchor the opposite top corner so the handle follows the finger/mouse.
+      if (wrap && mode === 'bl') {
+        const grow = next - drag.size;
+        wrap.style.setProperty('left', Math.round(drag.left - grow) + 'px', 'important');
+      }
+      setCustom(next, false);
+      e.preventDefault(); e.stopPropagation();
+    });
+    const end = (e) => {
+      if (!drag || (e && e.pointerId !== drag.id)) return;
+      drag = null;
+      if (custom) lsSet(LS_SIZE, JSON.stringify({ w: custom, h: custom }));
+      // Remember where the map ended up if mod22 tracks a dragged position
+      try {
+        const wrap = wrapOf();
+        const s = JSON.parse(lsGet(LS_POPMAP) || 'null') || {};
+        if (wrap && Number.isFinite(s.left)) { const r = wrap.getBoundingClientRect(); s.left = Math.round(r.left); s.top = Math.round(r.top); lsSet(LS_POPMAP, JSON.stringify(s)); }
+      } catch (_) {}
+    };
+    h.addEventListener('pointerup', end);
+    h.addEventListener('pointercancel', end);
+    h.addEventListener('lostpointercapture', end);
+    ['mousedown', 'touchstart', 'click', 'dblclick'].forEach(t => h.addEventListener(t, (e) => { e.stopPropagation(); }));
+  }
+
+  // S / M / L button returns to preset sizing (still 10% smaller than the old presets)
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('#tlPopMapSize') : null;
+    if (!b) return;
+    setTimeout(() => { custom = null; lsDel(LS_SIZE); applyMapSize(); }, 0);
+  }, true);
+
+  function setAllow(v) {
+    allowResize = !!v;
+    lsSet(LS_ALLOW, allowResize ? '1' : '0');
+    const wrap = wrapOf();
+    if (wrap) wrap.classList.toggle('tl37-resize-on', allowResize);
+    syncChecks();
+  }
+  function syncChecks() {
+    document.querySelectorAll('#tl37MapResizeCb, #tl37SettingsResizeCb').forEach(cb => { if (cb.checked !== allowResize) cb.checked = allowResize; });
+  }
+
+  function settingsBoxes() {
+    const out = Array.from(document.querySelectorAll('.tlSettingsBox')).filter(b => b.getClientRects().length);
+    for (const d of document.body.children) {
+      if (out.includes(d) || !d.querySelector) continue;
+      const h3 = d.querySelector(':scope > h3');
+      if (h3 && h3.textContent.trim() === 'Settings') out.push(d);
+    }
+    return out;
+  }
+  function ensureSettingsRow() {
+    for (const box of settingsBoxes()) {
+      let row = box.querySelector('#tl37ResizeRow');
+      if (!row) {
+        row = document.createElement('div');
+        row.id = 'tl37ResizeRow';
+        row.dataset.tl36Tab = 'hud';
+        row.innerHTML = '<label><span>⤡ Allow Minimap Resize (drag bottom edge / corners)</span><input type="checkbox" id="tl37SettingsResizeCb"></label>' +
+          '<div class="note">Uncheck to lock the minimap size and hide its resize handles.</div>';
+        const anchor = box.querySelector('#tlHudWidgetsSection');
+        if (anchor) anchor.after(row); else box.appendChild(row);
+        row.querySelector('input').addEventListener('change', (e) => setAllow(e.target.checked));
+      } else if (!row.dataset.tl36Tab) row.dataset.tl36Tab = 'hud';
+    }
+    syncChecks();
+  }
+
+  function frame() {
+    try { applyMapSize(); tickInteract(); } catch (e) { window.__tl37Err = String(e && e.stack || e); }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  setInterval(() => { try { ensureSettingsRow(); } catch (e) { window.__tl37Err = String(e && e.stack || e); } }, 600);
+
+  window.TL_UI37 = {
+    minimapSize: () => desiredPx(),
+    baseDefault: () => baseDefaultPx(),
+    custom: () => custom,
+    setSize: (px) => setCustom(px, true),
+    resetSize: () => { custom = null; lsDel(LS_SIZE); applyMapSize(); },
+    allowResize: () => allowResize,
+    setAllowResize: setAllow,
+    prompts: () => PROMPTS.map(id => document.getElementById(id)).filter(Boolean).map(el => ({ id: el.id, visible: isVisible(el), display: getComputedStyle(el).display })),
+    interact: () => { const c = currentInteract(); return c ? { id: c.id, label: c.label } : null; },
+    doInteract,
+    openCustomize, closeCustomize,
+    layout: () => JSON.parse(JSON.stringify(barLayout))
+  };
+})();
+
+</script>
+<script>
+/* mod38-zero-popups-clean-mmo-ui.js — tony juice 420 — Zero pop-ups: every toast / banner / raid / boss / server alert goes to its Chat tab (📡 Server Events, 🐉 Raids & World, ⚔️ Game Log). 6-hub bottom toolbar: 🎒 Bag · ⚔️ Adventures · 🛡️ Social · 🏪 Economy · 🗺️ Map · ⚙️ Settings */
+(() => {
+  'use strict';
+  if (window.TL_UI38) return;
+
+  // ================================================================ CSS
+  const css = document.createElement('style');
+  css.id = 'tl38Css';
+  css.textContent = [
+    '/* HARD RULE: no center-screen toasts, banners, tickers, hints or alarm boxes */',
+    '#toasts, #toasts *, .toast, #tlToast, #tlRaidBanner, #tlBossBanner, #tlAcBanner, #tlAutoAlarmToast, #tlEventTicker, #tl35Hint, #tlBeginnerHint, #banner, #tlBanner, #raidHud, #bossBanner, #worldEventBanner{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important}',
+    '/* Old loose dock buttons stay in the DOM (their functions stay wired) but are hidden from the bar */',
+    '#actionbar > .tl38-stash{display:none!important}',
+    '#actionbar{overflow-x:hidden!important;justify-content:center!important;flex-wrap:nowrap!important;gap:5px!important}',
+    '#actionbar > .tl38-hub{flex:1 1 0!important;min-width:0!important;max-width:118px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:6px 3px;border-radius:11px;border:1px solid rgba(215,180,91,.5);background:linear-gradient(180deg,rgba(52,43,33,.94),rgba(26,22,18,.96));color:#f5ebd0;cursor:pointer;touch-action:manipulation;position:relative;box-shadow:0 3px 10px rgba(0,0,0,.45)}',
+    '#actionbar > .tl38-hub:hover,#actionbar > .tl38-hub.on{border-color:#ffd86b;background:linear-gradient(180deg,rgba(104,78,30,.96),rgba(58,44,18,.98))}',
+    '#actionbar > .tl38-hub .tl-di{font-size:19px;line-height:1;display:block}',
+    '#actionbar > .tl38-hub .tl-dl{font-size:11.5px;font-weight:700;line-height:1.1;white-space:nowrap;color:#f5ebd0}',
+    '#actionbar > .tl38-hub .tl38-badge{position:absolute;top:-5px;right:-3px;background:#2b231b;border:1px solid #d7b45b;color:#ffe69b;font-size:9.5px;font-weight:800;padding:0 4px;border-radius:8px}',
+    '#actionbar > .tl38-hub .tl38-badge:empty{display:none}',
+    '#actionbar > .tl38-hub .tl38-caret{position:absolute;top:1px;right:3px;font-size:9px;opacity:.75;padding:2px 3px}',
+    '@media (max-width:640px){#actionbar{gap:3px!important;padding:4px 4px!important}#actionbar > .tl38-hub{padding:6px 1px;border-radius:9px}#actionbar > .tl38-hub .tl-di{font-size:17px!important}#actionbar > .tl38-hub .tl-dl{font-size:10px!important}#actionbar > .tl33-tools{flex:0 0 auto}}',
+    '@media (max-width:360px){#actionbar > .tl38-hub .tl-dl{font-size:9px!important}}',
+    '/* Hub popovers */',
+    '.tl38-pop{position:fixed;z-index:10030;display:none;flex-direction:column;gap:6px;width:min(330px,calc(100vw - 16px));max-height:min(62vh,460px);overflow-y:auto;padding:10px;border-radius:14px;border:1.5px solid #d7b45b;background:linear-gradient(180deg,rgba(26,22,20,.98),rgba(14,12,11,.99));box-shadow:0 16px 44px rgba(0,0,0,.8);color:#f3e7c8;font:600 12.5px Inter,system-ui,sans-serif}',
+    '.tl38-pop.open{display:flex}',
+    '.tl38-pop .h{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#ffe9a8;font-weight:800;font-size:13.5px;padding:0 2px 4px;border-bottom:1px solid rgba(215,180,91,.3)}',
+    '.tl38-pop .h button{background:none;border:0;color:#e8d9b0;font-size:16px;cursor:pointer;padding:2px 6px}',
+    '.tl38-pop .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}',
+    '.tl38-pop .it{display:flex;align-items:center;gap:7px;text-align:left;padding:9px 8px;min-height:42px;border-radius:10px;border:1px solid rgba(215,180,91,.38);background:rgba(255,255,255,.045);color:#f5ebd0;font:700 12px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}',
+    '.tl38-pop .it:hover{border-color:#ffd86b;background:rgba(215,180,91,.16)}',
+    '.tl38-pop .it .ic{font-size:17px;line-height:1;flex-shrink:0}',
+    '.tl38-pop .sec{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#c9b27a;margin-top:3px;padding-left:2px}',
+    '/* Chat tabs */',
+    '.chatwin .cw-tab.tl38-tab{flex:1 1 auto;white-space:nowrap;font-size:10px;padding:3px 5px}',
+    '.chatwin .cw-tab .tl38-badge{display:inline-block;margin-left:3px;padding:0 5px;border-radius:10px;background:#3f8f5a;color:#fff;font-size:9.5px;font-weight:800}',
+    '.chatwin .tl38-pane .cw-line time{opacity:.6;font-size:.85em;margin-right:4px}',
+    '.chatwin .tl38-pane .g38 b{color:#9fe8b0}',
+    '.chatwin .tl38-pane .s38 b{color:#ffb36b}',
+    '.chatwin .tl38-pane .r38 b{color:#ff8fa0}',
+    '.chatwin .tl38-pane .c38 b{color:#8fd3ff}'
+  ].join('\n');
+  (document.head || document.documentElement).appendChild(css);
+
+  const clean = (s) => String(s == null ? '' : s).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // ================================================================ 1. Routing messages to chat tabs
+  const LS = 'tlGameLogV38';
+  let gameLog = [];
+  try { const s = JSON.parse(localStorage.getItem(LS) || 'null'); if (Array.isArray(s)) gameLog = s.slice(-100); } catch (_) {}
+  let saveT = 0;
+  const saveGame = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(LS, JSON.stringify(gameLog.slice(-100))); } catch (_) {} }, 400); };
+  let unreadGame = 0;
+
+  const RAID_RE = /(raid|boss|vanguard|world event|shrine|captured by|blood moon|weather|storm|rift guardian|realm threat|telegraph|slam|invasion|world boss|victory)/i;
+  const WARN_RE = /(warn|⚠|🛡️|anti-?cheat|server|saved|save|sign|account|logged|login|password|banned|kick|disconnect|connection|pz|protection zone|skull|pvp|low hp|alarm|need |not enough|cannot|can't|no |missing|full|invalid|failed|error|unable|locked|cooldown|out of range|requires?|must )/i;
+
+  function classify(msg, kind) {
+    const t = clean(msg);
+    if (RAID_RE.test(t)) return 'raids';
+    if (kind === 'bad' || kind === 'warn') return 'server';
+    if (WARN_RE.test(t) && kind !== 'good') return 'server';
+    return 'game';
+  }
+
+  function chatWins() { return Array.from(document.querySelectorAll('#chatDock .chatwin, body > .chatwin')); }
+
+  function logGame(text, who) {
+    text = clean(text);
+    if (!text) return;
+    const last = gameLog[gameLog.length - 1];
+    if (last && last.text === text && Date.now() - last.t < 4000) return;
+    gameLog.push({ text, who: who || 'Game', t: Date.now() });
+    if (gameLog.length > 100) gameLog.shift();
+    saveGame();
+    const viewing = chatWins().some(w => w._tl38Tab === 'gamelog' || w._tl38Tab === 'all');
+    if (!viewing) unreadGame++;
+    renderAll();
+  }
+
+  function route(msg, kind, forceTab, who) {
+    const t = clean(msg);
+    if (!t) return null;
+    const tab = forceTab || classify(t, kind);
+    try {
+      if (tab === 'game') logGame(t, who || 'Game');
+      else if (window.TL_CHAT_EVENTS && typeof window.TL_CHAT_EVENTS.log === 'function') window.TL_CHAT_EVENTS.log(tab, t, who || (tab === 'server' ? (kind === 'bad' || kind === 'warn' ? 'Warning' : 'System') : 'World'));
+    } catch (_) {}
+    return tab;
+  }
+
+  // Hook toast(): route to chat, never render a floating toast
+  function hookToast() {
+    const cur = window.toast;
+    if (typeof cur !== 'function' || cur.__tl38) return;
+    const wrapped = function (msg, kind) {
+      try { route(msg, kind); } catch (_) {}
+      return undefined; // swallow: no center-screen toast
+    };
+    wrapped.__tl38 = true;
+    wrapped.__tlOrig = cur;
+    window.toast = wrapped;
+    try { toast = wrapped; } catch (_) {}
+  }
+  hookToast();
+
+  // Catch anything appended straight into #toasts
+  function drainToasts() {
+    const box = document.getElementById('toasts');
+    if (!box) return;
+    while (box.firstChild) {
+      const n = box.firstChild;
+      const txt = clean(n.textContent);
+      box.removeChild(n);
+      if (txt) route(txt, /\b(bad|warn)\b/.test(n.className || '') ? 'bad' : '');
+    }
+  }
+
+  // ---------- banners (read even while hidden) ----------
+  const bState = {};
+  const MILESTONES = [300, 180, 120, 60, 30, 10, 5];
+  function bannerInfo(el) {
+    const tag = clean((el.querySelector('.rb-tag') || {}).textContent || '');
+    const title = clean((el.querySelector('.rb-title') || {}).textContent || '');
+    const subEl = el.querySelector('.rb-sub');
+    let sub = clean(subEl ? subEl.textContent : '');
+    const timer = clean((el.querySelector('.rb-timer') || {}).textContent || '');
+    let full = '';
+    try { const c = el.cloneNode(true); c.querySelectorAll('.tl33-tools, .tl-hw-tools, .tlBottomCloseBar').forEach(x => x.remove()); full = clean(c.textContent); } catch (_) { full = clean(el.textContent); }
+    full = full.replace(/[⋮–×✕]+\s*$/g, '').trim();
+    return { tag, title, sub, timer, full };
+  }
+  function secsOf(timer) {
+    const m = /^(\d+):(\d\d)$/.exec(timer || '');
+    if (m) return (+m[1]) * 60 + (+m[2]);
+    return null;
+  }
+  function watchBanner(id, tab, who) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const inlineShown = id === 'tlAutoAlarmToast' ? el.classList.contains('show') : !!(el.style.display && el.style.display !== 'none');
+    const st = bState[id] || (bState[id] = { active: false, phase: '', ms: new Set(), last: '' });
+    if (!inlineShown) { st.active = false; st.phase = ''; st.ms = new Set(); st.last = ''; return; }
+    const info = bannerInfo(el);
+    if (!info.full) return;
+    if (tab === 'raids' && (info.tag || info.timer)) {
+      const phase = info.tag || 'raid';
+      const secs = secsOf(info.timer);
+      // strip changing distance so movement doesn't spam
+      const sub = info.sub.replace(/·\s*[NSEW]{1,2}\s*·\s*\d+ tiles/i, '').replace(/\d+\/\d+ HP/g, '').replace(/\d+ vanguard left/g, '').replace(/Boss in \d+s/g, '').replace(/\d+ raiders?/g, '');
+      if (!st.active || st.phase !== phase) {
+        st.active = true; st.phase = phase; st.ms = new Set();
+        let msg = phase + ': ' + info.title + (sub ? ' — ' + sub : '');
+        if (secs != null) msg += ' (' + info.timer + ')';
+        route(msg, '', 'raids', who);
+        if (secs != null) for (const m of MILESTONES) if (secs <= m) st.ms.add(m);
+        return;
+      }
+      if (secs != null) {
+        // log only milestone crossings (…60s / 30s / 10s / 5s)
+        let hit = null;
+        for (const m of MILESTONES) if (secs <= m && !st.ms.has(m)) { st.ms.add(m); hit = m; }
+        if (hit != null && secs > 0) route(phase + ': ' + info.title + ' — ' + hit + 's remaining', '', 'raids', who);
+      }
+      return;
+    }
+    st.active = true;
+    if (st.last === info.full) return;
+    st.last = info.full;
+    route(info.full, tab === 'server' ? 'warn' : '', tab, who);
+  }
+
+  // ---------- beginner hints ----------
+  let lastHint = '';
+  function watchHint() {
+    const el = document.getElementById('tl35Hint');
+    if (!el) return;
+    const t = clean(el.textContent);
+    if (el.classList.contains('show') && t && t !== lastHint) { lastHint = t; route(t, 'good', 'game', 'Tip'); }
+  }
+
+  // ================================================================ Chat tabs: All + Game Log
+  function lineHtml(m, cls) {
+    const time = new Date(m.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return '<div class="cw-line ' + cls + '"><time>' + time + '</time><b>' + esc(m.who) + ':</b> ' + esc(m.text) + '</div>';
+  }
+  function evLogs() {
+    try { return window.TL_CHAT_EVENTS ? window.TL_CHAT_EVENTS.logs() : { server: [], raids: [] }; } catch (_) { return { server: [], raids: [] }; }
+  }
+  function ensureTabs(win) {
+    const tabs = win.querySelector('.cw-tabs');
+    if (!tabs || !tabs.querySelector('.cw-tab[data-ct="server"]')) return; // wait for mod5 + mod34
+    if (win.dataset.tl38) return;
+    win.dataset.tl38 = '1';
+    const mk = (ct, label, badge) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'cw-tab tl38-tab'; b.dataset.ct = ct; b.innerHTML = label + (badge ? '<span class="tl38-badge" style="display:none">0</span>' : ''); return b; };
+    const all = mk('all', '📜 All');
+    const game = mk('gamelog', '⚔️ Game Log', true);
+    tabs.insertBefore(all, tabs.firstChild);
+    tabs.appendChild(game);
+    const anchor = win.querySelector('.cw-body:not(.tl-inv-pane):not(.tl-grp-pane):not(.tl34-pane):not(.tl38-pane)');
+    for (const k of ['all', 'gamelog']) {
+      const p = document.createElement('div');
+      p.className = 'cw-body tl38-pane';
+      p.dataset.pane = k;
+      p.style.display = 'none';
+      if (anchor) anchor.after(p); else tabs.after(p);
+    }
+    tabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('.cw-tab');
+      if (!btn) return;
+      const t = btn.dataset.ct;
+      if (t === 'all' || t === 'gamelog') { e.preventDefault(); e.stopPropagation(); switchTab(win, t); }
+      else {
+        win._tl38Tab = null;
+        win.querySelectorAll('.tl38-pane').forEach(p => { p.style.display = 'none'; });
+        all.classList.remove('on'); game.classList.remove('on');
+      }
+    }, true);
+  }
+  function switchTab(win, t) {
+    win._tl38Tab = t;
+    win._tl34Tab = t;
+    win._activeTab = t;
+    const tabs = win.querySelector('.cw-tabs');
+    if (tabs) tabs.querySelectorAll('.cw-tab').forEach(b => b.classList.toggle('on', b.dataset.ct === t));
+    const body = win.querySelector('.cw-body:not(.tl-inv-pane):not(.tl-grp-pane):not(.tl34-pane):not(.tl38-pane)');
+    if (body) body.style.display = 'none';
+    win.querySelectorAll('.tl-inv-pane, .tl-grp-pane, .tl34-pane').forEach(p => { p.style.display = 'none'; });
+    win.querySelectorAll('.tl38-pane').forEach(p => { p.style.display = p.dataset.pane === t ? '' : 'none'; });
+    if (t === 'gamelog') unreadGame = 0;
+    renderWin(win);
+  }
+  function renderWin(win) {
+    const ev = evLogs();
+    const gp = win.querySelector('.tl38-pane[data-pane="gamelog"]');
+    if (gp) {
+      const key = 'g' + gameLog.length;
+      if (gp.dataset.n !== key || win._tl38Tab === 'gamelog') {
+        gp.innerHTML = gameLog.length ? gameLog.map(m => lineHtml(m, 'g38')).join('') : '<div class="cw-line mut">No game log entries yet. Loot, gathering, XP, gold, level-ups, crafting, quests and tips are logged here.</div>';
+        gp.dataset.n = key;
+        gp.scrollTop = gp.scrollHeight;
+      }
+    }
+    const ap = win.querySelector('.tl38-pane[data-pane="all"]');
+    if (ap) {
+      let chat = [];
+      try { if (typeof CHAT !== 'undefined' && CHAT.hist) chat = (CHAT.hist.main || []).map(m => ({ text: clean(m.text), who: m.who || '', t: m.t || 0, c: 'c38' })); } catch (_) {}
+      const merged = chat
+        .concat(gameLog.map(m => ({ ...m, c: 'g38' })))
+        .concat((ev.server || []).map(m => ({ ...m, c: 's38' })))
+        .concat((ev.raids || []).map(m => ({ ...m, c: 'r38' })))
+        .sort((a, b) => (a.t || 0) - (b.t || 0)).slice(-160);
+      const key = 'a' + merged.length + ':' + (merged.length ? merged[merged.length - 1].t : 0);
+      if (ap.dataset.n !== key) {
+        ap.innerHTML = merged.length ? merged.map(m => lineHtml(m, m.c)).join('') : '<div class="cw-line mut">Everything appears here: chat, game log, server events, raids & world.</div>';
+        ap.dataset.n = key;
+        ap.scrollTop = ap.scrollHeight;
+      }
+    }
+    const badge = win.querySelector('.cw-tab[data-ct="gamelog"] .tl38-badge');
+    if (badge) { badge.textContent = unreadGame > 99 ? '99+' : String(unreadGame); badge.style.display = unreadGame > 0 ? 'inline-block' : 'none'; }
+  }
+  function renderAll() { chatWins().forEach(w => { ensureTabs(w); renderWin(w); }); }
+
+  // ================================================================ 2. Six-hub bottom toolbar
+  const clickEl = (sel) => { const e = typeof sel === 'string' ? document.querySelector(sel) : sel; if (e) { e.click(); return true; } return false; };
+  const panel = (k) => { try { if (typeof openPanel === 'function') openPanel(k); } catch (_) {} };
+  const realm = (t) => { if (window.TL_MMO && window.TL_MMO.openRealmHub) window.TL_MMO.openRealmHub(t); };
+  const exp = (fn) => { if (window.TL_EXPANSION && window.TL_EXPANSION[fn]) window.TL_EXPANSION[fn](); };
+  function openChat() {
+    const w = document.querySelector('#chatDock .chatwin, body > .chatwin');
+    if (w && w.getClientRects().length) return;
+    if (!clickEl('#abTopChat')) clickEl('#btnChat');
+  }
+  function showQuests() {
+    const g = document.getElementById('tlStarterGuide');
+    try { if (window.TL_WIN33 && window.TL_WIN33.setShown) window.TL_WIN33.setShown('guide', true); } catch (_) {}
+    if (g) { g.classList.remove('tl33-hidden', 'tl-hw-hidden', 'collapsed'); g.classList.add('show'); g.style.removeProperty('display'); }
+    route('🧭 Quests: your Starter Guide checklist is now shown on screen (hide it anytime from 🧩 HUD).', 'good', 'game', 'Quests');
+  }
+
+  const HUBS = [
+    { id: 'tl38Bag', icon: '🎒', label: 'Bag', direct: () => { if (!clickEl('#abBag')) panel('bag'); }, caret: true, title: 'Bag & Inventory',
+      items: [
+        ['🎒', 'Inventory / Bag', () => { if (!clickEl('#abBag')) panel('bag'); }],
+        ['🛡️', 'Equipment / Character', () => panel('char')],
+        ['🎽', 'Gear Loadouts', () => { if (window.TL_MMO35 && window.TL_MMO35.openLoadouts) window.TL_MMO35.openLoadouts(); }],
+        ['⚒️', 'Crafting', () => panel('craft')],
+        ['✨', 'Skills / Arts', () => { if (!clickEl('#abSkills')) panel('skills'); }],
+        ['🎨', 'Dyes & Gear', () => panel('bag')],
+        ['🐾', 'Summons', () => { if (!clickEl('#abSummons') && window.TL_TAME) window.TL_TAME.open(); }]
+      ] },
+    { id: 'tl38Adv', icon: '⚔️', label: 'Adventures', title: 'Adventures',
+      items: [
+        ['🧭', 'Quests', showQuests],
+        ['📅', 'Daily Goals', () => { if (!clickEl('#abDaily35') && window.TL_MMO35) window.TL_MMO35.openDaily(); }],
+        ['💀', 'Slayer Contracts', () => exp('openSlayer')],
+        ['📖', 'Bestiary', () => exp('openSlayer')],
+        ['🌀', 'Endless Rifts', () => exp('openRifts')],
+        ['🎯', 'Bounty Board', () => realm('bounty')],
+        ['🐉', 'World Bosses / Raids', () => realm('boss')],
+        ['🗡️', 'Attack', () => clickEl('#abAttack')],
+        ['⚔️', 'Auto-Attack', () => clickEl('#abAuto')],
+        ['🐎', 'Mounts & Pets', () => realm('mounts')],
+        ['🎣', 'Fishing & Hunting', () => { if (window.TL_WORLD && window.TL_WORLD.openPanel) window.TL_WORLD.openPanel(); }],
+        ['🎓', 'School', () => { if (typeof window.openSchool === 'function') window.openSchool(); else panel('school'); }],
+        ['🏛️', 'Class Masters', () => { if (window.TL_CLASSMASTER && window.TL_CLASSMASTER.openMaster) window.TL_CLASSMASTER.openMaster('beast'); }],
+        ['⚔️', 'Combat & Ledger', () => panel('combat')],
+        ['📚', 'Encyclopedia', () => { if (window.TL_CYCLOPEDIA) window.TL_CYCLOPEDIA.openCyclopedia('items'); }]
+      ] },
+    { id: 'tl38Soc', icon: '🛡️', label: 'Social', title: 'Social',
+      items: [
+        ['🛡️', 'Clans', () => exp('openClans')],
+        ['🤝', 'Friends', () => { if (typeof window.openSocial === 'function') window.openSocial(); else clickEl('#abSocial'); }],
+        ['👥', 'Group / Party', () => { if (typeof window.openSocial === 'function') window.openSocial(); else clickEl('#abSocial'); }],
+        ['🔄', 'Trade', () => { if (window.TL_PZ && window.TL_PZ.openTradeModal) window.TL_PZ.openTradeModal(); }],
+        ['🏟️', 'Duel Arena', () => { if (window.TL_PZ && window.TL_PZ.openDuelModal) window.TL_PZ.openDuelModal(); }],
+        ['💬', 'Chat', openChat],
+        ['⚖️', 'Court & Skulls', () => { if (window.TL_COURT && window.TL_COURT.openCourtHearings) window.TL_COURT.openCourtHearings(); }]
+      ] },
+    { id: 'tl38Eco', icon: '🏪', label: 'Economy', title: 'Economy',
+      items: [
+        ['🏪', 'Shops / Store', () => panel('market')],
+        ['🏛️', 'Global Auction', () => realm('auction')],
+        ['🏠', 'Houses & Real Estate', () => realm('houses')],
+        ['🏦', 'Bank / Depot', () => { try { let s = null; try { s = typeof curSettlement === 'function' ? curSettlement() : null; } catch (_) {} openPanel('bank', { s }); } catch (_) { panel('bank'); } }],
+        ['👷', 'Employees', () => { if (typeof window.openEmployees === 'function') window.openEmployees(); else panel('employees'); }],
+        ['💎', 'Honing & Gems', () => realm('honing')],
+        ['📜', 'Realm Ledger', () => panel('log')],
+        ['⚖️', 'Council & Evictions', () => realm('council')]
+      ] },
+    { id: 'tl38Map', icon: '🗺️', label: 'Map', direct: () => { panel('map'); } },
+    { id: 'tl38Set', icon: '⚙️', label: 'Settings', direct: () => { if (typeof window.openSettingsModal === 'function') window.openSettingsModal(); else if (!clickEl('#abTopSettings')) clickEl('#gear'); }, caret: true, title: 'Settings & System',
+      items: [
+        ['⚙️', 'Settings', () => { if (typeof window.openSettingsModal === 'function') window.openSettingsModal(); }],
+        ['🧩', 'HUD Layout', () => { if (window.TL_WIN33 && window.TL_WIN33.toggleDrawer) window.TL_WIN33.toggleDrawer(); }],
+        ['☰', 'Saves', () => clickEl('#abTopSaves') || clickEl('#btnSys')],
+        ['💾', 'Save Now', () => { try { if (typeof save === 'function') save(); } catch (_) {} try { if (typeof saveHTML === 'function') saveHTML(); } catch (_) {} route('💾 Game saved!', 'good', 'server', 'System'); }],
+        ['📜', 'Game Menu', () => clickEl('#abMenu')],
+        ['❐', 'Window Mode', () => clickEl('#abTopWin')],
+        ['🗕', 'Minimize', () => clickEl('#abTopMin')],
+        ['⛶', 'Fullscreen', () => clickEl('#abTopFull')],
+        ['❓', 'Help / Controls', () => { const m = document.getElementById('tlMenuDrawer'); clickEl('#abMenu'); setTimeout(() => clickEl('#miHelp'), 60); void m; }]
+      ] }
+  ];
+
+  let pop = null, popHub = null;
+  function buildPop() {
+    if (pop) return;
+    pop = document.createElement('div');
+    pop.id = 'tl38Pop';
+    pop.className = 'tl38-pop';
+    pop.setAttribute('role', 'menu');
+    document.body.appendChild(pop);
+    pop.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-close]');
+      if (c) { closePop(); return; }
+      const b = e.target.closest('.it');
+      if (!b) return;
+      const hub = HUBS.find(h => h.id === popHub);
+      const it = hub && hub.items[+b.dataset.i];
+      closePop();
+      if (it) { try { it[2](); } catch (err) { window.__tl38Err = String(err && err.stack || err); } }
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!pop.classList.contains('open')) return;
+      if (pop.contains(e.target) || (e.target.closest && e.target.closest('.tl38-hub'))) return;
+      closePop();
+    }, true);
+  }
+  function closePop() { if (pop) pop.classList.remove('open'); popHub = null; document.querySelectorAll('#actionbar .tl38-hub.on').forEach(b => b.classList.remove('on')); }
+  function openPop(hub) {
+    buildPop();
+    if (popHub === hub.id) { closePop(); return; }
+    closePop();
+    try { if (window.TL_TIBIA_UI && window.TL_TIBIA_UI.closeMenu) window.TL_TIBIA_UI.closeMenu(); } catch (_) {}
+    popHub = hub.id;
+    pop.innerHTML = '<div class="h"><span>' + hub.icon + ' ' + esc(hub.title || hub.label) + '</span><button type="button" data-close aria-label="Close">✕</button></div>' +
+      '<div class="grid">' + hub.items.map((it, i) => '<button type="button" class="it" data-i="' + i + '"><span class="ic">' + it[0] + '</span><span>' + esc(it[1]) + '</span></button>').join('') + '</div>';
+    pop.classList.add('open');
+    const btn = document.getElementById(hub.id);
+    if (btn) btn.classList.add('on');
+    const ab = document.getElementById('actionbar');
+    const r = (btn || ab).getBoundingClientRect();
+    const abr = ab ? ab.getBoundingClientRect() : r;
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    let left = Math.round(r.left + r.width / 2 - pw / 2);
+    left = Math.max(8, Math.min(window.innerWidth - pw - 8, left));
+    let bottomAnchor = abr.top;
+    const sb = document.getElementById('tlSkillItemBar');
+    if (sb && sb.getClientRects().length) bottomAnchor = Math.min(bottomAnchor, sb.getBoundingClientRect().top);
+    pop.style.left = left + 'px';
+    pop.style.top = Math.max(8, Math.round(bottomAnchor - ph - 8)) + 'px';
+  }
+
+  function ensureHubs() {
+    const ab = document.getElementById('actionbar');
+    if (!ab) return;
+    for (const hub of HUBS) {
+      let b = document.getElementById(hub.id);
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.id = hub.id;
+        b.className = 'tl38-hub';
+        b.title = hub.title || hub.label;
+        b.innerHTML = '<span class="tl-di">' + hub.icon + '</span><span class="tl-dl">' + hub.label + '</span>' + (hub.id === 'tl38Bag' ? '<span class="tl38-badge" id="tl38BagBadge"></span>' : '') + (hub.caret ? '<span class="tl38-caret" data-caret="1" title="More">▾</span>' : '');
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (hub.caret && e.target.closest && e.target.closest('[data-caret]')) { openPop(hub); return; }
+          if (hub.direct) { closePop(); hub.direct(); }
+          else openPop(hub);
+        });
+        if (hub.caret) {
+          let lp = 0;
+          b.addEventListener('pointerdown', () => { lp = setTimeout(() => { lp = -1; openPop(hub); }, 550); });
+          const cancel = () => { if (lp > 0) clearTimeout(lp); };
+          b.addEventListener('pointerup', cancel); b.addEventListener('pointerleave', cancel);
+          b.addEventListener('click', (e) => { if (lp === -1) { lp = 0; e.stopImmediatePropagation(); } }, true);
+        }
+        ab.appendChild(b);
+      }
+    }
+    // order: tools, Bag, Adventures, Social, Economy, Map, Settings, then stashed
+    const tools = ab.querySelector(':scope > .tl33-tools');
+    let ref = tools ? tools.nextSibling : ab.firstChild;
+    for (const hub of HUBS) {
+      const b = document.getElementById(hub.id);
+      if (b !== ref) ab.insertBefore(b, ref);
+      ref = b.nextSibling;
+    }
+    for (const c of Array.from(ab.children)) {
+      if (c.classList.contains('tl38-hub') || c.classList.contains('tl33-tools')) continue;
+      c.classList.add('tl38-stash');
+      c.setAttribute('aria-hidden', 'true');
+      c.tabIndex = -1;
+    }
+    const badge = document.getElementById('tl38BagBadge');
+    const src = document.getElementById('tlBagBadge');
+    if (badge && src && badge.textContent !== src.textContent) badge.textContent = src.textContent;
+  }
+
+  // ---------- clean default screen: hide starter checklist on first load (re-open via 🧩 HUD or Adventures → Quests) ----------
+  function cleanDefaults() {
+    try {
+      if (localStorage.getItem('tl38CleanDefaults') === '1') return;
+      if (typeof S === 'undefined' || !S || !S.running) return;
+      localStorage.setItem('tl38CleanDefaults', '1');
+      if (window.TL_WIN33 && window.TL_WIN33.setShown) window.TL_WIN33.setShown('guide', false);
+      const g = document.getElementById('tlStarterGuide');
+      if (g) g.classList.remove('show');
+    } catch (_) {}
+  }
+
+  setInterval(() => {
+    try {
+      hookToast();
+      drainToasts();
+      watchBanner('tlRaidBanner', 'raids', 'Raid');
+      watchBanner('tlBossBanner', 'raids', 'World Boss');
+      watchBanner('tlAcBanner', 'server', 'Anti-Cheat');
+      watchBanner('tlAutoAlarmToast', 'server', 'Alarm');
+      watchHint();
+      renderAll();
+      ensureHubs();
+      cleanDefaults();
+    } catch (e) { if (!window.__tl38Err) window.__tl38Err = String(e && e.stack || e); }
+  }, 300);
+  ensureHubs();
+
+  window.TL_UI38 = {
+    route, classify,
+    gameLog: () => JSON.parse(JSON.stringify(gameLog)),
+    openHub: (id) => { const h = HUBS.find(x => x.id === id || x.label === id); if (h) openPop(h); },
+    closePop,
+    hubs: () => HUBS.map(h => h.label),
+    err: () => window.__tl38Err || null
   };
 })();
 
