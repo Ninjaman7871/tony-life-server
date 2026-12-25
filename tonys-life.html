@@ -4040,7 +4040,7 @@ resize();
    14. town hall totems — clans, names and civic reform
    ================================================================ */
 const CLAN_FEE = 500, CLAN_RENAME_FEE = 250, RANK_RENAME_FEE = 100, NAME_FEE = 150, OFFICE_RENAME_FEE = 200;
-const CLAN_MAX = 24, CLAN_SPACING = 3;
+const CLAN_MAX = 25, CLAN_SPACING = 3;
 const CLAN_RANKS = ['leader', 'sub', 'enforcer', 'member'];
 const CLAN_PERMS = ['invite', 'kick', 'promote', 'ranks', 'treasury', 'rename'];
 const CLAN_PERM_LABEL = { invite: 'Invite', kick: 'Kick', promote: 'Promote', ranks: 'Edit ranks', treasury: 'Coffers', rename: 'Rename clan' };
@@ -6698,6 +6698,24 @@ setInterval(() => {
   applyLayout();
 })();
 </script>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -22117,7 +22135,7 @@ setInterval(() => {
     for (const s of settingsBoxes()) { if (isShown(s)) out.push(s); }
     // Any other fixed dialog that carries a close control (future windows)
     for (const d of document.body.children) {
-      if (out.includes(d) || d.id === 'tlHudMiniWrap' || d.id === 'boot' || d.id === 'hud') continue;
+      if (out.includes(d) || d.id === 'tlHudMiniWrap' || d.id === 'boot' || d.id === 'hud' || /^tl35/.test(d.id || '') || d.id === 'tlHudDrawer' || d.id === 'tlHudPill') continue;
       const cs = getComputedStyle(d);
       if (cs.position !== 'fixed' || !isShown(d)) continue;
       const r = d.getBoundingClientRect();
@@ -28372,6 +28390,2888 @@ setInterval(() => {
     target: () => { const t = currentTarget(); return t ? { kind: t.kind, name: t.ref.name || t.ref.kind, x: t.ref.x, y: t.ref.y, d: G() ? D(P.x, P.y, t.ref.x, t.ref.y) : null } : null; },
     testAlarm: () => { chime(); alarmToast('🔔 ALARM: Test — alarm sound OK!'); },
     checkAlarm
+  };
+})();
+
+</script>
+<script>
+// tony juice 420 — mod32: Easy Gathering (Chop / Mine / Fish / Forage) — Gather tab, proximity pill, forgiving taps
+(function () {
+  'use strict';
+  if (window.TL_GATHER) return;
+
+  const RANGE = 25;          // search radius for Gather-tab actions
+  const NEAR = 4.5;          // proximity pill radius
+  const SNAP = 1.2;          // forgiving tap radius
+  const MINING = new Set(['iron_ore', 'copper_ore', 'stone', 'frost_crystal', 'sunstone', 'aether_shard', 'star_fragment']);
+  const KINDS = {
+    chop:   { icon: '🪓', label: 'Chop Tree', near: '🪓 Chop Tree' },
+    mine:   { icon: '⛏️', label: 'Mine Ore',  near: '⛏️ Mine Ore' },
+    fish:   { icon: '🎣', label: 'Fish',      near: '🎣 Fish Here' },
+    forage: { icon: '🌿', label: 'Forage',    near: '🌿 Forage' }
+  };
+  const ORDER = ['chop', 'mine', 'fish', 'forage'];
+
+  const G = {
+    mode: 'skills',
+    auto: false,
+    lastKind: null,
+    job: null,          // { kind, target, started, phase, manual }
+    autoTimer: 0,
+    stats: { chop: 0, mine: 0, fish: 0, forage: 0, snaps: 0, autoRuns: 0, cancels: [] }
+  };
+
+  const P_ = () => (typeof P !== 'undefined' && P) ? P : null;
+  const running = () => { try { return typeof S !== 'undefined' && S && S.running && !!P_(); } catch (_) { return false; } };
+  const inZone = () => { try { return !!(window.TL_ZONES && TL_ZONES.active); } catch (_) { return false; } };
+  function toast(m, k) { try { if (typeof window.toast === 'function') window.toast(m, k); } catch (_) {} }
+  const D = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+  function walkable(x, y) { try { return typeof canWalk === 'function' ? canWalk(x, y) : true; } catch (_) { return true; } }
+  function countItem(id) { const p = P_(); if (!p || !Array.isArray(p.inv)) return 0; const s = p.inv.find(i => i && i.id === id); return s ? s.qty : 0; }
+  function hasToolK(kind) { try { return typeof hasTool === 'function' ? !!hasTool(kind) : false; } catch (_) { return false; } }
+  function hasRod() {
+    const p = P_(); if (!p) return false;
+    if (countItem('fishing_rod') > 0) return true;
+    try { return !!(p.equip && Object.values(p.equip).includes('fishing_rod')); } catch (_) { return false; }
+  }
+  function itemName(id) { try { return (typeof ITEMS !== 'undefined' && ITEMS[id] && ITEMS[id].n) || id; } catch (_) { return id; } }
+
+  // ---------------- Resource discovery ----------------
+  function nodeKind(n) {
+    if (!n) return null;
+    if (n.item === 'fish') return 'fish';
+    if (n.tool === 'pickaxe' || MINING.has(n.item)) return 'mine';
+    return 'forage';
+  }
+  function corpses() {
+    try { return (window.TL_BLOOD && typeof TL_BLOOD.getCorpses === 'function') ? (TL_BLOOD.getCorpses() || []) : []; } catch (_) { return []; }
+  }
+  function corpseHarvestable(c) { return !!c && ((c.stage === 'corpse' && c.peltLeft) || c.bonesLeft); }
+
+  function isWaterTile(x, y) {
+    if (x < 0 || y < 0 || x >= W.w || y >= W.h) return false;
+    const bm = W.biome[y * W.w + x];
+    return bm === BIOME.WATER || bm === BIOME.SHALLOW || bm === BIOME.COAST;
+  }
+  function shoreWaterNear(x, y) {
+    // Same test mod17's startFishing uses (water within 3 tiles), but require adjacency for a clean shoreline stand.
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      if (isWaterTile(x + dx, y + dy)) return true;
+    }
+    return false;
+  }
+  function playerNearWater() {
+    try { return !!(window.TL_WORLD && typeof TL_WORLD.isWaterNear === 'function' && TL_WORLD.isWaterNear()); } catch (_) { return false; }
+  }
+
+  // Returns list of candidates {kind, type, o, x, y, d} sorted by distance
+  function findCandidates(kind, maxR) {
+    const p = P_(); const out = [];
+    if (!p || typeof W === 'undefined' || !W) return out;
+    const R = maxR || RANGE;
+    if (kind === 'chop' && Array.isArray(W.trees)) {
+      for (const tr of W.trees) {
+        if (!tr || tr.respawn > 0 || tr.hp <= 0) continue;
+        const d = D(p.x, p.y, tr.x + .5, tr.y + .5);
+        if (d <= R) out.push({ kind, type: 'tree', o: tr, x: tr.x + .5, y: tr.y + .5, d });
+      }
+    } else if ((kind === 'mine' || kind === 'forage') && Array.isArray(W.nodes)) {
+      for (const n of W.nodes) {
+        if (!n || n.respawn > 0) continue;
+        if (nodeKind(n) !== kind) continue;
+        const d = D(p.x, p.y, n.x + .5, n.y + .5);
+        if (d <= R) out.push({ kind, type: 'node', o: n, x: n.x + .5, y: n.y + .5, d });
+      }
+      if (kind === 'forage') {
+        for (const c of corpses()) {
+          if (!corpseHarvestable(c)) continue;
+          const d = D(p.x, p.y, c.x, c.y);
+          if (d <= R) out.push({ kind, type: 'corpse', o: c, x: c.x, y: c.y, d });
+        }
+      }
+    } else if (kind === 'fish') {
+      if (Array.isArray(W.nodes)) {
+        for (const n of W.nodes) {
+          if (!n || n.respawn > 0 || n.item !== 'fish') continue;
+          const d = D(p.x, p.y, n.x + .5, n.y + .5);
+          if (d <= R) out.push({ kind, type: 'node', o: n, x: n.x + .5, y: n.y + .5, d });
+        }
+      }
+      if (playerNearWater()) {
+        out.push({ kind, type: 'shore', o: null, x: p.x, y: p.y, d: 0 });
+      } else {
+        const px = Math.floor(p.x), py = Math.floor(p.y);
+        let best = null;
+        for (let y = Math.max(1, py - R); y <= Math.min(W.h - 2, py + R); y++) {
+          for (let x = Math.max(1, px - R); x <= Math.min(W.w - 2, px + R); x++) {
+            const d = D(p.x, p.y, x + .5, y + .5);
+            if (d > R || (best && d >= best.d)) continue;
+            if (!walkable(x + .5, y + .5)) continue;
+            if (!shoreWaterNear(x, y)) continue;
+            best = { kind, type: 'shore', o: null, x: x + .5, y: y + .5, d };
+          }
+        }
+        if (best) out.push(best);
+      }
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out;
+  }
+
+  function toolOk(kind, c, quiet) {
+    if (kind === 'chop' && !hasToolK('axe')) {
+      if (!quiet) toast("🪓 You need a Woodcutter's Axe. Buy one at the General Store (70g) or craft one from planks and iron.", 'bad');
+      return false;
+    }
+    if (kind === 'mine') {
+      const needsPick = c && c.o && c.o.tool === 'pickaxe';
+      if (needsPick && !hasToolK('pickaxe')) {
+        if (!quiet) toast("⛏️ You need a Miner's Pick to mine ore. Buy one at the General Store or craft one.", 'bad');
+        return false;
+      }
+    }
+    if (kind === 'fish' && (!c || c.type === 'shore') && !hasRod()) {
+      if (!quiet) toast('🎣 You need a Fishing Rod (sold in shops).', 'bad');
+      return false;
+    }
+    return true;
+  }
+
+  // ---------------- Walking + acting ----------------
+  function stopMoving() { const p = P_(); if (!p) return; p.tx = null; p.ty = null; p.path = null; p.onArrive = null; p.moving = false; }
+
+  function stillThere(c) {
+    if (!c) return false;
+    if (c.type === 'tree') return c.o && c.o.respawn <= 0 && c.o.hp > 0 && W.trees.includes(c.o);
+    if (c.type === 'node') return c.o && c.o.respawn <= 0 && W.nodes.includes(c.o);
+    if (c.type === 'corpse') return corpseHarvestable(c.o) && corpses().includes(c.o);
+    return true;
+  }
+
+  function perform(kind, c) {
+    const p = P_(); if (!p) return false;
+    try {
+      if (kind === 'chop' && c.type === 'tree') {
+        const before = c.o.respawn;
+        chopTree(c.o);
+        if (c.o.respawn > 0 && before <= 0) { G.stats.chop++; return true; }
+        return false;
+      }
+      if (c.type === 'node') {
+        const before = c.o.respawn;
+        gatherNode(c.o);
+        if (c.o.respawn > 0 && before <= 0) { G.stats[kind === 'fish' ? 'fish' : kind]++; return true; }
+        return false;
+      }
+      if (kind === 'forage' && c.type === 'corpse') {
+        const id = c.o.id;
+        let ok = false;
+        if (c.o.stage === 'corpse' && c.o.peltLeft) ok = TL_BLOOD.harvestPelt(id);
+        else if (c.o.bonesLeft) ok = TL_BLOOD.harvestBones(id);
+        if (ok) G.stats.forage++;
+        return !!ok;
+      }
+      if (kind === 'fish' && c.type === 'shore') {
+        if (!window.TL_WORLD || typeof TL_WORLD.startFishing !== 'function') { toast('Fishing is not available right now.', 'bad'); return false; }
+        if (TL_WORLD.fishing && TL_WORLD.fishing()) return true;
+        const r = TL_WORLD.startFishing();
+        if (r && r.ok) { G.stats.fish++; G.job && (G.job.phase = 'fishing'); return true; }
+        return false;
+      }
+    } catch (e) { window.__tlGatherErr = String(e && e.stack || e); }
+    return false;
+  }
+
+  function arriveDist(c) { return c.type === 'shore' ? 0.9 : 1.35; }
+
+  function startAction(kind, opts) {
+    opts = opts || {};
+    const p = P_();
+    if (!running() || !p) return false;
+    if (inZone()) { toast('Head back outside to gather.', 'bad'); return false; }
+    if (!KINDS[kind]) return false;
+    G.lastKind = kind;
+    const list = findCandidates(kind, opts.radius || RANGE);
+    if (!list.length) {
+      const nm = { chop: 'trees', mine: 'ore veins', fish: 'fishing spots', forage: 'herbs or harvestable remains' }[kind];
+      toast('No ' + nm + ' within ' + (opts.radius || RANGE) + ' tiles.', '');
+      if (G.auto) setAuto(false, 'No more ' + nm + ' nearby — Auto-Gather stopped.');
+      G.job = null;
+      return false;
+    }
+    const c = list[0];
+    if (!toolOk(kind, c, false)) { if (G.auto) setAuto(false); G.job = null; return false; }
+    G.job = { kind, target: c, started: performance.now(), phase: 'walk', lastPos: { x: p.x, y: p.y }, stuckAt: performance.now(), repaths: 0 };
+    const d = D(p.x, p.y, c.x, c.y);
+    if (d <= arriveDist(c)) { finishWalk(); return true; }
+    try { walkTo(p, c.x, c.y, () => { if (G.job && G.job.target === c) finishWalk(); }); } catch (e) { window.__tlGatherErr = String(e); }
+    return true;
+  }
+
+  function finishWalk() {
+    const j = G.job; const p = P_();
+    if (!j || !p || j.phase !== 'walk') return;
+    const c = j.target;
+    if (!stillThere(c)) { nextOrStop(j.kind, 'gone'); return; }
+    const d = D(p.x, p.y, c.x, c.y);
+    if (d > arriveDist(c) + 0.6) {
+      // Path ended short (blocked). Try an adjacent standing tile once.
+      if (j.repaths < 2 && c.type !== 'shore') {
+        j.repaths++;
+        const alt = adjacentStand(c);
+        if (alt) { try { walkTo(p, alt.x, alt.y, () => { if (G.job === j) finishWalk(); }); } catch (_) {} j.started = performance.now(); return; }
+      }
+      if (d > 2.4) { toast('Could not reach that spot.', 'bad'); nextOrStop(j.kind, 'unreachable'); return; }
+    }
+    const ok = perform(j.kind, c);
+    if (j.kind === 'fish' && c.type === 'shore' && ok) { j.phase = 'fishing'; j.castAt = performance.now(); return; }
+    j.phase = 'done';
+    G.job = null;
+    if (G.auto) scheduleAuto(j.kind, ok ? 650 : 900);
+  }
+
+  function adjacentStand(c) {
+    const p = P_(); let best = null;
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) {
+      const x = Math.floor(c.x) + dx + .5, y = Math.floor(c.y) + dy + .5;
+      if (!walkable(x, y)) continue;
+      const d = D(p.x, p.y, x, y);
+      if (!best || d < best.d) best = { x, y, d };
+    }
+    return best;
+  }
+
+  function nextOrStop(kind, why) {
+    G.job = null;
+    if (G.auto) scheduleAuto(kind, 400);
+  }
+
+  function scheduleAuto(kind, delay) {
+    clearTimeout(G.autoTimer);
+    G.autoTimer = setTimeout(() => {
+      if (!G.auto || !running()) return;
+      G.stats.autoRuns++;
+      startAction(kind, { auto: true });
+    }, delay || 600);
+  }
+
+  function setAuto(on, msg) {
+    G.auto = !!on;
+    if (!G.auto) clearTimeout(G.autoTimer);
+    updateButtons();
+    if (msg) toast(msg, '');
+    else toast(G.auto ? '🔁 Auto-Gather ON' + (G.lastKind ? ' — ' + KINDS[G.lastKind].label : ' — tap Chop, Mine, Fish or Forage') : '🔁 Auto-Gather OFF', G.auto ? 'good' : '');
+    if (G.auto && G.lastKind && !G.job) scheduleAuto(G.lastKind, 200);
+  }
+
+  function cancelJob(why) {
+    if (G.job || G.auto) G.stats.cancels.push(why || 'manual');
+    G.job = null;
+    if (G.auto) { G.auto = false; clearTimeout(G.autoTimer); updateButtons(); toast('🔁 Auto-Gather stopped (you moved).', ''); }
+  }
+
+  // Job watchdog: arrival fallback, stuck detection, fishing completion
+  setInterval(() => {
+    try {
+      const j = G.job; const p = P_();
+      if (!j || !p || !running()) return;
+      const now = performance.now();
+      if (j.phase === 'walk') {
+        const c = j.target;
+        if (!stillThere(c)) { G.job = null; if (G.auto) scheduleAuto(j.kind, 300); return; }
+        const d = D(p.x, p.y, c.x, c.y);
+        if (d <= arriveDist(c) && c.type !== 'shore') { stopMoving(); finishWalk(); return; }
+        if (d <= arriveDist(c) && c.type === 'shore') { stopMoving(); finishWalk(); return; }
+        if (D(p.x, p.y, j.lastPos.x, j.lastPos.y) > 0.05) { j.lastPos = { x: p.x, y: p.y }; j.stuckAt = now; }
+        const idle = p.tx == null && (!p.path || !p.path.length);
+        if ((idle && now - j.stuckAt > 700) || now - j.stuckAt > 3500 || now - j.started > 30000) { finishWalk(); }
+      } else if (j.phase === 'fishing') {
+        const f = window.TL_WORLD && TL_WORLD.fishing ? TL_WORLD.fishing() : null;
+        if (f && f.bite && G.auto && typeof TL_WORLD.reelIn === 'function') { try { TL_WORLD.reelIn(); } catch (_) {} }
+        const f2 = window.TL_WORLD && TL_WORLD.fishing ? TL_WORLD.fishing() : null;
+        if (!f2 && now - (j.castAt || now) > 800) {
+          G.job = null;
+          if (G.auto) scheduleAuto('fish', 700);
+        }
+      }
+    } catch (e) { window.__tlGatherErr = String(e && e.stack || e); }
+  }, 150);
+
+  // Manual movement cancels auto-gather / current gather walk
+  addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    const k = String(e.key || '').toLowerCase();
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) cancelJob('key');
+  }, true);
+  function hookCanvas() {
+    const cv = document.querySelector('canvas#cv') || document.querySelector('canvas');
+    if (!cv || cv.__tlGatherHook) return;
+    cv.__tlGatherHook = true;
+    cv.addEventListener('pointerdown', () => { if (G.job || G.auto) cancelJob('tap'); }, true);
+  }
+
+  // ---------------- Forgiving tap-to-gather ----------------
+  function snapToolOk(kind, o) {
+    if (kind === 'chop') return hasToolK('axe');
+    if (kind === 'mine') return !o.tool || hasToolK(o.tool);
+    return true;
+  }
+  function installPickHook() {
+    try {
+      if (typeof pickAt !== 'function' || pickAt.__tlGather) return;
+      const prev = pickAt;
+      const wrapped = function (mx, my) {
+        const hit = prev.apply(this, arguments);
+        try {
+          if (!hit || hit.t !== 'ground' || !running() || inZone()) return hit;
+          const tl = screenToTile(mx, my);
+          let best = null, bd = SNAP;
+          for (const tr of (W.trees || [])) {
+            if (!tr || tr.respawn > 0 || tr.hp <= 0) continue;
+            const d = D(tr.x + .5, tr.y + .5, tl.x, tl.y);
+            if (d < bd && snapToolOk('chop', tr)) { bd = d; best = { t: 'tree', o: tr }; }
+          }
+          for (const n of (W.nodes || [])) {
+            if (!n || n.respawn > 0) continue;
+            const d = D(n.x + .5, n.y + .5, tl.x, tl.y);
+            if (d < bd && snapToolOk(nodeKind(n), n)) { bd = d; best = { t: 'node', o: n }; }
+          }
+          if (best) { G.stats.snaps++; return best; }
+        } catch (_) {}
+        return hit;
+      };
+      wrapped.__tlGather = true;
+      pickAt = wrapped;
+      window.pickAt = wrapped;
+    } catch (_) {}
+  }
+
+  // ---------------- UI: Gather tab ----------------
+  let gatherPage = null;
+  function injectCss() {
+    if (document.getElementById('tlGatherCss')) return;
+    const css = document.createElement('style');
+    css.id = 'tlGatherCss';
+    css.textContent = [
+      '#tlSkillItemBar .sib-track{width:300%!important}',
+      '#tlSkillItemBar .sib-page{width:33.3333%!important}',
+      '#tlSkillItemBar.mode-items .sib-track{transform:translateX(-33.3333%)!important}',
+      '#tlSkillItemBar.mode-gather .sib-track{transform:translateX(-66.6667%)!important}',
+      '#tlSkillItemBar .sib-page.gather-page{grid-template-columns:repeat(5,1fr)!important}',
+      '#tlSkillItemBar .sib-btn.gb-auto.on{border-color:#5fe08a;box-shadow:0 0 10px rgba(70,230,120,.75),0 0 0 1px rgba(95,224,138,.8) inset;background:linear-gradient(180deg,rgba(26,80,44,.95),rgba(12,40,24,.96))}',
+      '#tlSkillItemBar .sib-btn.gb-auto.on .sib-nm{color:#b8ffd0}',
+      '#tlSkillItemBar .sib-pill[data-mode="gather"]{white-space:nowrap}',
+      '#tlGatherNear{position:fixed;left:50%;transform:translateX(-50%);z-index:33;display:none;align-items:center;gap:6px;padding:7px 16px;border-radius:999px;border:1.5px solid #9be07a;background:linear-gradient(180deg,rgba(30,64,34,.95),rgba(14,32,20,.96));color:#eaffd8;font:800 13px Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.55),0 0 12px rgba(120,220,120,.35);white-space:nowrap;touch-action:manipulation}',
+      '#tlGatherNear.show{display:inline-flex}',
+      '#tlGatherNear:active{transform:translateX(-50%) scale(.96)}',
+      '@media (max-width:640px){#tlSkillItemBar .sib-pill{padding:2px 7px;font-size:10px}#tlGatherNear{font-size:12px;padding:6px 14px}#tlSkillItemBar .sib-viewport{margin:0 30px;width:calc(100% - 60px)!important}#tlSkillItemBar .sib-page.gather-page{padding-left:3px;padding-right:3px;gap:3px}}',
+      '@media (max-width:370px){#tlSkillItemBar .sib-pill{padding:2px 5px;font-size:9.5px}}'
+    ].join('\n');
+    document.head.appendChild(css);
+  }
+
+  function setGatherMode(m) {
+    const bar = document.getElementById('tlSkillItemBar'); if (!bar) return;
+    G.mode = m;
+    bar.classList.toggle('mode-gather', m === 'gather');
+    if (m === 'gather') {
+      bar.classList.remove('mode-items');
+      bar.querySelectorAll('.sib-pill').forEach(p => p.classList.toggle('on', p.dataset.mode === 'gather'));
+    }
+  }
+
+  function buildTab() {
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar || bar.dataset.tlGatherReady === '1') return;
+    const head = bar.querySelector('.sib-head');
+    const track = bar.querySelector('.sib-track');
+    if (!head || !track) return;
+    bar.dataset.tlGatherReady = '1';
+    injectCss();
+
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'sib-pill';
+    pill.dataset.mode = 'gather';
+    pill.id = 'tlSibGatherTab';
+    pill.textContent = '🪓 Gather';
+    const itemsPill = head.querySelector('.sib-pill[data-mode="items"]');
+    if (itemsPill && itemsPill.nextSibling) head.insertBefore(pill, itemsPill.nextSibling); else head.appendChild(pill);
+    pill.addEventListener('click', (e) => { e.stopPropagation(); setGatherMode('gather'); });
+
+    // Skills / Items pills: leave gather mode (mod24 handles its own state)
+    head.querySelectorAll('.sib-pill[data-mode="skills"],.sib-pill[data-mode="items"]').forEach(p => {
+      p.addEventListener('click', () => { G.mode = p.dataset.mode; bar.classList.remove('mode-gather'); pill.classList.remove('on'); });
+    });
+
+    gatherPage = document.createElement('div');
+    gatherPage.className = 'sib-page gather-page';
+    gatherPage.id = 'tlSibGather';
+    for (const k of ORDER) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sib-btn gb-' + k;
+      b.dataset.gather = k;
+      b.title = KINDS[k].label + ' — walk to the nearest one and ' + ({ chop: 'chop it', mine: 'mine it', fish: 'fish', forage: 'gather it' }[k]);
+      b.innerHTML = '<span class="sib-ic">' + KINDS[k].icon + '</span><span class="sib-nm">' + KINDS[k].label + '</span>';
+      b.addEventListener('click', (e) => { e.stopPropagation(); startAction(k); });
+      gatherPage.appendChild(b);
+    }
+    const ab = document.createElement('button');
+    ab.type = 'button';
+    ab.className = 'sib-btn gb-auto';
+    ab.dataset.gather = 'auto';
+    ab.id = 'tlGatherAutoBtn';
+    ab.title = 'Continuous Auto-Gather: repeats your last gathering action on the next nearest resource';
+    ab.innerHTML = '<span class="sib-ic">🔁</span><span class="sib-nm">Auto</span>';
+    ab.addEventListener('click', (e) => { e.stopPropagation(); setAuto(!G.auto); });
+    gatherPage.appendChild(ab);
+    track.appendChild(gatherPage);
+
+    // Swipe support across the 3 pages (runs after mod24's own swipe handler)
+    const vp = bar.querySelector('.sib-viewport');
+    let sx = null;
+    vp.addEventListener('pointerdown', (e) => { sx = e.clientX; G._modeAtDown = bar.classList.contains('mode-gather') ? 'gather' : (bar.classList.contains('mode-items') ? 'items' : 'skills'); });
+    vp.addEventListener('pointerup', (e) => {
+      if (sx === null) return;
+      const dx = e.clientX - sx; sx = null;
+      if (Math.abs(dx) <= 36) return;
+      const seq = ['skills', 'items', 'gather'];
+      let i = seq.indexOf(G._modeAtDown || 'skills');
+      i = dx < 0 ? Math.min(2, i + 1) : Math.max(0, i - 1);
+      const target = seq[i];
+      if (target === 'gather') setGatherMode('gather');
+      else {
+        G.mode = target; bar.classList.remove('mode-gather'); pill.classList.remove('on');
+        try { if (window.TL_SKILLBAR && typeof TL_SKILLBAR.setMode === 'function') TL_SKILLBAR.setMode(target); } catch (_) {}
+      }
+    });
+  }
+
+  function updateButtons() {
+    const ab = document.getElementById('tlGatherAutoBtn');
+    if (ab) { ab.classList.toggle('on', G.auto); const nm = ab.querySelector('.sib-nm'); if (nm) nm.textContent = G.auto ? 'Auto ON' : 'Auto'; }
+    // Keep gather pill highlight consistent if mod24 re-rendered pill states
+    const bar = document.getElementById('tlSkillItemBar');
+    if (bar && bar.classList.contains('mode-gather')) {
+      bar.querySelectorAll('.sib-pill').forEach(p => p.classList.toggle('on', p.dataset.mode === 'gather'));
+    }
+  }
+
+  // ---------------- UI: proximity pill ----------------
+  let nearBtn = null, nearTarget = null;
+  function buildNear() {
+    if (nearBtn && nearBtn.isConnected) return;
+    nearBtn = document.createElement('button');
+    nearBtn.type = 'button';
+    nearBtn.id = 'tlGatherNear';
+    nearBtn.textContent = '🪓 Chop Tree';
+    nearBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!nearTarget) return;
+      const t = nearTarget;
+      G.lastKind = t.kind;
+      if (inZone()) return;
+      if (!toolOk(t.kind, t, false)) return;
+      G.job = { kind: t.kind, target: t, started: performance.now(), phase: 'walk', lastPos: { x: P.x, y: P.y }, stuckAt: performance.now(), repaths: 0 };
+      const d = D(P.x, P.y, t.x, t.y);
+      if (d <= arriveDist(t)) { finishWalk(); return; }
+      try { walkTo(P, t.x, t.y, () => { if (G.job && G.job.target === t) finishWalk(); }); } catch (_) {}
+    });
+    document.body.appendChild(nearBtn);
+  }
+
+  function anyModalOpen() {
+    try {
+      if (document.querySelector('.tl-modal.open')) return true;
+      const panel = document.getElementById('panel'); if (panel && panel.classList.contains('on')) return true;
+      const sw = document.getElementById('sheetWrap'); if (sw && getComputedStyle(sw).display !== 'none' && sw.getClientRects().length) return true;
+      for (const id of ['tlFHModal', 'autoAtkPop', 'tlMenuDrawer']) {
+        const el = document.getElementById(id); if (!el) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display !== 'none' && cs.visibility !== 'hidden' && el.getClientRects().length && (id !== 'autoAtkPop' || true)) {
+          if (id === 'tlMenuDrawer' && !el.classList.contains('open')) continue;
+          return true;
+        }
+      }
+      for (const sb of document.querySelectorAll('.tlSettingsBox')) if (sb.getClientRects().length && getComputedStyle(sb).display !== 'none') return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function rectOf(el) { if (!el || !el.getClientRects().length) return null; const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') return null; return el.getBoundingClientRect(); }
+  function overlaps(a, b) { return !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom); }
+
+  function placeFishPrompt() {
+    const fp = document.getElementById('tlFishPrompt');
+    if (!fp) return;
+    const fr = rectOf(fp);
+    if (!fr) return;
+    const sb = document.getElementById('tlSkillItemBar');
+    const sr = rectOf(sb);
+    let top = (sr ? sr.top : window.innerHeight - 130) - 8 - fr.height;
+    const head = sb && sb.querySelector('.sib-head');
+    fp.style.setProperty('bottom', 'auto', 'important');
+    fp.style.setProperty('top', Math.round(top) + 'px', 'important');
+    fp.style.setProperty('z-index', '33', 'important');
+    for (let pass = 0; pass < 4; pass++) {
+      const me = fp.getBoundingClientRect();
+      let moved = false;
+      const cands = [nearBtn && nearBtn.classList.contains('show') ? nearBtn : null, document.getElementById('tlFountainPrompt'), document.getElementById('tlCosPrompt'), document.getElementById('tlExpPrompt'), document.getElementById('tlQuickHealBtn'), head];
+      for (const el of cands) {
+        const r = rectOf(el);
+        if (r && overlaps(me, r)) { top = r.top - 6 - me.height; fp.style.setProperty('top', Math.round(top) + 'px', 'important'); moved = true; }
+      }
+      if (!moved) break;
+    }
+  }
+
+  function updateNear() {
+    buildNear();
+    const p = P_();
+    if (!running() || !p || inZone() || anyModalOpen()) { nearBtn.classList.remove('show'); nearTarget = null; return; }
+    // While a line is cast, mod17's own "Reel in" prompt handles fishing.
+    let fishingNow = false;
+    try { fishingNow = !!(window.TL_WORLD && TL_WORLD.fishing && TL_WORLD.fishing()); } catch (_) {}
+    let best = null;
+    for (const k of ORDER) {
+      if (k === 'fish' && fishingNow) continue;
+      const list = findCandidates(k, NEAR);
+      for (const c of list) {
+        if (c.d > NEAR) break;
+        // Prefer things the player can actually do, but still show tool hints otherwise
+        if (!best || c.d < best.d) best = c;
+      }
+    }
+    if (!best) { nearBtn.classList.remove('show'); nearTarget = null; return; }
+    nearTarget = best;
+    const label = KINDS[best.kind].near + (best.type === 'corpse' ? ' (Harvest)' : '');
+    if (nearBtn.textContent !== label) nearBtn.textContent = label;
+    nearBtn.dataset.kind = best.kind;
+
+    // Place right above the Skills bar; lift above fountain / fish prompts if they are visible.
+    const sb = document.getElementById('tlSkillItemBar');
+    const sr = rectOf(sb);
+    let anchorTop = sr ? sr.top : (window.innerHeight - 130);
+    nearBtn.classList.add('show');
+    nearBtn.style.left = '50%';
+    const place = (top) => { nearBtn.style.top = Math.round(top) + 'px'; nearBtn.style.bottom = 'auto'; };
+    let top = anchorTop - 8 - nearBtn.offsetHeight;
+    place(top);
+    for (let pass = 0; pass < 4; pass++) {
+      const me = nearBtn.getBoundingClientRect();
+      let moved = false;
+      for (const id of ['tlFountainPrompt', 'tlFishPrompt', 'tlCosPrompt', 'tlExpPrompt']) {
+        const r = rectOf(document.getElementById(id));
+        if (r && overlaps({ left: me.left - 4, right: me.right + 4, top: me.top - 4, bottom: me.bottom + 4 }, r)) {
+          top = r.top - 6 - me.height; place(top); moved = true;
+        }
+      }
+      if (sr && overlaps(nearBtn.getBoundingClientRect(), sr)) { top = sr.top - 8 - me.height; place(top); moved = true; }
+      const hr = rectOf(document.getElementById('tlQuickHealBtn'));
+      const me2 = nearBtn.getBoundingClientRect();
+      if (hr && overlaps(me2, hr)) {
+        // Slide left of the Heal button if there is room, otherwise lift above it.
+        if (hr.left - 6 - me2.width >= 4) { nearBtn.style.left = Math.round(hr.left - 6 - me2.width / 2) + 'px'; }
+        else { top = hr.top - 6 - me2.height; place(top); }
+        moved = true;
+      }
+      if (!moved) break;
+    }
+  }
+
+  setInterval(() => {
+    try {
+      buildTab(); hookCanvas(); installPickHook(); updateButtons(); updateNear(); placeFishPrompt();
+    } catch (e) { window.__tlGatherErr = String(e && e.stack || e); }
+  }, 250);
+
+  window.TL_GATHER = {
+    start: startAction,
+    setAuto,
+    cancel: cancelJob,
+    find: findCandidates,
+    state: () => ({ auto: G.auto, lastKind: G.lastKind, mode: G.mode, job: G.job ? { kind: G.job.kind, phase: G.job.phase, type: G.job.target && G.job.target.type } : null }),
+    stats: G.stats,
+    near: () => nearTarget ? { kind: nearTarget.kind, type: nearTarget.type, d: +nearTarget.d.toFixed(2) } : null
+  };
+})();
+
+</script>
+<script>
+/* mod33-movable-all-windows.js — tony juice 420 — Every window/modal movable + closable + minimizable, full HUD coverage, always-on 🧩 HUD drawer, two-finger pinch zoom */
+(() => {
+  'use strict';
+  if (window.TL_WIN33) return;
+
+  const LS = 'tlWin33V1';
+  let st = { w: {}, pill: null };
+  try { const s = JSON.parse(localStorage.getItem(LS) || 'null'); if (s && typeof s === 'object') { st.w = s.w || {}; st.pill = s.pill || null; } } catch (_) {}
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(st)); } catch (_) {} };
+  const ws = (id) => (st.w[id] = st.w[id] || {});
+  const hwState = () => { try { const s = JSON.parse(localStorage.getItem('tlHudWidgetsV1') || '{}'); return s && typeof s === 'object' ? s : {}; } catch (_) { return {}; } };
+  const running = () => { try { return typeof S !== 'undefined' && S && S.running; } catch (_) { return false; } };
+
+  // ---------------------------------------------------------------- CSS
+  const css = document.createElement('style');
+  css.id = 'tlWin33Css';
+  css.textContent = [
+    '.tl33-hidden,body .tl33-hidden,body #actionbar.tl33-hidden,body #tlGatherNear.tl33-hidden,body #tlEventTicker.tl33-hidden{display:none!important}',
+    '.tl33-tools{display:inline-flex;align-items:center;gap:1px;pointer-events:auto;flex:0 0 auto;vertical-align:middle}',
+    '.tl33-grip,.tl33-btn{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 3px;margin:0 1px;border-radius:5px;border:1px solid rgba(215,180,91,.4);background:rgba(12,14,20,.62);color:#fff;font:800 12px Inter,system-ui,sans-serif;line-height:1;cursor:pointer;flex:0 0 auto;touch-action:manipulation;box-sizing:border-box}',
+    '.tl33-grip{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;color:rgba(255,233,168,.9);min-width:16px;font-size:11px}',
+    '.tl33-grip:active{cursor:grabbing;background:rgba(215,180,91,.28)}',
+    '.tl33-close{color:#ffd2d2!important;border-color:rgba(255,120,120,.55)!important}',
+    '.tl33-moved{transform:none!important;right:auto!important;bottom:auto!important;margin:0!important}',
+    /* Action toolbar controls float just above its left edge */
+    '#actionbar{position:fixed}',
+    '#actionbar > .tl33-tools{position:sticky;left:0;align-self:center;flex-direction:column;background:rgba(12,14,20,.72);border:1px solid rgba(215,180,91,.4);border-radius:7px;padding:1px;z-index:30}',
+    '#actionbar > .tl33-tools .tl33-grip,#actionbar > .tl33-tools .tl33-btn{min-width:16px;height:15px;font-size:10px;margin:0}',
+    '#actionbar.tl33-min > :not(.tl33-tools){display:none!important}',
+    '#actionbar.tl33-min{width:auto!important;min-width:0!important;padding:4px 8px!important}',
+    '#actionbar.tl33-min::before,#tlCamOrbit.tl33-min::before,#tlQuickHealBtn.tl33-min::before,#loc.tl33-min::before,.tl33-pillmin::before{content:attr(data-tl33-label);color:#ffe9a8;font:800 11.5px Inter,system-ui,sans-serif;white-space:nowrap;padding:0 4px}',
+    '#tlCamOrbit.tl33-min > :not(.tl33-tools):not(.tl-hw-tools){display:none!important}',
+    '#tlQuickHealBtn.tl33-min > :not(.tl33-tools):not(.tl-hw-tools){display:none!important}',
+    '#tlHudMiniWrap.tl33-min #tlPopMapBody{display:none!important}',
+    '#loc{pointer-events:auto!important}',
+    '#loc.tl33-min > *{display:none!important}',
+    '#loc > .tl33-tools{display:inline-flex;margin-left:4px}',
+    '.tl33-pillmin > :not(.tl33-tools){display:none!important}',
+    '.chatwin.tl33-chatlift{z-index:9993!important;pointer-events:auto}',
+    '.chatwin.tl33-chatlift > .tlBottomCloseBar{display:none!important}',
+    '.chatwin.tl33-min > :not(.cw-head){display:none!important}',
+    '.chatwin .cw-head .tl33-tools{margin-left:4px}',
+    '#chatDock .chatwin .cw-head .tl33-tools{margin-left:4px}',
+    '#chatDock .chatwin .cw-head{align-items:center}',
+    /* Modal title bar */
+    '.tl33-mbar{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;min-height:26px;padding:2px 4px;margin:0 0 4px;border-radius:8px;background:linear-gradient(180deg,rgba(215,180,91,.16),rgba(215,180,91,.05));border:1px solid rgba(215,180,91,.32);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;flex:0 0 auto;position:relative;z-index:9}',
+    '.tl33-mbar:active{cursor:grabbing}',
+    '.tl33-mbar .tl33-mtitle{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ffe9a8;font:800 12px Inter,system-ui,sans-serif;letter-spacing:.03em;pointer-events:none}',
+    '.tl33-mbar .tl33-grip{pointer-events:none}',
+    '.tl33-mcard{position:relative}',
+    '.tl33-modal-min > :not(.tl33-mbar){display:none!important}',
+    '.tl33-modal-min{max-height:none!important;height:auto!important;min-height:0!important;overflow:visible!important}',
+    /* HUD pill + drawer */
+    '#tlHudPill{position:fixed;top:calc(6px + env(safe-area-inset-top));right:6px;z-index:10070;display:none;align-items:center;gap:3px;padding:3px 8px 3px 3px;border-radius:999px;border:1px solid rgba(215,180,91,.45);background:rgba(12,14,20,.55);color:#ffe9a8;font:800 11px Inter,system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);box-shadow:0 2px 8px rgba(0,0,0,.4);opacity:.82;touch-action:none;user-select:none;-webkit-user-select:none}',
+    '#tlHudPill.show{display:inline-flex}',
+    '#tlHudPill:hover{opacity:1}',
+    '#tlHudPill .tl33-pgrip{opacity:.7;font-size:10px;padding:0 1px}',
+    '#tlHudPill .tl33-pcount{display:none;min-width:16px;padding:0 5px;border-radius:999px;background:#c0392b;color:#fff;font-size:10px;text-align:center}',
+    '#tlHudPill.has-hidden .tl33-pcount{display:inline-block}',
+    '#tlHudDrawer{position:fixed;z-index:10071;display:none;flex-direction:column;width:min(290px,calc(100vw - 12px));max-height:min(72vh,560px);border-radius:12px;border:1px solid rgba(215,180,91,.55);background:rgba(12,15,26,.94);color:#f3ead2;box-shadow:0 12px 36px rgba(0,0,0,.65);font:600 12px Inter,system-ui,sans-serif;overflow:hidden}',
+    '#tlHudDrawer.open{display:flex}',
+    '#tlHudDrawer .hd-head{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid rgba(215,180,91,.35);color:#ffe9a8;font-weight:800;cursor:grab;touch-action:none}',
+    '#tlHudDrawer .hd-head span{flex:1}',
+    '#tlHudDrawer .hd-quick{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:6px 8px}',
+    '#tlHudDrawer .hd-quick button,#tlHudWidgetsSection .tl33-q button{padding:6px 6px;border-radius:7px;border:1px solid rgba(215,180,91,.5);background:rgba(215,180,91,.14);color:#ffe9a8;font:700 11.5px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tlHudDrawer .hd-list{overflow-y:auto;padding:2px 8px 8px;-webkit-overflow-scrolling:touch}',
+    '.tl33-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 2px;border-bottom:1px solid rgba(255,255,255,.05);cursor:pointer;font-size:12px}',
+    '.tl33-row input{width:18px;height:18px;accent-color:#d7b45b;flex:0 0 auto}',
+    '.tl33-row.off span{opacity:.55;text-decoration:line-through}',
+    '#tlHudWidgetsSection .tl33-q{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}',
+    '#tlEventTicker{position:fixed;top:calc(3px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:10016;display:none;max-width:min(520px,70vw);padding:2px 10px;border-radius:999px;background:rgba(12,14,20,.62);border:1px solid rgba(255,180,120,.45);color:#ffe9d0;font:700 10.5px Inter,system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}',
+    '#tlEventTicker.show{display:block}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  // ---------------------------------------------------------------- geometry
+  const vp = () => ({ w: window.innerWidth, h: window.innerHeight });
+  function clampPos(el, L, T) {
+    const r = el.getBoundingClientRect();
+    const v = vp();
+    const w = Math.min(r.width || 40, v.w), h = Math.min(r.height || 24, v.h);
+    return { left: Math.round(Math.min(Math.max(0, L), Math.max(0, v.w - w))), top: Math.round(Math.min(Math.max(0, T), Math.max(0, v.h - h))) };
+  }
+  function place(el, L, T) {
+    const p = clampPos(el, L, T);
+    el.style.setProperty('position', 'fixed', 'important');
+    el.style.setProperty('left', p.left + 'px', 'important');
+    el.style.setProperty('top', p.top + 'px', 'important');
+    el.style.setProperty('right', 'auto', 'important');
+    el.style.setProperty('bottom', 'auto', 'important');
+    el.style.setProperty('transform', 'none', 'important');
+    el.style.setProperty('margin', '0', 'important');
+    el.classList.add('tl33-moved');
+    return p;
+  }
+  function clearPlace(el) {
+    for (const k of ['position', 'left', 'top', 'right', 'bottom', 'transform', 'margin']) el.style.removeProperty(k);
+    el.classList.remove('tl33-moved');
+  }
+  function mk(tag, cls, txt, title) {
+    const b = document.createElement(tag);
+    if (tag === 'button') b.type = 'button';
+    b.className = cls; if (txt != null) b.textContent = txt;
+    if (title) { b.title = title; b.setAttribute('aria-label', title); }
+    return b;
+  }
+
+  // Generic pointer drag (mouse + touch via pointer events)
+  function startDrag(e, target, onMove, onEnd) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const r = target.getBoundingClientRect();
+    const d = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, moved: false };
+    const move = (ev) => {
+      if (!d.moved && Math.hypot(ev.clientX - d.sx, ev.clientY - d.sy) < 3) return;
+      d.moved = true;
+      onMove(ev.clientX - d.dx, ev.clientY - d.dy);
+      if (ev.cancelable) ev.preventDefault();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      if (onEnd) onEnd(d.moved);
+    };
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  // ---------------------------------------------------------------- HUD widget registry
+  const MOD30 = [
+    { id: 'player', label: '🧍 Player Card' },
+    { id: 'map', label: '🗺️ Pop-out Minimap' },
+    { id: 'heal', label: '❤️ Heal [Q] Button' },
+    { id: 'guide', label: '🧭 Starter Guide' },
+    { id: 'pvp', label: '⚔️ PvP / PZ Status' },
+    { id: 'skills', label: '⚡ Skills / Items / Gather Bar' },
+    { id: 'camOrbit', label: '🎥 Camera Rotation Bar' }
+  ];
+  const EXTRA = [
+    { id: 'actionbar', label: '🧰 Bottom Action Toolbar', el: () => document.getElementById('actionbar'), pill: false },
+    { id: 'chat', label: '💬 Chat Window', el: () => document.querySelector('.chatwin[data-key="main"]') || document.querySelector('#chatDock .chatwin'), chat: true },
+    { id: 'loc', label: '🌦️ Location / Day-Night / Time', el: () => document.getElementById('loc') },
+    { id: 'gatherNear', label: '🪓 Gather Proximity Pill', el: () => document.getElementById('tlGatherNear'), pill: true },
+    { id: 'fountain', label: '✨ Fountain Prompt', el: () => document.getElementById('tlFountainPrompt'), pill: true },
+    { id: 'cosPrompt', label: '🗿 Cosmetic Totem Prompt', el: () => document.getElementById('tlCosPrompt'), pill: true },
+    { id: 'expPrompt', label: '⛩️ Shrine / Clan Prompt', el: () => document.getElementById('tlExpPrompt'), pill: true },
+    { id: 'fishPrompt', label: '🎣 Fish Prompt', el: () => document.getElementById('tlFishPrompt'), pill: true },
+    { id: 'enterPrompt', label: '🚪 Enter Building Prompt', el: () => document.getElementById('enterPrompt'), pill: true },
+    { id: 'lootPrompt', label: '🎒 Loot Bag Prompt', el: () => document.getElementById('lootPrompt'), pill: true },
+    { id: 'raid', label: '🐉 Boss Raid Banner', el: () => document.getElementById('tlRaidBanner') },
+    { id: 'boss', label: '👹 World Boss Banner', el: () => document.getElementById('tlBossBanner') },
+    { id: 'ticker', label: '📢 Event Ticker (1-line)', el: () => document.getElementById('tlEventTicker') },
+    { id: 'target', label: '🎯 Target Frame', el: () => document.getElementById('tlTargetFrame') },
+    { id: 'waypoint', label: '📍 Waypoint HUD', el: () => document.getElementById('tlWaypointHud') },
+    { id: 'zone', label: '🏰 Dungeon / Zone Bar', el: () => document.getElementById('tlZoneBar') },
+    { id: 'rift', label: '🌀 Rift HUD', el: () => document.getElementById('tlRiftHud') },
+    { id: 'mount', label: '🐎 Mount Button', el: () => document.getElementById('tlMountPill'), pill: true },
+    { id: 'zoom', label: '🔍 Zoom Controls', el: () => document.getElementById('tlZoomCtrl') }
+  ];
+  const extraById = (id) => EXTRA.find(w => w.id === id);
+  const isMod30 = (id) => MOD30.some(w => w.id === id);
+  const ALL = () => MOD30.concat(EXTRA.map(w => ({ id: w.id, label: w.label })));
+
+  function popApi() { return window.TL_HUD22 && window.TL_HUD22.popMap; }
+  function isShown(id) {
+    if (isMod30(id)) {
+      if (id === 'map') { const a = popApi(); return a ? !!a.get().open : true; }
+      return !(hwState()[id] && hwState()[id].hidden);
+    }
+    if (id === 'chat' && ws('chat').hidden) return false;
+    return !ws(id).hidden;
+  }
+  function chatOpen() { try { return typeof openChat === 'function'; } catch (_) { return false; } }
+  function setShown(id, on) {
+    if (isMod30(id)) {
+      if (window.TL_HUD_WIDGETS) window.TL_HUD_WIDGETS.setShown(id, on);
+    } else {
+      ws(id).hidden = !on;
+      if (id === 'chat' && on && chatOpen()) { try { if (!(typeof S !== 'undefined' && S && S.running)) return; openChat('main'); } catch (_) {} }
+      save();
+      applyExtra(id);
+    }
+    syncLists();
+    updatePill();
+  }
+  function setMin(id, on) {
+    if (isMod30(id)) {
+      const btn = mod30MinBtn(id);
+      if (btn) { const cur = mod30IsMin(id); if (cur !== on) btn.click(); }
+      else { ws(id).min = on; save(); applyMod30Min(id); }
+      syncLists();
+      return;
+    }
+    ws(id).min = on; save(); applyExtra(id);
+  }
+  function mod30El(id) {
+    if (id === 'player') return document.querySelector('#hud .tl');
+    if (id === 'map') return document.getElementById('tlHudMiniWrap');
+    if (id === 'heal') return document.getElementById('tlQuickHealBtn');
+    if (id === 'guide') return document.getElementById('tlStarterGuide');
+    if (id === 'pvp') return document.getElementById('joinbar');
+    if (id === 'skills') return document.getElementById('tlSkillItemBar');
+    if (id === 'camOrbit') return document.getElementById('tlCamOrbit');
+    return null;
+  }
+  function mod30MinBtn(id) {
+    const el = mod30El(id); if (!el) return null;
+    if (id === 'player') return el.querySelector(':scope > .tl-hw-bar .tl-hw-minbtn');
+    return el.querySelector('.tl-hw-minbtn[data-hw="' + id + '"]');
+  }
+  function mod30IsMin(id) {
+    const el = mod30El(id); if (!el) return false;
+    if (id === 'map') return el.classList.contains('tl33-min');
+    if (id === 'heal' || id === 'camOrbit') return el.classList.contains('tl33-min');
+    return el.classList.contains('tl-hw-min');
+  }
+  function applyMod30Min(id) {
+    const el = mod30El(id); if (!el) return;
+    if (id === 'heal' || id === 'camOrbit' || id === 'map') el.classList.toggle('tl33-min', !!ws(id).min);
+  }
+
+  function applyExtra(id) {
+    const w = extraById(id); if (!w) return;
+    const el = w.el(); if (!el) return;
+    const s = ws(id);
+    el.classList.toggle('tl33-hidden', !!s.hidden);
+    el.classList.toggle('tl33-min', !!s.min);
+    if (w.pill) el.classList.toggle('tl33-pillmin', !!s.min);
+    if (id === 'actionbar') {
+      for (const h of document.querySelectorAll('.tlDockHint')) h.classList.toggle('tl33-hidden', !!s.hidden || !!s.min);
+    }
+    if (Number.isFinite(s.left) && Number.isFinite(s.top) && el.getClientRects().length) {
+      const p = clampPos(el, s.left, s.top);
+      if (el.style.getPropertyValue('left') !== p.left + 'px' || el.style.getPropertyValue('top') !== p.top + 'px' || !el.classList.contains('tl33-moved')) place(el, s.left, s.top);
+    }
+    const mb = el.querySelector('.tl33-tools[data-tl33="' + id + '"] .tl33-min');
+    if (mb) mb.textContent = s.min ? '+' : '–';
+  }
+
+  function tools(id, host) {
+    const box = mk('span', 'tl33-tools');
+    box.dataset.tl33 = id;
+    box.appendChild(mk('span', 'tl33-grip', '⋮⋮', 'Drag to move'));
+    const m = mk('button', 'tl33-btn tl33-min', ws(id).min ? '+' : '–', 'Minimize / restore');
+    m.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setMin(id, !((extraById(id) ? ws(id).min : ws(id).min))); });
+    box.appendChild(m);
+    const x = mk('button', 'tl33-btn tl33-close', '×', 'Close (reopen from 🧩 HUD or Settings → HUD Layout & Widgets)');
+    x.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (id === 'chat') { ws('chat').hidden = true; save(); applyExtra('chat'); syncLists(); updatePill(); return; }
+      setShown(id, false);
+    });
+    box.appendChild(x);
+    for (const t of ['pointerdown', 'mousedown', 'touchstart']) box.addEventListener(t, (e) => { if (!e.target.closest('.tl33-grip')) e.stopPropagation(); });
+    box.addEventListener('click', (e) => { if (e.target.closest('.tl33-grip')) { e.preventDefault(); e.stopPropagation(); } });
+    // drag
+    box.addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('.tl33-grip')) return;
+      const el = host;
+      startDrag(e, el, (L, T) => { const p = place(el, L, T); ws(id).left = p.left; ws(id).top = p.top; }, (moved) => { if (moved) save(); });
+    });
+    return box;
+  }
+
+  // The HUD layer sits at z-index 10, so buttons like Heal [Q] (9988) painted over the chat window.
+  // Lift the main chat window to <body> so it stacks above floating buttons but below dialog windows.
+  function liftChat() {
+    const w = document.querySelector('#chatDock .chatwin[data-key="main"]');
+    if (!w) return;
+    const r = w.getBoundingClientRect();
+    w.__tl33Dock = { left: r.left, bottom: window.innerHeight - r.bottom };
+    document.body.appendChild(w);
+    w.classList.add('tl33-chatlift');
+    if (r.width > 0) w.style.setProperty('width', Math.round(r.width) + 'px', 'important');
+    if (!w.classList.contains('tl33-moved')) {
+      const h = w.getBoundingClientRect().height || r.height;
+      const top = Math.max(0, Math.min(r.top, window.innerHeight - h - 4));
+      w.style.setProperty('position', 'fixed', 'important');
+      w.style.setProperty('left', Math.round(r.left) + 'px', 'important');
+      w.style.setProperty('top', Math.round(top) + 'px', 'important');
+    }
+  }
+  function ensureExtraControls() {
+    liftChat();
+    for (const w of EXTRA) {
+      const el = w.el(); if (!el) continue;
+      if (w.chat) {
+        const head = el.querySelector('.cw-head');
+        if (head && !head.querySelector('.tl33-tools[data-tl33="chat"]')) head.appendChild(tools('chat', el));
+      } else if (w.id === 'actionbar') {
+        if (!el.querySelector(':scope > .tl33-tools')) el.insertBefore(tools('actionbar', el), el.firstChild);
+        el.dataset.tl33Label = '🧰 Toolbar';
+      } else if (!el.querySelector(':scope > .tl33-tools[data-tl33="' + w.id + '"], .tl33-tools[data-tl33="' + w.id + '"]')) {
+        el.appendChild(tools(w.id, el));
+      }
+      if (w.pill || w.id === 'loc') el.dataset.tl33Label = w.label.replace(/^\S+\s/, '');
+      applyExtra(w.id);
+    }
+    // minimize for mod30 widgets that lacked it
+    for (const id of ['heal', 'camOrbit', 'map']) {
+      const el = mod30El(id); if (!el) continue;
+      if (id === 'map') {
+        const bar = el.querySelector('#tlPopMapBar');
+        if (bar && !bar.querySelector('.tl33-minmap')) {
+          const m = mk('button', 'tl33-btn tl33-minmap', ws('map').min ? '+' : '–', 'Minimize / restore map');
+          m.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); ws('map').min = !ws('map').min; save(); applyMod30Min('map'); m.textContent = ws('map').min ? '+' : '–'; });
+          const close = bar.querySelector('#tlPopMapClose');
+          bar.insertBefore(m, close || null);
+        }
+      } else if (id === 'heal' && !el.querySelector('.tl-hw-tools')) {
+        // Heal is itself a <button>; give it a compact – minimize control
+        if (!el.querySelector('.tl33-minx')) {
+          const m = mk('span', 'tl-hw-btn tl33-minx', ws(id).min ? '+' : '–', 'Minimize / restore');
+          m.setAttribute('role', 'button');
+          const toggle = (e) => { e.preventDefault(); e.stopPropagation(); ws(id).min = !ws(id).min; save(); applyMod30Min(id); m.textContent = ws(id).min ? '+' : '–'; };
+          m.addEventListener('click', toggle);
+          m.addEventListener('pointerdown', (e) => e.stopPropagation());
+          const close = el.querySelector('.tl-hw-close');
+          el.insertBefore(m, close || null);
+        }
+      } else {
+        const t = el.querySelector('.tl-hw-tools');
+        if (t && !t.querySelector('.tl33-minx')) {
+          const m = mk('button', 'tl-hw-btn tl33-minx', ws(id).min ? '+' : '–', 'Minimize / restore');
+          m.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); ws(id).min = !ws(id).min; save(); applyMod30Min(id); m.textContent = ws(id).min ? '+' : '–'; });
+          const close = t.querySelector('.tl-hw-close');
+          t.insertBefore(m, close || null);
+        }
+        el.dataset.tl33Label = id === 'heal' ? '❤️ Heal' : '🎥 Camera';
+      }
+      applyMod30Min(id);
+    }
+  }
+
+  // Chat button reopens a closed chat window
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('#abTopChat, #btnChat') : null;
+    if (b && ws('chat').hidden) { ws('chat').hidden = false; save(); setTimeout(() => { applyExtra('chat'); syncLists(); updatePill(); }, 50); }
+  }, true);
+
+  // ---------------------------------------------------------------- Modals
+  const HUD_IDS = new Set(['tlStarterGuide', 'tlSkillItemBar', 'tlHudMiniWrap', 'hud', 'boot', 'tlEventTicker', 'tlHudPill', 'tlHudDrawer', 'toasts', 'chatDock', 'tl35MarkerPop', 'tl35MarkerDlg', 'tl35DailyModal', 'tl35LoadoutPop', 'tl35Hint']);
+  const CARD_OF = {
+    panel: null, sheetWrap: '#sheet', tlAuthModal: '#tlAuthCard', tlInspectWrap: '#tlInspectCard', tlTameModal: '.tm-box', tlClassModal: '.cm-box',
+    tlHelpModal: '#tlHelpCard', tlCosmeticModal: '#tlCosCard', tlQuickItemModal: '#tlQuickItemCard', tlExpModal: '#tlExpCard', tlDuelTradeModal: '#tlDuelTradeCard',
+    tlRulesModal: '#tlRulesCard', tlInvitePrompt: ':scope > *'
+  };
+  function visible(el) {
+    if (!el || !el.isConnected) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  function settingsBoxes() {
+    const out = Array.from(document.querySelectorAll('.tlSettingsBox')).filter(visible);
+    for (const d of document.body.children) {
+      if (out.includes(d)) continue;
+      const h3 = d.querySelector(':scope > h3');
+      if (h3 && h3.textContent.trim() === 'Settings' && getComputedStyle(d).position === 'fixed') out.push(d);
+    }
+    return out;
+  }
+  function openModals() {
+    let wins = [];
+    try { if (window.TL_BOTTOM_CLOSE) wins = window.TL_BOTTOM_CLOSE.openWindows().slice(); } catch (_) {}
+    const panel = document.getElementById('panel');
+    if (panel && panel.classList.contains('on') && visible(panel) && !wins.includes(panel)) wins.push(panel);
+    const sheet = document.getElementById('sheetWrap');
+    if (sheet && sheet.classList.contains('on') && visible(sheet) && !wins.includes(sheet)) wins.push(sheet);
+    for (const m of document.querySelectorAll('.tl-modal')) if (!wins.includes(m) && visible(m)) wins.push(m);
+    for (const s of settingsBoxes()) if (!wins.includes(s) && visible(s)) wins.push(s);
+    for (const id of ['autoAtkPop', 'tlMenuDrawer', 'tlRealmModal', 'tlCourtModal', 'tlCycModal', 'tlFHModal', 'tlSocialModal', 'tlSchoolModal', 'tlLootModal', 'tlPvpModal']) {
+      const el = document.getElementById(id); if (el && !wins.includes(el) && visible(el)) wins.push(el);
+    }
+    return wins.filter(w => !HUD_IDS.has(w.id) && w.id !== 'tlHudMiniWrap' && !w.classList.contains('chatwin'));
+  }
+  function cardOf(win) {
+    if (win.id === 'panel' || win.classList.contains('tlSettingsBox')) return win;
+    if (win.id in CARD_OF && CARD_OF[win.id]) { const c = win.querySelector(CARD_OF[win.id]); if (c) return c; }
+    const wr = win.getBoundingClientRect();
+    const v = vp();
+    if (wr.width >= v.w * 0.9 && wr.height >= v.h * 0.8) {
+      let best = null, area = 0;
+      for (const c of win.children) {
+        if (c.classList.contains('tlBottomCloseBar') || c.classList.contains('tl33-mbar')) continue;
+        const r = c.getBoundingClientRect();
+        if (r.width >= wr.width * 0.98 && r.height >= wr.height * 0.98) continue;
+        const a = r.width * r.height;
+        if (a > area && r.width > 120) { best = c; area = a; }
+      }
+      if (best) return best;
+    }
+    return win;
+  }
+  function modalKey(win) { return win.id || (win.classList.contains('tlSettingsBox') ? 'settings' : 'anon'); }
+  const modalPos = new WeakMap(); // card -> {left, top}
+  const wasOpen = new WeakSet();
+
+  function titleOf(win, card) {
+    const h = card.querySelector('h2, h3, .tl-menu-head h3, [id$="Title"]');
+    let t = h ? h.textContent.trim() : '';
+    if (!t && win.classList.contains('tlSettingsBox')) t = 'Settings';
+    return t.slice(0, 48) || 'Window';
+  }
+  function findClose(root) {
+    for (const b of root.querySelectorAll('button, [role="button"]')) {
+      if (b.classList.contains('tlBottomCloseBtn') || b.classList.contains('tl33-btn')) continue;
+      const t = (b.textContent || '').trim();
+      const id = b.id || '';
+      if (/close/i.test(id) || /^(✕|✖|×|x)$/i.test(t) || /^(✕|✖|×)?\s*close$/i.test(t) || b.dataset.a === 'close') return b;
+    }
+    return null;
+  }
+  function closeModal(win, card) {
+    const ctl = findClose(card) || findClose(win);
+    if (ctl) { try { ctl.click(); } catch (_) {} }
+    setTimeout(() => {
+      if (!visible(win)) return;
+      if (win.id === 'panel') { try { if (typeof closePanel === 'function') closePanel(); } catch (_) {} return; }
+      if (win.id === 'sheetWrap') { try { if (typeof closeSheet === 'function') closeSheet(); } catch (_) {} return; }
+      win.classList.remove('open', 'on');
+      win.style.display = 'none';
+    }, 40);
+  }
+
+  function decorateModal(win) {
+    const card = cardOf(win);
+    if (!card) return;
+    card.classList.add('tl33-mcard');
+    cleanupStrayBars(card);
+    let bar = card.querySelector(':scope > .tl33-mbar');
+    if (!bar) {
+      bar = mk('div', 'tl33-mbar');
+      bar.appendChild(mk('span', 'tl33-grip', '⋮⋮', 'Drag to move this window'));
+      const title = mk('span', 'tl33-mtitle', titleOf(win, card));
+      bar.appendChild(title);
+      const m = mk('button', 'tl33-btn tl33-mmin', card.classList.contains('tl33-modal-min') ? '+' : '–', 'Minimize / restore window');
+      m.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); card.classList.toggle('tl33-modal-min'); m.textContent = card.classList.contains('tl33-modal-min') ? '+' : '–'; clampCard(card); });
+      bar.appendChild(m);
+      const x = mk('button', 'tl33-btn tl33-close tl33-mclose', '✕', 'Close window');
+      x.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); closeModal(win, card); });
+      bar.appendChild(x);
+      for (const t of ['mousedown', 'touchstart']) bar.addEventListener(t, (e) => e.stopPropagation());
+      bar.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button:not(.tl33-grip)')) return;
+        startDrag(e, card, (L, T) => { const p = place(card, L, T); modalPos.set(card, p); }, null);
+      });
+      card.insertBefore(bar, card.firstChild);
+      // fresh open: reset position & minimized state
+      card.classList.remove('tl33-modal-min');
+      m.textContent = '–';
+      if (card.classList.contains('tl33-moved')) clearPlace(card);
+      modalPos.delete(card);
+    } else {
+      const t = bar.querySelector('.tl33-mtitle');
+      const nt = titleOf(win, card);
+      if (t && t.textContent !== nt) t.textContent = nt;
+    }
+    clampCard(card);
+  }
+  function clampCard(card) {
+    const p = modalPos.get(card);
+    if (!p || !card.classList.contains('tl33-moved') || !card.getClientRects().length) return;
+    const c = clampPos(card, p.left, p.top);
+    if (c.left !== p.left || c.top !== p.top || card.style.getPropertyValue('left') !== c.left + 'px') { place(card, p.left, p.top); modalPos.set(card, c); }
+  }
+  // Remove title bars that earlier landed inside a window (e.g. a Settings subsection)
+  function cleanupStrayBars(card) {
+    card.querySelectorAll('.tl33-mbar').forEach(b => { if (b.parentElement !== card) { const p = b.parentElement; b.remove(); if (p) p.classList.remove('tl33-mcard', 'tl33-modal-min'); } });
+  }
+  const knownCards = new Set();
+  function refreshModals() {
+    const wins = openModals();
+    const openCards = new Set();
+    for (const w of wins) {
+      try { decorateModal(w); openCards.add(cardOf(w)); } catch (e) { if (!window.__tl33Err) window.__tl33Err = String(e && e.stack || e); }
+    }
+    for (const c of knownCards) {
+      if (!openCards.has(c)) {
+        // closed: forget position so it reopens centered
+        if (c.classList.contains('tl33-moved')) clearPlace(c);
+        c.classList.remove('tl33-modal-min');
+        modalPos.delete(c);
+        knownCards.delete(c);
+      }
+    }
+    for (const c of openCards) knownCards.add(c);
+  }
+
+  // ---------------------------------------------------------------- HUD pill + drawer
+  let pill, drawer;
+  function buildPill() {
+    if (pill) return;
+    pill = mk('div', '', null);
+    pill.id = 'tlHudPill';
+    pill.setAttribute('role', 'button');
+    pill.title = 'HUD Layout — show, hide, move or restore any window (H)';
+    pill.innerHTML = '<span class="tl33-pgrip">⋮⋮</span><span>🧩 HUD</span><span class="tl33-pcount">0</span>';
+    document.body.appendChild(pill);
+    let dragged = false;
+    pill.addEventListener('pointerdown', (e) => {
+      dragged = false;
+      startDrag(e, pill, (L, T) => { dragged = true; const p = place(pill, L, T); st.pill = { left: p.left, top: p.top }; }, (moved) => {
+        if (moved) { save(); dragged = true; }
+        else toggleDrawer();
+        setTimeout(() => { dragged = false; }, 0);
+      });
+    });
+    drawer = mk('div', '', null);
+    drawer.id = 'tlHudDrawer';
+    drawer.innerHTML = '<div class="hd-head"><span>🧩 HUD Layout</span><button type="button" class="tl33-btn tl33-close hd-x" title="Close">✕</button></div>' +
+      '<div class="hd-quick"><button type="button" data-q="clean">👁️ Clean View (Hide All)</button><button type="button" data-q="restore">🔄 Restore All</button><button type="button" data-q="reset">📐 Reset Layout</button><button type="button" data-q="settings">⚙️ Settings</button></div>' +
+      '<div class="hd-list"></div>';
+    document.body.appendChild(drawer);
+    drawer.querySelector('.hd-x').addEventListener('click', () => toggleDrawer(false));
+    drawer.querySelector('.hd-quick').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-q]'); if (!b) return;
+      e.preventDefault();
+      const q = b.dataset.q;
+      if (q === 'clean') hideAll();
+      else if (q === 'restore') restoreAll();
+      else if (q === 'reset') resetLayout();
+      else if (q === 'settings') { toggleDrawer(false); openSettings(); }
+    });
+    drawer.querySelector('.hd-list').addEventListener('change', (e) => {
+      const c = e.target.closest('input[data-tl33-toggle]'); if (!c) return;
+      setShown(c.dataset.tl33Toggle, c.checked);
+    });
+    const head = drawer.querySelector('.hd-head');
+    head.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      startDrag(e, drawer, (L, T) => place(drawer, L, T), null);
+    });
+  }
+  function openSettings() {
+    try {
+      if (typeof window.openSettingsModal === 'function') window.openSettingsModal();
+      else { const g = document.getElementById('gear'); if (g) g.click(); }
+    } catch (_) {}
+    setTimeout(() => { ensureSettings(); syncLists(); }, 200);
+  }
+  function hiddenIds() { return ALL().filter(w => !isShown(w.id)).map(w => w.id); }
+  function updatePill() {
+    if (!pill) return;
+    const on = running();
+    pill.classList.toggle('show', !!on);
+    const n = hiddenIds().length;
+    pill.classList.toggle('has-hidden', n > 0);
+    const c = pill.querySelector('.tl33-pcount');
+    if (c && c.textContent !== String(n)) c.textContent = String(n);
+    pill.title = n > 0 ? ('🧩 HUD (' + n + ' hidden) — tap to restore windows (H)') : 'HUD Layout — show, hide, move or restore any window (H)';
+    if (st.pill && Number.isFinite(st.pill.left) && pill.getClientRects().length) {
+      const p = clampPos(pill, st.pill.left, st.pill.top);
+      if (pill.style.getPropertyValue('left') !== p.left + 'px' || pill.style.getPropertyValue('top') !== p.top + 'px') place(pill, st.pill.left, st.pill.top);
+    }
+    if (!on && drawer) drawer.classList.remove('open');
+  }
+  function renderList(container, attr) {
+    const html = ALL().map(w => {
+      const on = isShown(w.id);
+      return '<label class="tl33-row' + (on ? '' : ' off') + '"><span>' + w.label + '</span><input type="checkbox" ' + attr + '="' + w.id + '"' + (on ? ' checked' : '') + '></label>';
+    }).join('');
+    if (container.__tl33Html !== html) { container.innerHTML = html; container.__tl33Html = html; }
+  }
+  function positionDrawer() {
+    if (!pill || !drawer) return;
+    const r = pill.getBoundingClientRect();
+    const v = vp();
+    drawer.style.removeProperty('left'); drawer.style.removeProperty('top');
+    const dw = Math.min(290, v.w - 12);
+    let left = Math.min(Math.max(6, r.right - dw), v.w - dw - 6);
+    let top = r.bottom + 6;
+    drawer.style.setProperty('left', Math.round(left) + 'px', 'important');
+    drawer.style.setProperty('top', Math.round(top) + 'px', 'important');
+    const dh = drawer.getBoundingClientRect().height;
+    if (top + dh > v.h - 6) {
+      top = Math.max(6, r.top - dh - 6);
+      if (top + dh > v.h - 6) top = Math.max(6, v.h - dh - 6);
+      drawer.style.setProperty('top', Math.round(top) + 'px', 'important');
+    }
+  }
+  function toggleDrawer(force) {
+    if (!drawer) return;
+    const open = force == null ? !drawer.classList.contains('open') : !!force;
+    drawer.classList.toggle('open', open);
+    if (open) { renderList(drawer.querySelector('.hd-list'), 'data-tl33-toggle'); positionDrawer(); }
+  }
+  function syncLists() {
+    if (drawer && drawer.classList.contains('open')) renderList(drawer.querySelector('.hd-list'), 'data-tl33-toggle');
+    const sec = document.getElementById('tlHudWidgetsSection');
+    if (sec) {
+      const list = sec.querySelector('.tl33-extra-list');
+      if (list) renderList(list, 'data-tl33-toggle');
+      sec.querySelectorAll('input[data-hw-toggle]').forEach(c => { const on = isShown(c.dataset.hwToggle); if (c.checked !== on) c.checked = on; });
+    }
+  }
+  function hideAll() { for (const w of ALL()) setShown(w.id, false); }
+  function restoreAll() {
+    for (const w of ALL()) if (!isShown(w.id)) setShown(w.id, true);
+    if (ws('chat').hidden) { ws('chat').hidden = false; save(); }
+    syncLists(); updatePill();
+  }
+  function resetLayout() {
+    for (const w of ALL()) setShown(w.id, true);
+    st.w = {}; st.pill = null; save();
+    if (window.TL_HUD_WIDGETS) window.TL_HUD_WIDGETS.resetAll();
+    for (const w of EXTRA) { const el = w.el(); if (el) { el.classList.remove('tl33-min', 'tl33-pillmin', 'tl33-hidden'); clearPlace(el); } }
+    for (const id of ['heal', 'camOrbit', 'map']) { const el = mod30El(id); if (el) el.classList.remove('tl33-min'); }
+    for (const h of document.querySelectorAll('.tlDockHint')) h.classList.remove('tl33-hidden');
+    if (pill) { clearPlace(pill); pill.style.removeProperty('right'); }
+    for (const c of knownCards) { if (c.classList.contains('tl33-moved')) clearPlace(c); modalPos.delete(c); c.classList.remove('tl33-modal-min'); }
+    ensureExtraControls(); syncLists(); updatePill();
+  }
+
+  // Settings mirror
+  function ensureSettings() {
+    const sec = document.getElementById('tlHudWidgetsSection');
+    if (!sec || sec.querySelector('.tl33-extra-list')) return;
+    const note = sec.querySelector('div');
+    if (note) note.textContent = 'Every window, bar and button: drag by ⋮⋮ to move, – to minimize, × to close. Turn anything back on here or from the 🧩 HUD pill (H).';
+    const list = mk('div', 'tl33-extra-list');
+    const q = mk('div', 'tl33-q');
+    q.innerHTML = '<button type="button" data-q="clean">👁️ Clean View (Hide All)</button><button type="button" data-q="restore">🔄 Restore All</button><button type="button" data-q="reset">📐 Reset All Windows &amp; Positions</button>';
+    const reset = sec.querySelector('#tlHudWidgetsReset');
+    if (reset) { reset.insertAdjacentElement('afterend', list); list.insertAdjacentElement('afterend', q); }
+    else { sec.appendChild(list); sec.appendChild(q); }
+    list.addEventListener('change', (e) => { const c = e.target.closest('input[data-tl33-toggle]'); if (c) setShown(c.dataset.tl33Toggle, c.checked); });
+    q.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-q]'); if (!b) return;
+      e.preventDefault();
+      if (b.dataset.q === 'clean') hideAll(); else if (b.dataset.q === 'restore') restoreAll(); else resetLayout();
+    });
+    if (reset && !reset.__tl33) { reset.__tl33 = true; reset.addEventListener('click', () => setTimeout(resetLayout, 0)); }
+    renderList(list, 'data-tl33-toggle');
+  }
+  // mod30 checkboxes changed by user -> refresh pill count
+  document.addEventListener('change', (e) => { if (e.target && e.target.matches && e.target.matches('[data-hw-toggle]')) setTimeout(() => { syncLists(); updatePill(); }, 30); }, true);
+  document.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('.tl-hw-close, #tlPopMapClose, #tlSgDismiss')) setTimeout(() => { syncLists(); updatePill(); }, 60); }, true);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'h' && e.key !== 'H') return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!running()) return;
+    e.preventDefault();
+    toggleDrawer();
+  });
+
+  // ---------------------------------------------------------------- Pinch to zoom
+  const pinch = { active: false, startDist: 0, startZoom: 1, suppressUntil: 0, ids: new Set() };
+  function dist(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
+  function inUi(target) {
+    if (!target || !target.closest) return false;
+    if (target.id === 'cv' || target.id === 'tl3dCanvas' || target.id === 'tlVfxCanvas' || target === document.body) return false;
+    return !!target.closest('button, input, select, textarea, a, .chatwin, #actionbar, #tlSkillItemBar, #panel, #sheet, .tl-modal, .tlSettingsBox, #tlMenuDrawer, #tlHudMiniWrap, #hud .tl, #tlHudDrawer, #tlHudPill, [id$="Modal"], [id$="Prompt"], #autoAtkPop');
+  }
+  function setZoom(z) {
+    z = Math.max(0.5, Math.min(2.0, z));
+    if (typeof window.setCameraZoom === 'function') window.setCameraZoom(z);
+    else { window.TL_ZOOM = Math.round(z * 20) / 20; try { localStorage.setItem('tlZoom', String(window.TL_ZOOM)); } catch (_) {} }
+  }
+  window.addEventListener('touchstart', (e) => {
+    if (e.touches.length >= 2 && !inUi(e.target)) {
+      pinch.active = true;
+      pinch.startDist = dist(e.touches) || 1;
+      pinch.startZoom = Number(window.TL_ZOOM) || 1;
+      pinch.suppressUntil = Infinity;
+      if (e.cancelable) e.preventDefault();
+    }
+  }, { passive: false, capture: true });
+  window.addEventListener('touchmove', (e) => {
+    if (pinch.active && e.touches.length >= 2) {
+      const ratio = dist(e.touches) / pinch.startDist;
+      setZoom(pinch.startZoom * ratio);
+      if (e.cancelable) e.preventDefault();
+    } else if (pinch.active && e.cancelable) e.preventDefault();
+  }, { passive: false, capture: true });
+  const endPinch = (e) => {
+    if (!pinch.active) return;
+    if (e.touches && e.touches.length >= 2) return;
+    pinch.active = false;
+    pinch.suppressUntil = performance.now() + 220;
+  };
+  window.addEventListener('touchend', endPinch, { passive: false, capture: true });
+  window.addEventListener('touchcancel', endPinch, { passive: false, capture: true });
+  const suppress = () => pinch.active || performance.now() < pinch.suppressUntil;
+  for (const type of ['pointerdown', 'pointerup', 'pointermove', 'click']) {
+    window.addEventListener(type, (e) => {
+      if (!suppress()) return;
+      if (e.pointerType && e.pointerType !== 'touch') return;
+      const t = e.target;
+      if (t && (t.id === 'cv' || t.id === 'tl3dCanvas' || t.id === 'tlVfxCanvas')) { e.stopImmediatePropagation(); if (e.cancelable && type !== 'pointermove') e.preventDefault(); }
+    }, true);
+  }
+
+  // ---------------------------------------------------------------- loop
+  function tick() {
+    try {
+      buildPill();
+      ensureExtraControls();
+      refreshModals();
+      ensureSettings();
+      updatePill();
+      if (drawer && drawer.classList.contains('open')) syncLists();
+    } catch (e) { if (!window.__tl33Err) window.__tl33Err = String(e && e.stack || e); }
+  }
+  setInterval(tick, 300);
+  const mo = new MutationObserver(() => { if (mo._q) return; mo._q = true; setTimeout(() => { mo._q = false; try { refreshModals(); ensureExtraControls(); } catch (_) {} }, 50); });
+  const startMo = () => { if (document.body) mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] }); else setTimeout(startMo, 200); };
+  startMo();
+  window.addEventListener('resize', () => { for (const c of knownCards) clampCard(c); for (const w of EXTRA) applyExtra(w.id); updatePill(); if (drawer && drawer.classList.contains('open')) positionDrawer(); });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tick); else tick();
+
+  window.TL_WIN33 = {
+    state: () => JSON.parse(JSON.stringify(st)),
+    isShown, setShown, setMin, hideAll, restoreAll, resetLayout, hiddenIds,
+    all: () => ALL(),
+    openModals, cardOf,
+    toggleDrawer,
+    err: () => window.__tl33Err || null,
+    pinchActive: () => pinch.active
+  };
+})();
+
+</script>
+<script>
+/* mod34-chat-event-tabs.js — tony juice 420 — Chat tabs: 📡 Server Events (warnings/system/server notices) & 🐉 Raids & World (raids, bosses, weather, shrines) */
+(() => {
+  'use strict';
+  if (window.TL_CHAT_EVENTS) return;
+  const LS = 'tlChatEventsV1';
+  const logs = { server: [], raids: [] };
+  const unread = { server: 0, raids: 0 };
+  try {
+    const s = JSON.parse(localStorage.getItem(LS) || 'null');
+    if (s && typeof s === 'object') { for (const k of ['server', 'raids']) if (Array.isArray(s[k])) logs[k] = s[k].slice(-80); }
+  } catch (_) {}
+  let saveT = 0;
+  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(LS, JSON.stringify(logs)); } catch (_) {} }, 400); };
+
+  const css = document.createElement('style');
+  css.id = 'tlChatEventsCss';
+  css.textContent = [
+    '.chatwin .cw-tabs{flex-wrap:wrap}',
+    '.chatwin .cw-tab.tl34-tab{flex:1 1 auto;white-space:nowrap;font-size:10px;padding:3px 5px}',
+    '.chatwin .cw-tab .tl34-badge{display:inline-block;margin-left:3px;padding:0 5px;border-radius:10px;background:#d9822b;color:#fff;font-size:9.5px;font-weight:800}',
+    '.chatwin .cw-tab[data-ct="raids"] .tl34-badge{background:#b8324a}',
+    '.chatwin .tl34-pane .cw-line time{opacity:.6;font-size:.85em;margin-right:4px}',
+    '.chatwin .tl34-pane .tl34-warn b{color:#ffb36b}',
+    '.chatwin .tl34-pane .tl34-raid b{color:#ff8fa0}',
+    /* Trim intrusive center-screen banners into a slim one-line strip */
+    '#tlRaidBanner.tl34-trim{padding:2px 8px!important;gap:6px!important;border-radius:999px!important;max-width:min(520px,78vw)!important;opacity:.9}',
+    '#tlRaidBanner.tl34-trim .rb-sub,#tlRaidBanner.tl34-trim .rb-hpwrap,#tlRaidBanner.tl34-trim .rb-ic{display:none!important}',
+    '#tlRaidBanner.tl34-trim .rb-title{font-size:11px!important}',
+    '#tlRaidBanner.tl34-trim .rb-timer{font-size:11px!important;padding:1px 6px!important;min-width:0!important}',
+    '#tlBossBanner.tl34-trim{padding:2px 10px!important;font-size:11px!important;border-radius:999px!important;opacity:.9;max-width:min(520px,78vw)!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '#tlAcBanner.tl34-trim,#tlAutoAlarmToast.tl34-trim{padding:2px 10px!important;font-size:11px!important;border-radius:999px!important;opacity:.88;animation:none!important;max-width:min(520px,78vw)!important}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const clean = (s) => String(s == null ? '' : s).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const RAID_RE = /(raid|boss|vanguard|world event|shrine|captured by|blood moon|weather|storm|rift guardian|realm threat|telegraph|slam|invasion|world boss)/i;
+  const WARN_RE = /(warn|⚠|🛡️|anti-?cheat|server|saved|save|sign|account|logged|login|password|banned|kick|disconnect|connection|pz|protection zone|skull|pvp|low hp|alarm|health|need |not enough|cannot|can't|no |missing|full|invalid|failed|error|unable|locked|cooldown|out of range|requires?|must )/i;
+
+  function log(tab, text, who) {
+    text = clean(text);
+    if (!text) return;
+    const arr = logs[tab];
+    const last = arr[arr.length - 1];
+    if (last && last.text === text && Date.now() - last.t < 4000) return; // de-dupe repeats
+    arr.push({ text, who: who || (tab === 'server' ? 'Server' : 'World'), t: Date.now() });
+    if (arr.length > 80) arr.shift();
+    save();
+    const viewing = activeTab() === tab && chatVisible();
+    if (!viewing) unread[tab]++;
+    renderAll();
+    ticker(text, tab);
+  }
+
+  function chatWins() { return Array.from(document.querySelectorAll('#chatDock .chatwin, body > .chatwin')); }
+  function chatVisible() { return chatWins().some(w => w.getClientRects().length > 0); }
+  function activeTab() { const w = chatWins()[0]; return w ? (w._tl34Tab || w._activeTab || 'chat') : null; }
+
+  function lineHtml(m, tab) {
+    const time = new Date(m.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return '<div class="cw-line ' + (tab === 'server' ? 'tl34-warn' : 'tl34-raid') + '"><time>' + time + '</time><b>' + esc(m.who) + ':</b> ' + esc(m.text) + '</div>';
+  }
+  function renderWin(win) {
+    for (const tab of ['server', 'raids']) {
+      const pane = win.querySelector('.tl34-pane[data-pane="' + tab + '"]');
+      if (pane && (win._tl34Tab === tab || pane.dataset.n !== String(logs[tab].length))) {
+        pane.innerHTML = logs[tab].length ? logs[tab].map(m => lineHtml(m, tab)).join('') : '<div class="cw-line mut">' + (tab === 'server' ? 'No server events yet. Warnings, system alerts and server notices are logged here with timestamps.' : 'No raid or world events yet. Boss raids, countdowns, world bosses, weather and shrine captures are logged here.') + '</div>';
+        pane.dataset.n = String(logs[tab].length);
+        pane.scrollTop = pane.scrollHeight;
+      }
+      const badge = win.querySelector('.cw-tab[data-ct="' + tab + '"] .tl34-badge');
+      if (badge) {
+        const n = unread[tab];
+        badge.textContent = n > 99 ? '99+' : String(n);
+        badge.style.display = n > 0 ? 'inline-block' : 'none';
+      }
+    }
+  }
+  function renderAll() { chatWins().forEach(w => { enhance(w); renderWin(w); }); }
+
+  function switchTab(win, t) {
+    win._tl34Tab = t;
+    const tabs = win.querySelector('.cw-tabs');
+    const body = win.querySelector('.cw-body:not(.tl-inv-pane):not(.tl-grp-pane):not(.tl34-pane)');
+    const ours = t === 'server' || t === 'raids';
+    if (ours) {
+      if (tabs) tabs.querySelectorAll('.cw-tab').forEach(b => b.classList.toggle('on', b.dataset.ct === t));
+      if (body) body.style.display = 'none';
+      win.querySelectorAll('.tl-inv-pane, .tl-grp-pane').forEach(p => { p.style.display = 'none'; });
+      win._activeTab = t;
+      unread[t] = 0;
+    }
+    win.querySelectorAll('.tl34-pane').forEach(p => { p.style.display = p.dataset.pane === t ? '' : 'none'; });
+    renderWin(win);
+  }
+
+  function enhance(win) {
+    if (!win || win.dataset.tl34) {
+      // mod5 may add its tabs later; make sure ours exist
+      if (win && win.dataset.tl34) ensureTabs(win);
+      return;
+    }
+    const tabs = win.querySelector('.cw-tabs');
+    if (!tabs) return; // wait until mod5 adds the tab row
+    win.dataset.tl34 = '1';
+    ensureTabs(win);
+  }
+  function ensureTabs(win) {
+    const tabs = win.querySelector('.cw-tabs');
+    if (!tabs) return;
+    if (!tabs.querySelector('.cw-tab[data-ct="server"]')) {
+      const a = document.createElement('button');
+      a.type = 'button'; a.className = 'cw-tab tl34-tab'; a.dataset.ct = 'server';
+      a.innerHTML = '📡 Server Events<span class="tl34-badge" style="display:none">0</span>';
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'cw-tab tl34-tab'; b.dataset.ct = 'raids';
+      b.innerHTML = '🐉 Raids &amp; World<span class="tl34-badge" style="display:none">0</span>';
+      tabs.appendChild(a); tabs.appendChild(b);
+      const anchor = win.querySelector('.cw-body:not(.tl-inv-pane):not(.tl-grp-pane):not(.tl34-pane)');
+      for (const k of ['server', 'raids']) {
+        const p = document.createElement('div');
+        p.className = 'cw-body tl34-pane';
+        p.dataset.pane = k;
+        p.style.display = 'none';
+        if (anchor) anchor.after(p); else tabs.after(p);
+      }
+      // our tab clicks (capture so mod5 handler doesn't fight)
+      tabs.addEventListener('click', (e) => {
+        const btn = e.target.closest('.cw-tab');
+        if (!btn) return;
+        const t = btn.dataset.ct;
+        if (t === 'server' || t === 'raids') { e.preventDefault(); e.stopPropagation(); switchTab(win, t); }
+        else {
+          win._tl34Tab = t;
+          win.querySelectorAll('.tl34-pane').forEach(p => { p.style.display = 'none'; });
+          tabs.querySelectorAll('.tl34-tab').forEach(x => x.classList.remove('on'));
+        }
+      }, true);
+      renderWin(win);
+    }
+  }
+
+  // ---------- ticker ----------
+  let tickerEl, tickerT;
+  function ticker(text, tab) {
+    if (!tickerEl) { tickerEl = document.createElement('div'); tickerEl.id = 'tlEventTicker'; document.body.appendChild(tickerEl); }
+    tickerEl.textContent = (tab === 'server' ? '📡 ' : '🐉 ') + text;
+    tickerEl.classList.add('show');
+    clearTimeout(tickerT);
+    tickerT = setTimeout(() => tickerEl.classList.remove('show'), 4500);
+  }
+
+  // ---------- toast hook ----------
+  function classifyToast(msg, kind) {
+    const t = clean(msg);
+    if (RAID_RE.test(t)) return 'raids';
+    if (kind === 'bad' || kind === 'warn') return 'server';
+    if (WARN_RE.test(t) && kind !== 'good') return 'server';
+    return null;
+  }
+  function hookToast() {
+    const orig = window.toast;
+    if (typeof orig !== 'function' || orig.__tl34) return;
+    const wrapped = function (msg, kind) {
+      try { const tab = classifyToast(msg, kind); if (tab) log(tab, msg, tab === 'server' ? (kind === 'bad' || kind === 'warn' ? 'Warning' : 'System') : 'World'); } catch (_) {}
+      return orig.apply(this, arguments);
+    };
+    wrapped.__tl34 = true;
+    window.toast = wrapped;
+    try { toast = wrapped; } catch (_) {}
+  }
+
+  // ---------- banners ----------
+  const bannerLast = {};
+  function watchBanner(id, tab, who) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add('tl34-trim');
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || !el.getClientRects().length) { bannerLast[id] = null; return; }
+    let txt = clean(el.textContent);
+    if (!txt) return;
+    // ignore countdown timer digits so each phase logs once
+    const key = txt.replace(/\d+:\d\d/g, '').replace(/\d+\/\d+ HP/g, '').replace(/Boss in \d+s/g, '').replace(/\d+ vanguard left/g, '');
+    if (bannerLast[id] === key) return;
+    bannerLast[id] = key;
+    log(tab, txt, who);
+  }
+
+  // ---------- chat system lines ----------
+  let lastHistLen = -1;
+  function scanChatHist() {
+    try {
+      if (typeof CHAT === 'undefined' || !CHAT.hist) return;
+      const h = CHAT.hist.main || [];
+      if (lastHistLen < 0) { lastHistLen = h.length; return; }
+      if (h.length < lastHistLen) lastHistLen = 0;
+      for (let i = lastHistLen; i < h.length; i++) {
+        const m = h[i];
+        if (!m) continue;
+        const who = String(m.who || '');
+        const txt = clean(m.text);
+        if (RAID_RE.test(txt)) log('raids', txt, who || 'World');
+        else if (/^(system|realm|server)$/i.test(who)) log('server', txt, who);
+      }
+      lastHistLen = h.length;
+    } catch (_) {}
+  }
+
+  // ---------- weather ----------
+  let lastWeather = null;
+  const WEATHER_NAME = { clear: '☀️ The skies clear.', rain: '🌧️ Rain begins to fall across the realm.', fog: '🌫️ A thick fog rolls in.', blood_moon: '🌑 A Blood Moon rises — creatures hit twice as hard!' };
+  function scanWeather() {
+    try {
+      const fx = window.TL_WORLD_FX;
+      if (!fx || typeof fx.getWeather !== 'function') return;
+      const w = fx.getWeather();
+      if (lastWeather === null) { lastWeather = w; return; }
+      if (w !== lastWeather) { lastWeather = w; log('raids', WEATHER_NAME[w] || ('Weather changed: ' + w), 'Weather'); }
+    } catch (_) {}
+  }
+
+  setInterval(() => {
+    try {
+      hookToast();
+      chatWins().forEach(enhance);
+      watchBanner('tlRaidBanner', 'raids', 'Raid');
+      watchBanner('tlBossBanner', 'raids', 'World Boss');
+      watchBanner('tlAcBanner', 'server', 'Anti-Cheat');
+      watchBanner('tlAutoAlarmToast', 'server', 'Alarm');
+      scanChatHist();
+      scanWeather();
+      renderAll();
+    } catch (e) { if (!window.__tl34Err) window.__tl34Err = String(e && e.stack || e); }
+  }, 400);
+  hookToast();
+
+  window.TL_CHAT_EVENTS = {
+    log, logs: () => JSON.parse(JSON.stringify(logs)), unread: () => ({ ...unread }),
+    open: (tab) => { chatWins().forEach(w => switchTab(w, tab)); },
+    activeTab, err: () => window.__tl34Err || null
+  };
+})();
+
+</script>
+<script>
+/* mod35-mmo-polish-markers-nicknames.js — tony juice 420 — Button Size slider, Novice PvP Shield, Clan Wars (justified) + 25 cap, Gear Loadouts, Daily Mini-Goals & Login Streak, beginner hints, biome drops, backdrop lock, color-coded shared map markers, character & clan nicknames */
+(() => {
+  'use strict';
+  if (window.TL_MMO35) return;
+
+  const running = () => { try { return typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P; } catch (_) { return false; } };
+  const me = () => { try { return (P && P.name) || 'Hero'; } catch (_) { return 'Hero'; } };
+  const toastSafe = (t, k) => { try { if (typeof toast === 'function') toast(t, k); } catch (_) {} };
+  const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (_) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const lc = (s) => String(s || '').trim().toLowerCase();
+
+  // ================================================================ CSS
+  const css = document.createElement('style');
+  css.id = 'tlMmo35Css';
+  css.textContent = [
+    ':root{--tl-btn-scale:1}',
+    '#actionbar,#tlSkillItemBar,#tlCamOrbit,#tlQuickHealBtn,#tlGatherNear,#tlHudPill{zoom:var(--tl-btn-scale,1)}',
+    '.tl35-sec{margin:6px 0 10px;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.25);border-radius:8px;font-size:13px;color:#f3ead2}',
+    '.tl35-sec h5{margin:0 0 6px;font-size:12.5px;color:#ffe9a8;letter-spacing:.03em}',
+    '.tl35-sec .r{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0}',
+    '.tl35-sec input[type=range]{flex:1;min-width:120px;accent-color:#d7b45b}',
+    '.tl35-sec input[type=text]{flex:1;min-width:120px;padding:6px 8px;border-radius:7px;border:1px solid rgba(215,180,91,.45);background:rgba(0,0,0,.35);color:#fff}',
+    '.tl35-sec label.ck{display:flex!important;align-items:center;gap:8px;cursor:pointer;width:auto!important;text-align:left;justify-content:flex-start!important}',
+    '.tl35-sec label.ck input{width:17px;height:17px;margin:0!important;accent-color:#4ee87a}',
+    '.tl35-btn{padding:6px 10px;border-radius:7px;border:1px solid rgba(215,180,91,.55);background:rgba(215,180,91,.16);color:#ffe9a8;font:700 12px Inter,system-ui,sans-serif;cursor:pointer}',
+    '.tl35-btn.on{border-color:#4ee87a;background:rgba(30,90,48,.55);color:#b6ffc8}',
+    '.tl35-btn.danger{border-color:rgba(255,110,110,.6);color:#ffc9c9;background:rgba(120,30,30,.35)}',
+    '.tl35-note{font-size:11.5px;opacity:.78;margin-top:3px}',
+    '#pname .tl35-nick,#tl35CardNick{display:block;font-size:10.5px;font-style:italic;color:#ffd98a;font-weight:600;line-height:1.1}',
+    '#tl35LoadoutPop{position:fixed;z-index:10060;display:none;width:min(300px,calc(100vw - 16px));padding:10px;border-radius:12px;border:1px solid rgba(215,180,91,.55);background:rgba(12,15,26,.95);color:#f3ead2;font:600 12px Inter,system-ui,sans-serif;box-shadow:0 12px 36px rgba(0,0,0,.65)}',
+    '#tl35LoadoutPop.open{display:block}',
+    '#tl35DailyModal{position:fixed;inset:0;z-index:10040;display:none;align-items:center;justify-content:center;background:rgba(4,6,11,.55)}',
+    '#tl35DailyModal.open{display:flex}',
+    '#tl35DailyCard{width:min(420px,calc(100vw - 20px));max-height:86vh;overflow:auto;padding:12px 14px;border-radius:12px;border:2px solid #c9a24a;background:#1d2130;color:#eee;font:500 13px Inter,system-ui,sans-serif}',
+    '#tl35DailyCard h3{margin:0 0 6px;color:#ffe9a8;font-size:16px}',
+    '.tl35-goal{padding:7px 8px;margin:6px 0;border-radius:8px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08)}',
+    '.tl35-goal .bar{height:7px;border-radius:4px;background:rgba(0,0,0,.45);overflow:hidden;margin-top:4px}',
+    '.tl35-goal .bar i{display:block;height:100%;background:linear-gradient(90deg,#4ee87a,#d7b45b)}',
+    '#tl35Hint{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:10015;display:none;max-width:min(460px,88vw);padding:5px 12px;border-radius:999px;background:rgba(12,14,20,.78);border:1px solid rgba(215,180,91,.5);color:#ffe9d0;font:700 11.5px Inter,system-ui,sans-serif;text-align:center;pointer-events:none}',
+    '#tl35Hint.show{display:block}',
+    '#tl35MarkerDlg{position:fixed;inset:0;z-index:10080;display:none;align-items:center;justify-content:center;background:rgba(4,6,11,.45)}',
+    '#tl35MarkerDlg.open{display:flex}',
+    '#tl35MarkerCard{width:min(360px,calc(100vw - 20px));padding:12px;border-radius:12px;border:2px solid #c9a24a;background:#1d2130;color:#eee;font:500 12.5px Inter,system-ui,sans-serif}',
+    '#tl35MarkerCard h3{margin:0 0 6px;color:#ffe9a8;font-size:15px}',
+    '.tl35-swatches,.tl35-types{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}',
+    '.tl35-sw{width:30px;height:30px;border-radius:50%;border:2px solid rgba(255,255,255,.35);cursor:pointer}',
+    '.tl35-sw.on{border-color:#fff;box-shadow:0 0 0 2px #d7b45b}',
+    '.tl35-ty{padding:5px 8px;border-radius:7px;border:1px solid rgba(215,180,91,.4);background:rgba(255,255,255,.05);color:#f3ead2;cursor:pointer;font-size:12px}',
+    '.tl35-ty.on{border-color:#4ee87a;background:rgba(30,90,48,.55)}',
+    '#tl35MarkerCard input[type=text]{width:100%;box-sizing:border-box;padding:6px 8px;border-radius:7px;border:1px solid rgba(215,180,91,.45);background:rgba(0,0,0,.35);color:#fff;margin:2px 0 8px}',
+    '#tl35MarkerCard label.ck{display:inline-flex;align-items:center;gap:5px;margin-right:10px;cursor:pointer}',
+    '#tl35MarkerPop{position:fixed;z-index:10085;display:none;min-width:190px;max-width:260px;padding:8px 10px;border-radius:10px;border:1px solid rgba(215,180,91,.6);background:rgba(12,15,26,.96);color:#f3ead2;font:600 12px Inter,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.6)}',
+    '#tl35MarkerPop.open{display:block}',
+    '#tl35MarkerPop .k{opacity:.7;font-weight:500}',
+    '.tl35-mkbtn{margin:6px 0;display:flex;gap:6px;flex-wrap:wrap;align-items:center}',
+    '.tl35-clanbox{margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,.08)}',
+    '.tl35-clanbox .mrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 0}',
+    '.tl35-clanbox input{padding:4px 6px;border-radius:6px;border:1px solid rgba(215,180,91,.4);background:rgba(0,0,0,.35);color:#fff;font-size:12px}',
+    '.tl35-nick-q{color:#ffd98a;font-style:italic}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  // ================================================================ 1. Button size
+  const LS_BTN = 'tlBtnScaleV1';
+  let btnScale = Math.max(0.8, Math.min(1.5, Number(lsGet(LS_BTN, 1)) || 1));
+  function applyBtnScale() { document.documentElement.style.setProperty('--tl-btn-scale', String(btnScale)); }
+  function setBtnScale(v) { btnScale = Math.round(Math.max(0.8, Math.min(1.5, Number(v) || 1)) * 20) / 20; lsSet(LS_BTN, btnScale); applyBtnScale(); }
+  applyBtnScale();
+
+  // ================================================================ 2. Novice PvP shield + clan wars
+  const LS_PVP = 'tlNovicePvpV1';
+  let noviceOptIn = !!lsGet(LS_PVP, false);
+  const noviceShielded = (lvl) => Number(lvl || 1) <= 10 && !noviceOptIn;
+  const LS_WARS = 'tlClanWarsV1';
+  let wars = lsGet(LS_WARS, []); if (!Array.isArray(wars)) wars = [];
+  const saveWars = () => lsSet(LS_WARS, wars);
+  const remoteClan = {};   // player name -> clan name
+  const remoteNick = {};   // player name -> { nick, clanNick }
+  const remoteLevel = {};
+
+  function myClanNames() {
+    const out = new Set();
+    try { if (typeof myClan === 'function') { const c = myClan(); if (c && c.name) out.add(c.name); } } catch (_) {}
+    try { if (P && P.clan && typeof P.clan === 'string' && typeof CLANS !== 'undefined' && !CLANS.some(c => c.id === P.clan)) out.add(P.clan); } catch (_) {}
+    return Array.from(out);
+  }
+  function clanOf(name) {
+    if (lc(name) === lc(me())) return myClanNames()[0] || '';
+    if (remoteClan[name]) return remoteClan[name];
+    try { if (typeof CLANS !== 'undefined') for (const c of CLANS) if ((c.members || []).some(m => lc(m.name) === lc(name))) return c.name; } catch (_) {}
+    return '';
+  }
+  function atWar(clanA, clanB) {
+    if (!clanA || !clanB || lc(clanA) === lc(clanB)) return false;
+    return wars.some(w => (lc(w.a) === lc(clanA) && lc(w.b) === lc(clanB)) || (lc(w.a) === lc(clanB) && lc(w.b) === lc(clanA)));
+  }
+  function isWarKill(targetName) {
+    const mine = myClanNames();
+    const theirs = clanOf(targetName);
+    return mine.some(c => atWar(c, theirs));
+  }
+  function targetLevel(name) {
+    try { const o = S.others && S.others.find(x => x.name === name); if (o && o.level) return o.level; } catch (_) {}
+    try { const ai = window.TL_PVP && window.TL_PVP.getAiPlayers && window.TL_PVP.getAiPlayers().find(a => a.name === name); if (ai && (ai.lv || ai.level)) return ai.lv || ai.level; } catch (_) {}
+    return remoteLevel[name] || 99;
+  }
+  function targetOptIn(name) { return !!(remoteNick[name] && remoteNick[name].pvpOptIn); }
+
+  function hookPvp() {
+    const pv = window.TL_PVP;
+    if (!pv || pv.__tl35) return;
+    pv.__tl35 = true;
+    if (typeof pv.attackPvpTarget === 'function') {
+      const orig = pv.attackPvpTarget;
+      pv.attackPvpTarget = function (name) {
+        try {
+          if (running()) {
+            if (Number(P.level || 1) <= 10 && !noviceOptIn) { toastSafe('🛡️ Novice PvP Shield: players under Level 11 cannot attack other players. Opt in via Settings → Gameplay.', 'bad'); return 0; }
+            const tl = targetLevel(name);
+            if (tl <= 10 && !targetOptIn(name) && !isWarKill(name)) { toastSafe('🛡️ ' + name + ' is protected by the Novice PvP Shield (Level 1–10).', 'bad'); return 0; }
+          }
+        } catch (_) {}
+        return orig.apply(this, arguments);
+      };
+    }
+    for (const fn of ['onPlayerAttack', 'onPlayerKill']) {
+      if (typeof pv[fn] !== 'function') continue;
+      const orig = pv[fn];
+      pv[fn] = function (targetName, targetSkull) {
+        try { if (isWarKill(targetName)) { if (fn === 'onPlayerKill') toastSafe('⚔️ Clan War kill on ' + targetName + ' — justified, no skull penalty.', 'good'); return true; } } catch (_) {}
+        return orig.apply(this, arguments);
+      };
+    }
+  }
+
+  // Incoming PvP hits on shielded novices are ignored; piggyback packets handled here too.
+  const PREFIX = '[::TL35::]';
+  function hookRecv() {
+    if (typeof Net === 'undefined' || !Net.prototype || typeof Net.prototype.recv !== 'function' || Net.prototype.recv.__tl35) return;
+    const prev = Net.prototype.recv;
+    const wrapped = function (m) {
+      try {
+        if (m && m.k === 'chat' && typeof m.text === 'string' && m.text.startsWith(PREFIX)) {
+          try { handlePacket(JSON.parse(m.text.slice(PREFIX.length)), m.name); } catch (_) {}
+          return;
+        }
+        if (m && m.k === 'map_marker_sync') { handlePacket(m, m.from); return; }
+        if (m && (m.k === 'pos' || m.k === 'hello') && m.name && m.level) remoteLevel[m.name] = Number(m.level) || 1;
+        if (m && m.k === 'hit' && m.from && m.from !== me() && running() && Number(P.level || 1) <= 10 && !noviceOptIn) {
+          toastSafe('🛡️ Novice PvP Shield blocked an attack from ' + m.from + '.', 'good');
+          return;
+        }
+      } catch (_) {}
+      return prev.apply(this, arguments);
+    };
+    wrapped.__tl35 = true;
+    Net.prototype.recv = wrapped;
+  }
+  function sendPacket(obj, to) {
+    try {
+      if (typeof S === 'undefined' || !S || !S.net || !S.net.ready) return false;
+      const payload = Object.assign({ from: me() }, obj);
+      if (to) payload.to = to;
+      if (obj.k === 'map_marker_sync') S.net.send(payload);
+      S.net.send({ k: 'chat', name: me(), text: PREFIX + JSON.stringify(payload) });
+      return true;
+    } catch (_) { return false; }
+  }
+
+  // 25-member clan cap (base game used 24)
+  try { if (typeof CLAN_MAX !== 'undefined' && CLAN_MAX < 25) { /* const binding: enforce via join guard below */ } } catch (_) {}
+  const CLAN_CAP = 25;
+  function enforceClanCap() {
+    try {
+      if (typeof CLANS === 'undefined') return;
+      for (const c of CLANS) {
+        if (Array.isArray(c.members) && c.members.length > CLAN_CAP) {
+          const extra = c.members.splice(CLAN_CAP);
+          for (const m of extra) { try { if (P && m.name === P.name) { P.clan = null; toastSafe('🛡️ That clan is full (' + CLAN_CAP + ' members).', 'bad'); } } catch (_) {} }
+        }
+      }
+    } catch (_) {}
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!b) return;
+    const t = (b.textContent || '') + ' ' + (b.dataset.act || '') + ' ' + (b.dataset.a || '');
+    if (/join|invite|accept|recruit/i.test(t)) setTimeout(enforceClanCap, 30);
+  }, true);
+
+  // ================================================================ 3. Gear loadouts
+  const LS_LOAD = 'tlLoadoutsV1';
+  let loadouts = lsGet(LS_LOAD, {}); if (!loadouts || typeof loadouts !== 'object') loadouts = {};
+  const myLoad = () => (loadouts[me()] = loadouts[me()] || { combat: null, gather: null, active: null });
+  const equipSnap = () => { try { return JSON.parse(JSON.stringify(P.equip || {})); } catch (_) { return {}; } };
+  function saveLoadout(kind) {
+    if (!running()) return;
+    myLoad()[kind] = equipSnap();
+    lsSet(LS_LOAD, loadouts);
+    toastSafe((kind === 'combat' ? '⚔️ Combat' : '🪓 Gather') + ' loadout saved from your current gear.', 'good');
+    renderLoadoutPop();
+  }
+  function countInv(id) { try { const s = (P.inv || []).find(x => x.id === id); return s ? s.qty : 0; } catch (_) { return 0; } }
+  function applyLoadout(kind) {
+    if (!running()) return;
+    const L = myLoad();
+    const want = L[kind];
+    if (!want) { saveLoadout(kind); L.active = kind; lsSet(LS_LOAD, loadouts); renderLoadoutPop(); return; }
+    // save the other setup automatically if it was never saved
+    const other = kind === 'combat' ? 'gather' : 'combat';
+    if (!L[other] && L.active !== kind) L[other] = equipSnap();
+    const slots = new Set(Object.keys(P.equip || {}).concat(Object.keys(want)));
+    let missing = [];
+    for (const slot of slots) {
+      const cur = P.equip[slot] || null;
+      const nxt = want[slot] || null;
+      if (cur === nxt) continue;
+      if (nxt && countInv(nxt) < 1) { missing.push((typeof ITEMS !== 'undefined' && ITEMS[nxt] && ITEMS[nxt].n) || nxt); continue; }
+      if (nxt) removeItem(nxt, 1);
+      if (cur) addItem(cur, 1);
+      P.equip[slot] = nxt;
+    }
+    L.active = kind;
+    lsSet(LS_LOAD, loadouts);
+    try { P.maxmp = 40 + (P.level - 1) * 6 + itemStats().mpb; P.mp = Math.min(P.mp, P.maxmp); } catch (_) {}
+    try { updHUD(); } catch (_) {}
+    toastSafe((kind === 'combat' ? '⚔️ Combat' : '🪓 Gather') + ' loadout equipped.' + (missing.length ? ' Missing: ' + missing.join(', ') : ''), missing.length ? 'bad' : 'good');
+    renderLoadoutPop();
+  }
+  let loadPop;
+  function buildLoadoutPop() {
+    if (loadPop) return;
+    loadPop = document.createElement('div');
+    loadPop.id = 'tl35LoadoutPop';
+    document.body.appendChild(loadPop);
+    loadPop.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-lo]'); if (!b) return;
+      const [act, kind] = b.dataset.lo.split(':');
+      if (act === 'apply') applyLoadout(kind);
+      else if (act === 'save') saveLoadout(kind);
+      else if (act === 'close') loadPop.classList.remove('open');
+    });
+  }
+  function gearNames(snap) {
+    if (!snap) return '<i style="opacity:.6">not saved yet</i>';
+    const names = Object.values(snap).filter(Boolean).map(id => (typeof ITEMS !== 'undefined' && ITEMS[id] && ITEMS[id].n) || id);
+    return names.length ? esc(names.join(', ')) : '<i style="opacity:.6">empty hands</i>';
+  }
+  function renderLoadoutPop() {
+    if (!loadPop) return;
+    const L = myLoad();
+    loadPop.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="color:#ffe9a8">🎽 Gear Loadouts</b><button type="button" class="tl35-btn" data-lo="close:x">✕</button></div>' +
+      ['combat', 'gather'].map(k => '<div style="margin-top:8px"><div><b>' + (k === 'combat' ? '⚔️ Combat' : '🪓 Gather') + '</b> · ' + gearNames(L[k]) + '</div><div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="tl35-btn' + (L.active === k ? ' on' : '') + '" data-lo="apply:' + k + '">Equip ' + (k === 'combat' ? 'Combat' : 'Gather') + '</button><button type="button" class="tl35-btn" data-lo="save:' + k + '">💾 Save current gear</button></div></div>').join('') +
+      '<div class="tl35-note">Save your fighting gear as Combat and your axe / pickaxe / rod as Gather, then swap with one tap.</div>';
+  }
+  function toggleLoadoutPop(anchor) {
+    buildLoadoutPop();
+    renderLoadoutPop();
+    const open = !loadPop.classList.contains('open');
+    loadPop.classList.toggle('open', open);
+    if (open) {
+      const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+      const w = loadPop.offsetWidth || 300, h = loadPop.offsetHeight || 200;
+      let left = r ? r.left : (window.innerWidth - w) / 2;
+      let top = r ? r.top - h - 8 : (window.innerHeight - h) / 2;
+      if (top < 6) top = r ? r.bottom + 8 : 6;
+      loadPop.style.left = Math.round(Math.max(6, Math.min(left, window.innerWidth - w - 6))) + 'px';
+      loadPop.style.top = Math.round(Math.max(6, Math.min(top, window.innerHeight - h - 6))) + 'px';
+    }
+  }
+
+  // ================================================================ 4. Daily mini-goals & login streak
+  const LS_DAILY = 'tlDailyGoalsV1';
+  let daily = lsGet(LS_DAILY, null);
+  const POOL = [
+    { id: 'chop', icon: '🪓', text: 'Chop 10 trees', goal: 10, gold: 250, xp: 120 },
+    { id: 'mine', icon: '⛏️', text: 'Mine 10 ore', goal: 10, gold: 300, xp: 140 },
+    { id: 'fish', icon: '🎣', text: 'Catch 5 fish', goal: 5, gold: 220, xp: 110 },
+    { id: 'forage', icon: '🌿', text: 'Forage 5 herbs or pelts', goal: 5, gold: 180, xp: 90 },
+    { id: 'kill', icon: '⚔️', text: 'Defeat 10 monsters', goal: 10, gold: 350, xp: 180 },
+    { id: 'rift', icon: '🌀', text: 'Clear 1 Rift floor', goal: 1, gold: 500, xp: 250 }
+  ];
+  const dayKey = (d) => { d = d || new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  function ensureDaily() {
+    const today = dayKey();
+    if (daily && daily.day === today && Array.isArray(daily.goals)) return;
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    let streak = 1;
+    if (daily && daily.lastLogin) streak = daily.lastLogin === dayKey(y) ? (daily.streak || 0) + 1 : (daily.lastLogin === today ? daily.streak || 1 : 1);
+    const seed = today.split('-').reduce((a, b) => a + Number(b), 0);
+    const picks = [];
+    for (let i = 0; picks.length < 3; i++) { const g = POOL[(seed + i * 2 + picks.length) % POOL.length]; if (!picks.some(p => p.id === g.id)) picks.push({ id: g.id, prog: 0, claimed: false }); }
+    daily = { day: today, goals: picks, streak, lastLogin: today, streakClaimed: false };
+    lsSet(LS_DAILY, daily);
+  }
+  function bumpGoal(id, n) {
+    ensureDaily();
+    const g = daily.goals.find(x => x.id === id); if (!g) return;
+    const def = POOL.find(p => p.id === id);
+    if (g.prog >= def.goal) return;
+    g.prog = Math.min(def.goal, g.prog + (n || 1));
+    lsSet(LS_DAILY, daily);
+    if (g.prog >= def.goal) toastSafe('📅 Daily goal complete: ' + def.text + '! Claim it in 📅 Daily Goals.', 'good');
+    renderDaily();
+  }
+  function claimGoal(id) {
+    ensureDaily();
+    const g = daily.goals.find(x => x.id === id); const def = POOL.find(p => p.id === id);
+    if (!g || !def || g.claimed || g.prog < def.goal || !running()) return;
+    g.claimed = true; lsSet(LS_DAILY, daily);
+    P.gold = (P.gold || 0) + def.gold;
+    try { gainXP(def.xp); } catch (_) {}
+    try { if (typeof ITEMS !== 'undefined' && ITEMS.dye_gold) addItem('dye_gold', 1); } catch (_) {}
+    try { updHUD(); } catch (_) {}
+    toastSafe('🎁 Claimed ' + def.gold + 'g, ' + def.xp + ' XP' + (typeof ITEMS !== 'undefined' && ITEMS.dye_gold ? ' and an Imperial Gold Dye' : '') + '!', 'good');
+    renderDaily();
+  }
+  let dailyModal;
+  function buildDaily() {
+    if (dailyModal) return;
+    dailyModal = document.createElement('div');
+    dailyModal.id = 'tl35DailyModal';
+    dailyModal.innerHTML = '<div id="tl35DailyCard"></div>';
+    document.body.appendChild(dailyModal);
+    dailyModal.addEventListener('click', (e) => {
+      if (e.target === dailyModal) { dailyModal.classList.remove('open'); return; }
+      const b = e.target.closest('button[data-dg]'); if (!b) return;
+      if (b.dataset.dg === 'close') dailyModal.classList.remove('open');
+      else claimGoal(b.dataset.dg);
+    });
+  }
+  function renderDaily() {
+    if (!dailyModal || !dailyModal.classList.contains('open')) return;
+    ensureDaily();
+    const card = dailyModal.querySelector('#tl35DailyCard');
+    card.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><h3>📅 Daily Mini-Goals</h3><button type="button" class="tl35-btn" data-dg="close">✕ Close</button></div>' +
+      '<div>🔥 Login streak: <b style="color:#ffd369">' + (daily.streak || 1) + ' day' + ((daily.streak || 1) === 1 ? '' : 's') + '</b></div>' +
+      daily.goals.map(g => {
+        const def = POOL.find(p => p.id === g.id);
+        const pct = Math.round(Math.min(1, g.prog / def.goal) * 100);
+        return '<div class="tl35-goal"><div style="display:flex;justify-content:space-between;gap:6px"><span>' + def.icon + ' ' + def.text + '</span><b>' + g.prog + ' / ' + def.goal + '</b></div><div class="bar"><i style="width:' + pct + '%"></i></div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:5px"><small style="opacity:.75">Reward: ' + def.gold + 'g · ' + def.xp + ' XP · dye</small>' +
+          (g.claimed ? '<span style="color:#9fe8b0">✔ Claimed</span>' : '<button type="button" class="tl35-btn" data-dg="' + g.id + '"' + (g.prog < def.goal ? ' disabled style="opacity:.45"' : '') + '>🎁 Claim</button>') + '</div></div>';
+      }).join('') +
+      '<div class="tl35-note">New goals rotate in every day. Come back tomorrow to keep your streak going!</div>';
+  }
+  function openDaily() { buildDaily(); dailyModal.classList.add('open'); renderDaily(); }
+  function ensureDailyButton() {
+    const bar = document.getElementById('actionbar');
+    if (!bar || document.getElementById('abDaily35')) return;
+    const b = document.createElement('button');
+    b.id = 'abDaily35'; b.type = 'button'; b.className = 'abtn';
+    b.title = 'Daily Mini-Goals & Login Streak';
+    b.innerHTML = '<span class="ic">📅</span><span class="lb">Daily</span>';
+    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openDaily(); });
+    bar.appendChild(b);
+  }
+
+  // progress tracking
+  let lastGather = null, mobHp = new WeakMap(), riftClearedSeen = new Set(), kills = 0;
+  function trackProgress() {
+    if (!running()) return;
+    try {
+      const gs = window.TL_GATHER && window.TL_GATHER.stats;
+      if (gs) {
+        if (lastGather) for (const k of ['chop', 'mine', 'fish', 'forage']) if (gs[k] > lastGather[k]) bumpGoal(k, gs[k] - lastGather[k]);
+        lastGather = { chop: gs.chop, mine: gs.mine, fish: gs.fish, forage: gs.forage };
+      }
+    } catch (_) {}
+    try {
+      const lists = [];
+      if (typeof W !== 'undefined' && W && W.mobs) lists.push(W.mobs);
+      const z = window.TL_ZONES && window.TL_ZONES.active; if (z && z.mobs) lists.push(z.mobs);
+      for (const list of lists) for (const m of list) {
+        const prev = mobHp.get(m);
+        if (prev != null && prev > 0 && m.hp <= 0) { kills++; bumpGoal('kill', 1); biomeDrop(m); }
+        mobHp.set(m, m.hp);
+      }
+    } catch (_) {}
+  }
+  const BIOME_DROPS = {
+    3: ['forest_resin', '🌲 Forest Resin'], 4: ['ironpeak_shard', '⛰️ Ironpeak Shard'], 5: ['frost_pelt', '❄️ Frost Pelt'],
+    6: ['desert_glass', '🏜️ Desert Glass'], 7: ['jungle_bloom', '🌴 Jungle Bloom'], 9: ['cavern_geode', '🕳️ Cavern Geode'],
+    10: ['astral_dust', '✨ Astral Dust'], 13: ['bog_moss', '🐸 Bog Moss'], 14: ['ember_scale', '🌋 Ember Scale'],
+    15: ['crystal_prism', '💎 Crystal Prism'], 16: ['shadow_essence', '🌑 Shadow Essence'], 17: ['pearl_shell', '🐚 Pearl Shell'],
+    18: ['savanna_horn', '🦁 Savanna Horn'], 19: ['rune_fragment', '🏛️ Rune Fragment'], 2: ['plains_fiber', '🌾 Plains Fiber']
+  };
+  function biomeDrop(m) {
+    try {
+      if (Math.random() > 0.12) return;
+      const x = Math.round(m.x), y = Math.round(m.y);
+      if (typeof W === 'undefined' || !W.biome || typeof IDX !== 'function') return;
+      const b = W.biome[IDX(x, y)];
+      const d = BIOME_DROPS[b]; if (!d) return;
+      if (typeof ITEMS !== 'undefined' && !ITEMS[d[0]]) ITEMS[d[0]] = { n: d[1].replace(/^\S+\s/, ''), t: 'mat', v: 35, c: '#d7b45b', s: 'A rare crafting material found only in this biome.' };
+      addItem(d[0], 1);
+      toastSafe(d[1] + ' dropped! A rare biome crafting material.', 'astral');
+    } catch (_) {}
+  }
+  const origToastHook = () => {
+    const t = window.toast;
+    if (typeof t !== 'function' || t.__tl35) return;
+    const w = function (msg) {
+      try { const s = String(msg || ''); const mm = s.match(/Rift Floor (\d+) CLEARED/i); if (mm) { const key = dayKey() + ':' + mm[1] + ':' + Math.floor(Date.now() / 60000); if (!riftClearedSeen.has(key)) { riftClearedSeen.add(key); bumpGoal('rift', 1); } } } catch (_) {}
+      return t.apply(this, arguments);
+    };
+    w.__tl35 = true; window.toast = w; try { toast = w; } catch (_) {}
+  };
+
+  // beginner hints (first 10 minutes of play)
+  const LS_FIRST = 'tlFirstPlayV1';
+  let firstPlay = Number(lsGet(LS_FIRST, 0)) || 0;
+  const HINTS = [
+    [0, '💡 Tap 🪓 Gather → Chop Tree to grab your first logs.'],
+    [60, '💡 Use ⛏️ Mine Ore or 🎣 Fish from the Gather tab — no tiny taps needed.'],
+    [150, '💡 Pinch with two fingers to zoom the camera in and out.'],
+    [260, '💡 Tap 🧩 HUD to move, hide or restore any window or toolbar.'],
+    [380, '💡 Check 📅 Daily for mini-goals and your login streak.'],
+    [500, '💡 Save ⚔️ Combat and 🪓 Gather gear loadouts in Settings → Gameplay.']
+  ];
+  let hintEl, lastHintIdx = -1, hintUntil = 0;
+  function hints() {
+    if (!running()) return;
+    if (!firstPlay) { firstPlay = Date.now(); lsSet(LS_FIRST, firstPlay); }
+    const el = (Date.now() - firstPlay) / 1000;
+    if (el > 600) { if (hintEl) hintEl.classList.remove('show'); return; }
+    let idx = -1;
+    HINTS.forEach((h, i) => { if (el >= h[0]) idx = i; });
+    if (idx !== lastHintIdx && idx >= 0) {
+      lastHintIdx = idx;
+      if (!hintEl) { hintEl = document.createElement('div'); hintEl.id = 'tl35Hint'; document.body.appendChild(hintEl); }
+      hintEl.textContent = HINTS[idx][1];
+      hintEl.classList.add('show');
+      hintUntil = Date.now() + 12000;
+    }
+    if (hintEl && Date.now() > hintUntil) hintEl.classList.remove('show');
+  }
+
+  // ================================================================ 5. Backdrop lock for loot, shop & trade
+  function isShopPanel() {
+    try {
+      if (typeof currentPanel !== 'undefined' && currentPanel && /shop|store|trade|market|forge/i.test(currentPanel.key || '')) return true;
+    } catch (_) {}
+    try { const t = document.getElementById('ptitle'); if (t && /shop|market|store|trade|outfitter|merchant/i.test(t.textContent || '')) return true; } catch (_) {}
+    return false;
+  }
+  function lockBackdrop(e) {
+    const t = e.target;
+    if (!t) return;
+    let block = false;
+    if (t.id === 'scrim' && isShopPanel()) block = true;
+    if (t.id === 'tlLootModal') block = true;
+    if (t.id === 'tlDuelTradeModal') block = true;
+    if (t.id === 'sheetWrap') { const h = document.getElementById('shTitle'); if (h && /shop|market|store|trade/i.test(h.textContent || '')) block = true; }
+    if (block) { e.stopImmediatePropagation(); e.stopPropagation(); if (e.cancelable) e.preventDefault(); }
+  }
+  for (const type of ['mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup', 'touchstart', 'touchend']) window.addEventListener(type, lockBackdrop, true);
+
+  // ================================================================ 6. Color-coded shared map markers
+  const LS_MARK = 'tlMapMarkersV1';
+  let markers = lsGet(LS_MARK, []); if (!Array.isArray(markers)) markers = [];
+  const saveMarkers = () => lsSet(LS_MARK, markers.slice(-120));
+  const COLORS = [['Red', '#ff4d4d'], ['Gold', '#ffd24a'], ['Green', '#4ee87a'], ['Blue', '#4aa3ff'], ['Purple', '#b77bff'], ['Cyan', '#3fe0e0'], ['White', '#ffffff']];
+  const TYPES = [['danger', '⚔️', 'Danger'], ['resource', '💎', 'Resource'], ['rally', '🏠', 'Rally'], ['boss', '🐉', 'Boss'], ['waypoint', '⭐', 'Waypoint']];
+  const colorHex = (n) => (COLORS.find(c => c[0] === n) || COLORS[1])[1];
+  const typeIcon = (t) => (TYPES.find(c => c[0] === t) || TYPES[4])[1];
+  const typeName = (t) => (TYPES.find(c => c[0] === t) || TYPES[4])[2];
+  let placeMode = false;
+  const friendsList = () => { try { return (window.TL_SOCIAL && window.TL_SOCIAL.getFriends && window.TL_SOCIAL.getFriends()) || []; } catch (_) { return []; } };
+  function visibleToMe(mk) {
+    if (!mk) return false;
+    if (lc(mk.by) === lc(me())) return true;
+    if (mk.clan && myClanNames().some(c => lc(c) === lc(mk.clanName))) return true;
+    if (mk.friends && (mk.friendsWith || []).some(f => lc(f) === lc(me()))) return true;
+    if (mk.friends && friendsList().some(f => lc(f) === lc(mk.by))) return true;
+    return false;
+  }
+  function visLabel(mk) {
+    const v = [];
+    if (mk.clan) v.push('Clan');
+    if (mk.friends) v.push('Friends');
+    if (!v.length || mk.onlyMe) v.unshift('Only Me');
+    return v.join(' + ');
+  }
+  function clanMemberNames() {
+    const out = new Set();
+    try { if (typeof myClan === 'function') { const c = myClan(); if (c) for (const m of c.members || []) out.add(m.name); } } catch (_) {}
+    return Array.from(out).filter(n => lc(n) !== lc(me()));
+  }
+  function shareMarker(op, mk) {
+    if (!mk.clan && !mk.friends) return;
+    const to = new Set();
+    if (mk.clan) clanMemberNames().forEach(n => to.add(n));
+    if (mk.friends) friendsList().forEach(n => to.add(n));
+    sendPacket({ k: 'map_marker_sync', op, marker: mk, id: mk.id, recipients: Array.from(to), clanName: mk.clanName || '', friends: friendsList() });
+  }
+  function addMarker(data) {
+    const mk = {
+      id: 'mk_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e4),
+      x: Math.round(data.x), y: Math.round(data.y), color: data.color || 'Gold', type: data.type || 'waypoint',
+      label: String(data.label || '').slice(0, 18), by: me(), onlyMe: !!data.onlyMe, clan: !!data.clan && !data.onlyMe, friends: !!data.friends && !data.onlyMe,
+      clanName: myClanNames()[0] || '', friendsWith: friendsList().slice(), at: Date.now()
+    };
+    markers.push(mk); saveMarkers();
+    shareMarker('add', mk);
+    toastSafe('📍 Marker placed at (' + mk.x + ', ' + mk.y + ') · visible to ' + visLabel(mk), 'good');
+    redrawMaps();
+    return mk;
+  }
+  function removeMarker(id) {
+    const mk = markers.find(m => m.id === id); if (!mk) return false;
+    if (lc(mk.by) !== lc(me()) && !(mk.clan && myClanNames().length)) { toastSafe('Only the player who placed this marker can remove it.', 'bad'); return false; }
+    markers = markers.filter(m => m.id !== id); saveMarkers();
+    shareMarker('remove', mk);
+    hideMarkerPop();
+    redrawMaps();
+    toastSafe('🗑️ Marker removed.', 'good');
+    return true;
+  }
+  function handlePacket(p, fromName) {
+    if (!p || typeof p !== 'object') return;
+    const from = p.from || fromName;
+    if (!from || lc(from) === lc(me())) return;
+    if (p.k === 'map_marker_sync') {
+      if (p.op === 'remove') { const before = markers.length; markers = markers.filter(m => m.id !== p.id); if (markers.length !== before) { saveMarkers(); redrawMaps(); } return; }
+      const mk = p.marker; if (!mk || !mk.id) return;
+      mk.by = mk.by || from;
+      const recips = Array.isArray(p.recipients) ? p.recipients : [];
+      const addressed = !recips.length || recips.some(n => lc(n) === lc(me()));
+      const clanOk = mk.clan && mk.clanName && myClanNames().some(c => lc(c) === lc(mk.clanName));
+      const friendOk = mk.friends && friendsList().some(f => lc(f) === lc(from));
+      if (!addressed && !clanOk && !friendOk) return;
+      if (!clanOk && !friendOk && !(mk.clan || mk.friends)) return;
+      if (markers.some(m => m.id === mk.id)) return;
+      markers.push(mk); saveMarkers(); redrawMaps();
+      toastSafe('📍 ' + from + ' shared a map marker' + (mk.label ? ' "' + mk.label + '"' : '') + ' at (' + mk.x + ', ' + mk.y + ').', 'astral');
+    } else if (p.k === 'tl35_profile') {
+      remoteNick[from] = { nick: p.nick || '', clanNick: p.clanNick || '', pvpOptIn: !!p.pvpOptIn };
+      if (p.clan) remoteClan[from] = p.clan; else delete remoteClan[from];
+    } else if (p.k === 'tl35_war') {
+      if (!p.a || !p.b) return;
+      if (p.op === 'declare' && !atWar(p.a, p.b)) { wars.push({ a: p.a, b: p.b, by: from, at: Date.now() }); saveWars(); toastSafe('⚔️ Clan War: [' + p.a + '] vs [' + p.b + '] — war kills are justified.', 'bad'); }
+      if (p.op === 'end') { wars = wars.filter(w => !atWar2(w, p.a, p.b)); saveWars(); }
+      renderClanBoxes();
+    } else if (p.k === 'tl35_clan_nick') {
+      if (p.clan && myClanNames().some(c => lc(c) === lc(p.clan)) && p.member) { clanNicks[lc(p.clan) + '|' + lc(p.member)] = p.nick || ''; lsSet(LS_CNICK, clanNicks); }
+    }
+  }
+  const atWar2 = (w, a, b) => (lc(w.a) === lc(a) && lc(w.b) === lc(b)) || (lc(w.a) === lc(b) && lc(w.b) === lc(a));
+
+  // marker dialog
+  let dlg, pendingPlace = null, draft = { color: 'Gold', type: 'waypoint', onlyMe: true, clan: false, friends: false };
+  function buildDlg() {
+    if (dlg) return;
+    dlg = document.createElement('div');
+    dlg.id = 'tl35MarkerDlg';
+    document.body.appendChild(dlg);
+    dlg.addEventListener('click', (e) => {
+      if (e.target === dlg) { closeDlg(); return; }
+      const sw = e.target.closest('[data-color]'); if (sw) { draft.color = sw.dataset.color; renderDlg(); return; }
+      const ty = e.target.closest('[data-type]'); if (ty) { draft.type = ty.dataset.type; renderDlg(); return; }
+      const b = e.target.closest('button[data-md]'); if (!b) return;
+      if (b.dataset.md === 'cancel') closeDlg();
+      if (b.dataset.md === 'place' && pendingPlace) {
+        const label = (dlg.querySelector('#tl35MkLabel') || {}).value || '';
+        const only = dlg.querySelector('#tl35MkOnly').checked, clan = dlg.querySelector('#tl35MkClan').checked, fr = dlg.querySelector('#tl35MkFriends').checked;
+        addMarker({ x: pendingPlace.x, y: pendingPlace.y, color: draft.color, type: draft.type, label, onlyMe: only || (!clan && !fr), clan, friends: fr });
+        closeDlg();
+      }
+    });
+    dlg.addEventListener('change', (e) => {
+      if (e.target.id === 'tl35MkOnly' && e.target.checked) { dlg.querySelector('#tl35MkClan').checked = false; dlg.querySelector('#tl35MkFriends').checked = false; }
+      if ((e.target.id === 'tl35MkClan' || e.target.id === 'tl35MkFriends') && e.target.checked) dlg.querySelector('#tl35MkOnly').checked = false;
+      if (!dlg.querySelector('#tl35MkClan').checked && !dlg.querySelector('#tl35MkFriends').checked) dlg.querySelector('#tl35MkOnly').checked = true;
+    });
+  }
+  function renderDlg() {
+    const keep = (dlg.querySelector('#tl35MkLabel') || {}).value;
+    const inClan = myClanNames().length > 0;
+    dlg.innerHTML = '<div id="tl35MarkerCard"><h3>📍 Place Map Marker at (' + Math.round(pendingPlace.x) + ', ' + Math.round(pendingPlace.y) + ')</h3>' +
+      '<div>Color</div><div class="tl35-swatches">' + COLORS.map(c => '<span class="tl35-sw' + (draft.color === c[0] ? ' on' : '') + '" data-color="' + c[0] + '" title="' + c[0] + '" style="background:' + c[1] + '"></span>').join('') + '</div>' +
+      '<div>Type</div><div class="tl35-types">' + TYPES.map(t => '<button type="button" class="tl35-ty' + (draft.type === t[0] ? ' on' : '') + '" data-type="' + t[0] + '">' + t[1] + ' ' + t[2] + '</button>').join('') + '</div>' +
+      '<div>Label</div><input type="text" id="tl35MkLabel" maxlength="18" placeholder="Short label (optional)" value="' + esc(keep != null ? keep : '') + '">' +
+      '<div>Who can see it</div><div style="margin:4px 0 10px"><label class="ck"><input type="checkbox" id="tl35MkOnly"' + (draft.onlyMe ? ' checked' : '') + '> 🔒 Only Me</label>' +
+      '<label class="ck"><input type="checkbox" id="tl35MkClan"' + (draft.clan ? ' checked' : '') + (inClan ? '' : ' disabled') + '> 🛡️ Clan' + (inClan ? '' : ' <small>(no clan)</small>') + '</label>' +
+      '<label class="ck"><input type="checkbox" id="tl35MkFriends"' + (draft.friends ? ' checked' : '') + '> 👥 Friends</label></div>' +
+      '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="tl35-btn" data-md="cancel">Cancel</button><button type="button" class="tl35-btn on" data-md="place">📍 Place Marker</button></div></div>';
+  }
+  function openDlg(x, y) { buildDlg(); pendingPlace = { x, y }; renderDlg(); dlg.classList.add('open'); }
+  function closeDlg() { if (dlg) dlg.classList.remove('open'); pendingPlace = null; setPlaceMode(false); }
+
+  function setPlaceMode(on) {
+    placeMode = !!on;
+    document.querySelectorAll('.tl35-placebtn').forEach(b => { b.classList.toggle('on', placeMode); b.textContent = placeMode ? '📍 Tap the map…' : '📍 Place Marker'; });
+  }
+
+  // popover
+  let pop;
+  function hideMarkerPop() { if (pop) pop.classList.remove('open'); }
+  function showMarkerPop(mk, cx, cy) {
+    if (!pop) {
+      pop = document.createElement('div'); pop.id = 'tl35MarkerPop'; document.body.appendChild(pop);
+      pop.addEventListener('click', (e) => { const b = e.target.closest('button[data-mp]'); if (!b) return; if (b.dataset.mp === 'close') hideMarkerPop(); else removeMarker(b.dataset.mp); });
+    }
+    pop.innerHTML = '<div style="display:flex;justify-content:space-between;gap:8px"><b style="color:' + colorHex(mk.color) + '">' + typeIcon(mk.type) + ' ' + esc(mk.label || typeName(mk.type)) + '</b><button type="button" class="tl35-btn" data-mp="close" style="padding:1px 6px">✕</button></div>' +
+      '<div><span class="k">Type:</span> ' + typeIcon(mk.type) + ' ' + typeName(mk.type) + ' · <span class="k">Color:</span> ' + esc(mk.color) + '</div>' +
+      (mk.label ? '<div><span class="k">Label:</span> ' + esc(mk.label) + '</div>' : '') +
+      '<div><span class="k">Coords:</span> (' + mk.x + ', ' + mk.y + ')</div>' +
+      '<div><span class="k">Placed by:</span> ' + esc(mk.by) + '</div>' +
+      '<div><span class="k">Visible to:</span> ' + visLabel(mk) + '</div>' +
+      '<div style="margin-top:6px"><button type="button" class="tl35-btn danger" data-mp="' + esc(mk.id) + '">🗑️ Remove</button></div>';
+    pop.classList.add('open');
+    const w = pop.offsetWidth || 200, h = pop.offsetHeight || 120;
+    pop.style.left = Math.round(Math.max(4, Math.min(cx + 10, window.innerWidth - w - 4))) + 'px';
+    pop.style.top = Math.round(Math.max(4, Math.min(cy + 10, window.innerHeight - h - 4))) + 'px';
+  }
+
+  // map geometry helpers
+  function worldMapGeom(c) { const r = c.getBoundingClientRect(); const sc = Math.min(r.width / W.w, r.height / W.h); return { r, sc, ox: (r.width - W.w * sc) / 2, oy: (r.height - W.h * sc) / 2 }; }
+  function drawMarkersOn(c, size) {
+    if (!c || typeof W === 'undefined' || !W.w) return;
+    const g = c.getContext('2d'); if (!g) return;
+    const dpr = c.width / (size || c.clientWidth || 1);
+    const w = size || c.clientWidth, h = size || c.clientHeight;
+    if (!w || !h) return;
+    const sc = Math.min(w / W.w, h / W.h);
+    const ox = (w - W.w * sc) / 2, oy = (h - W.h * sc) / 2;
+    g.save();
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const mk of markers) {
+      if (!visibleToMe(mk)) continue;
+      const x = ox + mk.x * sc, y = oy + mk.y * sc;
+      const big = w > 200;
+      const rr = big ? 6 : 3.5;
+      g.fillStyle = colorHex(mk.color); g.strokeStyle = '#0b0b10'; g.lineWidth = big ? 2 : 1.2;
+      g.beginPath(); g.moveTo(x, y + rr * 1.3); g.lineTo(x - rr, y - rr * 0.4); g.arc(x, y - rr * 0.4, rr, Math.PI, 0); g.closePath(); g.fill(); g.stroke();
+      if (big) {
+        g.font = '11px Inter, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(typeIcon(mk.type), x, y - rr * 0.5);
+        const tag = mk.label || typeName(mk.type);
+        g.font = '700 10px Inter, sans-serif';
+        const tw = g.measureText(tag).width + 8;
+        g.fillStyle = 'rgba(8,10,16,.78)'; g.fillRect(x - tw / 2, y + rr * 1.5, tw, 13);
+        g.strokeStyle = colorHex(mk.color); g.lineWidth = 1; g.strokeRect(x - tw / 2, y + rr * 1.5, tw, 13);
+        g.fillStyle = '#fff'; g.fillText(tag, x, y + rr * 1.5 + 6.5);
+      }
+    }
+    g.restore();
+  }
+  function redrawMaps() {
+    try { const c = document.getElementById('mmap'); if (c) drawMarkersOn(c); } catch (_) {}
+  }
+  function markerAt(c, clientX, clientY, size) {
+    const r = c.getBoundingClientRect();
+    const w = size || r.width, h = size || r.height;
+    const sc = Math.min(w / W.w, h / W.h);
+    const ox = (w - W.w * sc) / 2, oy = (h - W.h * sc) / 2;
+    const px = (clientX - r.left) * (w / r.width), py = (clientY - r.top) * (h / r.height);
+    let best = null, bd = 14;
+    for (const mk of markers) {
+      if (!visibleToMe(mk)) continue;
+      const d = Math.hypot(ox + mk.x * sc - px, oy + mk.y * sc - py - 3);
+      if (d < bd) { bd = d; best = mk; }
+    }
+    return best;
+  }
+  function wireWorldMap() {
+    const c = document.getElementById('mmap');
+    if (!c) return;
+    if (!c.__tl35) {
+      c.__tl35 = true;
+      c.addEventListener('click', (e) => {
+        const hit = markerAt(c, e.clientX, e.clientY);
+        if (hit) { e.stopImmediatePropagation(); e.preventDefault(); showMarkerPop(hit, e.clientX, e.clientY); return; }
+        if (!placeMode) return;
+        e.stopImmediatePropagation(); e.preventDefault();
+        const gm = worldMapGeom(c);
+        const x = Math.max(1, Math.min(W.w - 2, (e.clientX - gm.r.left - gm.ox) / gm.sc));
+        const y = Math.max(1, Math.min(W.h - 2, (e.clientY - gm.r.top - gm.oy) / gm.sc));
+        openDlg(x, y);
+      }, true);
+      c.addEventListener('mousemove', (e) => { const hit = markerAt(c, e.clientX, e.clientY); if (hit && (!pop || !pop.classList.contains('open') || pop.__hover !== hit.id)) { showMarkerPop(hit, e.clientX, e.clientY); pop.__hover = hit.id; } });
+    }
+    const host = c.parentElement && c.parentElement.parentElement;
+    if (host && !host.querySelector('.tl35-mkbtn')) {
+      const row = document.createElement('div');
+      row.className = 'tl35-mkbtn';
+      row.innerHTML = '<button type="button" class="tl35-btn tl35-placebtn">📍 Place Marker</button><span class="tl35-note" style="margin:0">Tap a marker to see its info or remove it (🗑️).</span><span class="tl35-mklist" style="flex-basis:100%"></span>';
+      row.querySelector('.tl35-placebtn').addEventListener('click', (e) => { e.preventDefault(); setPlaceMode(!placeMode); });
+      c.parentElement.after(row);
+    }
+    const list = host && host.querySelector('.tl35-mklist');
+    if (list) {
+      const mine = markers.filter(visibleToMe);
+      const html = mine.length ? mine.map(mk => '<span style="display:inline-flex;align-items:center;gap:4px;margin:2px 6px 2px 0;padding:2px 6px;border-radius:6px;border:1px solid ' + colorHex(mk.color) + ';font-size:11.5px">' + typeIcon(mk.type) + ' ' + esc(mk.label || typeName(mk.type)) + ' (' + mk.x + ', ' + mk.y + ') · ' + visLabel(mk) + ' <button type="button" class="tl35-btn danger tl35-rm" data-rm="' + esc(mk.id) + '" style="padding:0 5px">🗑️</button></span>').join('') : '<span class="tl35-note">No custom markers yet.</span>';
+      if (list.__h !== html) {
+        list.innerHTML = html; list.__h = html;
+        list.querySelectorAll('.tl35-rm').forEach(b => b.addEventListener('click', () => removeMarker(b.dataset.rm)));
+      }
+    }
+    drawMarkersOn(c);
+  }
+  function wireHudMini() {
+    const c = document.getElementById('tlHudMini');
+    if (!c) return;
+    const size = c.clientWidth || 116;
+    drawMarkersOn(c, size);
+    if (!c.__tl35) {
+      c.__tl35 = true;
+      c.addEventListener('click', (e) => {
+        const hit = markerAt(c, e.clientX, e.clientY, c.clientWidth || 116);
+        if (hit) { e.stopImmediatePropagation(); e.preventDefault(); showMarkerPop(hit, e.clientX, e.clientY); }
+      }, true);
+    }
+  }
+
+  // ================================================================ 7. Nicknames
+  const LS_NICK = 'tlCharNickV1';
+  let nicks = lsGet(LS_NICK, {}); if (!nicks || typeof nicks !== 'object') nicks = {};
+  const LS_CNICK = 'tlClanNicksV1';
+  let clanNicks = lsGet(LS_CNICK, {}); if (!clanNicks || typeof clanNicks !== 'object') clanNicks = {};
+  const myNick = () => nicks[me()] || '';
+  function cleanNick(v) { return String(v || '').replace(/["<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20); }
+  function reservedCheck(nick) {
+    try {
+      const api = window.TL_AUBBOOM;
+      if (api && typeof api.checkReservedName === 'function') {
+        const words = [nick].concat(nick.split(' '));
+        for (const w of words) { const r = api.checkReservedName(w, false); if (r && r.ok === false) return r.msg || 'That nickname is reserved.'; }
+      }
+    } catch (_) {}
+    return null;
+  }
+  function setMyNick(v) {
+    const n = cleanNick(v);
+    if (n) { const bad = reservedCheck(n); if (bad) { toastSafe('🚫 ' + bad, 'bad'); return false; } }
+    if (n) nicks[me()] = n; else delete nicks[me()];
+    lsSet(LS_NICK, nicks);
+    toastSafe(n ? 'Nickname set to "' + n + '"' : 'Nickname cleared.', 'good');
+    broadcastProfile(true);
+    return true;
+  }
+  function myClanNick() {
+    for (const c of myClanNames()) { const n = clanNicks[lc(c) + '|' + lc(me())]; if (n) return n; }
+    return '';
+  }
+  function canManageClanNicks() {
+    try {
+      if (typeof myClan === 'function' && myClan()) { const c = myClan(); const m = (c.members || []).find(x => x.name === me()); return !!m && (m.rank === 'leader' || m.rank === 'sub' || m.rank === 'enforcer' || c.leader === me()); }
+    } catch (_) {}
+    return myClanNames().length > 0; // founder of the expansion clan
+  }
+  function setClanNick(member, v) {
+    const clan = myClanNames()[0]; if (!clan) return false;
+    if (!canManageClanNicks()) { toastSafe('Only Clan leaders or officers can set member nicknames.', 'bad'); return false; }
+    const n = cleanNick(v);
+    if (n) { const bad = reservedCheck(n); if (bad) { toastSafe('🚫 ' + bad, 'bad'); return false; } }
+    clanNicks[lc(clan) + '|' + lc(member)] = n; lsSet(LS_CNICK, clanNicks);
+    sendPacket({ k: 'tl35_clan_nick', clan, member, nick: n });
+    broadcastProfile(true);
+    toastSafe(n ? 'Clan nickname for ' + member + ': "' + n + '"' : 'Clan nickname cleared for ' + member, 'good');
+    renderClanBoxes(true);
+    return true;
+  }
+  function nickLinesFor(name, isMe) {
+    const lines = [];
+    if (isMe) { if (myNick()) lines.push('"' + myNick() + '"'); if (myClanNick()) lines.push('"' + myClanNick() + '"'); }
+    else {
+      const r = remoteNick[name];
+      if (r && r.nick) lines.push('"' + r.nick + '"');
+      const cn = clanNicks[lc(clanOf(name)) + '|' + lc(name)];
+      if (r && r.clanNick && !lines.includes('"' + r.clanNick + '"')) lines.push('"' + r.clanNick + '"');
+      else if (cn && !lines.includes('"' + cn + '"')) lines.push('"' + cn + '"');
+    }
+    return lines;
+  }
+
+  let lastProfile = '', lastProfileAt = 0;
+  function broadcastProfile(force) {
+    if (!running()) return;
+    const p = { k: 'tl35_profile', nick: myNick(), clanNick: myClanNick(), clan: myClanNames()[0] || '', pvpOptIn: noviceOptIn };
+    const sig = JSON.stringify(p);
+    if (!force && sig === lastProfile && Date.now() - lastProfileAt < 15000) return;
+    lastProfile = sig; lastProfileAt = Date.now();
+    sendPacket(p);
+  }
+
+  // draw nicknames on overlay (2D & 3D) under the nameplate
+  function installNickDraw() {
+    if (window.__tl35NickDraw) return;
+    window.__tl35NickDraw = true;
+    const prev = window.TL_VFX_EXTRA_DRAW;
+    window.TL_VFX_EXTRA_DRAW = function (c, project, scaleFn) {
+      if (typeof prev === 'function') prev(c, project, scaleFn);
+      try { drawNicks(c, project, scaleFn); } catch (e) { window.__tl35Err = String(e && e.stack || e); }
+    };
+  }
+  function is3D() { try { const c3 = document.getElementById('tl3dCanvas'); return !!(c3 && c3.getClientRects().length && !(window.opt && window.opt.threeD === false)); } catch (_) { return false; } }
+  function headOffset(scaleFn) {
+    const s = typeof scaleFn === 'function' ? (scaleFn() || 1) : 1;
+    if (is3D()) return 64 * s;
+    const z = Number(window.TL_ZOOM) || 1;
+    return 62 * Math.sqrt(z) * (s > 1.3 ? 1 : 1);
+  }
+  function drawNicks(c, project, scaleFn) {
+    if (!running() || typeof project !== 'function') return;
+    const list = [{ name: P.name, x: P.x, y: P.y, me: true }];
+    try { for (const o of S.others || []) list.push({ name: o.name, x: o.x, y: o.y }); } catch (_) {}
+    const off = headOffset(scaleFn);
+    c.save();
+    c.font = 'italic 700 10.5px Inter, system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.lineWidth = 3;
+    c.strokeStyle = 'rgba(10,8,12,0.9)';
+    for (const e of list) {
+      const lines = nickLinesFor(e.name, e.me);
+      if (!lines.length) continue;
+      const p = project(e.x, e.y, 0);
+      if (!p || p[2] === false) continue;
+      lines.forEach((ln, i) => {
+        const y = p[1] - off + 13 + i * 12;
+        c.strokeText(ln, p[0], y);
+        c.fillStyle = i === 0 ? '#ffd98a' : '#9fe8ff';
+        c.fillText(ln, p[0], y);
+      });
+    }
+    c.restore();
+  }
+  function updateCardNick() {
+    const pn = document.getElementById('pname'); if (!pn) return;
+    let el = document.getElementById('tl35CardNick');
+    const lines = running() ? nickLinesFor(me(), true) : [];
+    if (!lines.length) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('span'); el.id = 'tl35CardNick'; pn.appendChild(el); }
+    const txt = lines.join(' ');
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+
+  // clan boxes: wars + member nicknames (Clans modal from expansion + Clan Totem panel)
+  function clanMembersList() {
+    const out = [];
+    try { if (typeof myClan === 'function') { const c = myClan(); if (c) for (const m of c.members || []) out.push(m.name); } } catch (_) {}
+    if (!out.length) out.push(me());
+    for (const n of Object.keys(remoteClan)) if (myClanNames().includes(remoteClan[n]) && !out.includes(n)) out.push(n);
+    return out.slice(0, CLAN_CAP);
+  }
+  function clanBoxHtml() {
+    const mine = myClanNames();
+    if (!mine.length) return '<div class="tl35-clanbox"><b>⚔️ Clan Wars</b><div class="tl35-note">Join or found a clan to declare wars.</div></div>';
+    const my = mine[0];
+    const active = wars.filter(w => lc(w.a) === lc(my) || lc(w.b) === lc(my));
+    const manage = canManageClanNicks();
+    return '<div class="tl35-clanbox"><b>⚔️ Clan Wars</b> <small style="opacity:.7">(max ' + CLAN_CAP + ' members · war kills are justified — no skull)</small>' +
+      (manage ? '<div class="mrow"><input type="text" class="tl35-warname" placeholder="Enemy clan name" maxlength="24"><button type="button" class="tl35-btn danger tl35-wardeclare">⚔️ Declare War</button></div>' : '') +
+      (active.length ? active.map(w => '<div class="mrow">⚔️ <b>' + esc(w.a) + '</b> vs <b>' + esc(w.b) + '</b>' + (manage ? ' <button type="button" class="tl35-btn tl35-warend" data-a="' + esc(w.a) + '" data-b="' + esc(w.b) + '">🏳️ End War</button>' : '') + '</div>').join('') : '<div class="tl35-note">No active clan wars.</div>') +
+      '<div style="margin-top:6px"><b>🏷️ Member Nicknames</b></div>' +
+      clanMembersList().map(n => { const nk = clanNicks[lc(my) + '|' + lc(n)] || ''; return '<div class="mrow"><span>' + esc(n) + '</span>' + (nk ? '<span class="tl35-nick-q">"' + esc(nk) + '"</span>' : '') + (manage ? '<input type="text" class="tl35-cnick" data-m="' + esc(n) + '" maxlength="20" placeholder="Nickname" value="' + esc(nk) + '"><button type="button" class="tl35-btn tl35-cnickset" data-m="' + esc(n) + '">Set</button>' : '') + '</div>'; }).join('') +
+      '</div>';
+  }
+  function renderClanBoxes(force) {
+    const hosts = [];
+    const exp = document.getElementById('tlExpBody');
+    if (exp && /Clan Management/.test(exp.textContent || '')) hosts.push(exp);
+    try { if (typeof currentPanel !== 'undefined' && currentPanel && currentPanel.key === 'clan') { const pb = document.getElementById('pbody'); if (pb) hosts.push(pb); } } catch (_) {}
+    for (const h of hosts) {
+      let box = h.querySelector(':scope > .tl35-clanwrap');
+      if (!box) { box = document.createElement('div'); box.className = 'tl35-clanwrap'; h.appendChild(box); }
+      if (box.contains(document.activeElement) && !force) continue;
+      const html = clanBoxHtml();
+      if (box.__h === html) continue;
+      box.innerHTML = html; box.__h = html;
+      const dec = box.querySelector('.tl35-wardeclare');
+      if (dec) dec.addEventListener('click', () => {
+        const nm = (box.querySelector('.tl35-warname').value || '').trim();
+        const my = myClanNames()[0];
+        if (!nm || lc(nm) === lc(my)) { toastSafe('Enter the enemy clan name.', 'bad'); return; }
+        if (!atWar(my, nm)) { wars.push({ a: my, b: nm, by: me(), at: Date.now() }); saveWars(); }
+        sendPacket({ k: 'tl35_war', op: 'declare', a: my, b: nm });
+        toastSafe('⚔️ War declared on ' + nm + '! War kills are justified — no skull penalty.', 'good');
+        renderClanBoxes(true);
+      });
+      box.querySelectorAll('.tl35-warend').forEach(b => b.addEventListener('click', () => {
+        wars = wars.filter(w => !atWar2(w, b.dataset.a, b.dataset.b)); saveWars();
+        sendPacket({ k: 'tl35_war', op: 'end', a: b.dataset.a, b: b.dataset.b });
+        renderClanBoxes(true);
+      }));
+      box.querySelectorAll('.tl35-cnickset').forEach(b => b.addEventListener('click', () => {
+        const inp = box.querySelector('.tl35-cnick[data-m="' + CSS.escape(b.dataset.m) + '"]');
+        setClanNick(b.dataset.m, inp ? inp.value : '');
+      }));
+    }
+  }
+
+  // ================================================================ Settings sections (grouped later by mod36)
+  function settingsBox() {
+    for (const b of document.querySelectorAll('.tlSettingsBox')) if (b.getClientRects().length && getComputedStyle(b).display !== 'none') return b;
+    for (const d of document.body.children) { const h3 = d.querySelector && d.querySelector(':scope > h3'); if (h3 && h3.textContent.trim() === 'Settings' && d.getClientRects().length) return d; }
+    return null;
+  }
+  function ensureSettings() {
+    const box = settingsBox(); if (!box) return;
+    if (!box.querySelector('#tl35BtnSize')) {
+      const sec = document.createElement('div');
+      sec.id = 'tl35BtnSize'; sec.className = 'tl35-sec'; sec.dataset.tl36Tab = 'visual';
+      sec.innerHTML = '<h5>🔘 Button Size</h5><div class="r"><span>Smaller</span><input type="range" id="tl35BtnRange" min="0.8" max="1.5" step="0.05"><span>Larger</span><b id="tl35BtnVal"></b></div><div class="tl35-note">Scales on-screen HUD & toolbar buttons (80%–150%).</div>';
+      const anchor = box.querySelector('#tlShowExteriorsRow') || box.querySelector('.tlHudOpacityRow');
+      if (anchor) anchor.after(sec); else box.appendChild(sec);
+      sec.querySelector('#tl35BtnRange').addEventListener('input', (e) => { setBtnScale(e.target.value); syncBtn(); });
+    }
+    syncBtn();
+    if (!box.querySelector('#tl35Gameplay')) {
+      const sec = document.createElement('div');
+      sec.id = 'tl35Gameplay'; sec.className = 'tl35-sec'; sec.dataset.tl36Tab = 'gameplay';
+      sec.innerHTML = '<h5>🛡️ Novice PvP Shield &amp; Nickname</h5>' +
+        '<div class="r"><span id="tl35ShieldState"></span></div>' +
+        '<label class="ck"><input type="checkbox" id="tl35OptIn"> ⚔️ Opt In to Early PvP (Levels 1–10)</label>' +
+        '<div class="tl35-note">Characters Level 1–10 are protected from PvP attacks and looting unless they opt in.</div>' +
+        '<div class="r" style="margin-top:8px"><span>🏷️ Character Nickname</span><input type="text" id="tl35NickIn" maxlength="20" placeholder="e.g. The Legend"><button type="button" class="tl35-btn" id="tl35NickSave">Save</button></div>' +
+        '<div class="tl35-note">Shown in quotation marks under your name above your character and on the Player Card.</div>' +
+        '<div class="r" style="margin-top:8px"><span>🎽 Gear Loadouts</span><button type="button" class="tl35-btn" data-lo35="combat">⚔️ Combat</button><button type="button" class="tl35-btn" data-lo35="gather">🪓 Gather</button><button type="button" class="tl35-btn" data-lo35="manage">Manage…</button></div>' +
+        '<div class="r"><span>📅 Daily Mini-Goals</span><button type="button" class="tl35-btn" id="tl35DailyOpen">Open Daily Goals</button></div>';
+      box.appendChild(sec);
+      sec.querySelector('#tl35OptIn').addEventListener('change', (e) => { noviceOptIn = !!e.target.checked; lsSet(LS_PVP, noviceOptIn); toastSafe(noviceOptIn ? '⚔️ Early PvP opted in.' : '🛡️ Novice PvP Shield active.', 'good'); broadcastProfile(true); syncGameplay(); });
+      sec.querySelector('#tl35NickSave').addEventListener('click', () => { const inp = sec.querySelector('#tl35NickIn'); if (!setMyNick(inp.value)) inp.value = myNick(); updateCardNick(); });
+      sec.querySelectorAll('[data-lo35]').forEach(b => b.addEventListener('click', () => { const k = b.dataset.lo35; if (k === 'manage') toggleLoadoutPop(b); else applyLoadout(k); }));
+      sec.querySelector('#tl35DailyOpen').addEventListener('click', openDaily);
+      sec.querySelector('#tl35NickIn').value = myNick();
+    }
+    syncGameplay();
+  }
+  function syncBtn() {
+    const r = document.getElementById('tl35BtnRange'); if (r && document.activeElement !== r) r.value = String(btnScale);
+    const v = document.getElementById('tl35BtnVal'); if (v) v.textContent = Math.round(btnScale * 100) + '%';
+  }
+  function syncGameplay() {
+    const c = document.getElementById('tl35OptIn'); if (c && c.checked !== noviceOptIn) c.checked = noviceOptIn;
+    const s = document.getElementById('tl35ShieldState');
+    if (s && running()) { const lvl = Number(P.level || 1); s.textContent = lvl > 10 ? '🛡️ Novice Shield: graduated (Level ' + lvl + ')' : (noviceOptIn ? '⚔️ Novice Shield: OFF (opted in) · Level ' + lvl : '🛡️ Novice Shield: ACTIVE · Level ' + lvl); }
+  }
+
+  // loadout quick buttons on bag panel + skills bar
+  function ensureLoadoutButtons() {
+    const sib = document.getElementById('tlSkillItemBar');
+    if (sib && !document.getElementById('tl35SibLoadout')) {
+      const b = document.createElement('button');
+      b.id = 'tl35SibLoadout'; b.type = 'button'; b.className = 'tl35-btn'; b.textContent = '🎽 Loadouts';
+      b.style.cssText += ';margin:2px 4px;font-size:11px;padding:4px 7px';
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggleLoadoutPop(b); });
+      const tabs = sib.querySelector('.tl-sib-tabs, [class*="tabs"]');
+      (tabs || sib).appendChild(b);
+    }
+    try {
+      if (typeof currentPanel !== 'undefined' && currentPanel && currentPanel.key === 'bag') {
+        const pb = document.getElementById('pbody');
+        if (pb && !pb.querySelector('.tl35-baglo')) {
+          const row = document.createElement('div');
+          row.className = 'tl35-baglo';
+          row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin:6px 0';
+          row.innerHTML = '<button type="button" class="tl35-btn" data-k="combat">⚔️ Combat Loadout</button><button type="button" class="tl35-btn" data-k="gather">🪓 Gather Loadout</button><button type="button" class="tl35-btn" data-k="manage">🎽 Manage Loadouts</button>';
+          row.addEventListener('click', (e) => { const b = e.target.closest('button[data-k]'); if (!b) return; if (b.dataset.k === 'manage') toggleLoadoutPop(b); else applyLoadout(b.dataset.k); });
+          pb.insertBefore(row, pb.firstChild);
+        }
+      }
+    } catch (_) {}
+  }
+
+  // ================================================================ loop
+  installNickDraw();
+  let slow = 0;
+  setInterval(() => {
+    try {
+      hookPvp(); hookRecv(); origToastHook();
+      ensureSettings();
+      if (running()) {
+        ensureDaily(); ensureDailyButton(); ensureLoadoutButtons();
+        trackProgress(); hints(); updateCardNick(); renderClanBoxes();
+        wireWorldMap();
+        enforceClanCap();
+        if (Date.now() - slow > 5000) { slow = Date.now(); broadcastProfile(false); }
+      }
+    } catch (e) { if (!window.__tl35Err) window.__tl35Err = String(e && e.stack || e); }
+  }, 500);
+  setInterval(() => { try { if (running()) wireHudMini(); } catch (_) {} }, 250);
+  // redraw markers right after the pop-out minimap repaints
+  const rafLoop = () => { try { if (running()) wireHudMini(); } catch (_) {} requestAnimationFrame(rafLoop); };
+  requestAnimationFrame(rafLoop);
+
+  window.TL_MMO35 = {
+    setBtnScale, btnScale: () => btnScale,
+    novice: () => ({ optIn: noviceOptIn, shielded: running() ? noviceShielded(P.level) : null, level: running() ? P.level : null }),
+    setOptIn: (v) => { noviceOptIn = !!v; lsSet(LS_PVP, noviceOptIn); broadcastProfile(true); },
+    wars: () => wars.slice(), atWar, isWarKill, clanCap: CLAN_CAP,
+    saveLoadout, applyLoadout, loadouts: () => JSON.parse(JSON.stringify(myLoad())), openLoadouts: toggleLoadoutPop,
+    daily: () => { ensureDaily(); return JSON.parse(JSON.stringify(daily)); }, bumpGoal, claimGoal, openDaily, kills: () => kills,
+    markers: () => JSON.parse(JSON.stringify(markers)), addMarker, removeMarker, openMarkerDialog: openDlg, setPlaceMode, visibleToMe, visLabel,
+    setMyNick, myNick, setClanNick, clanNicks: () => Object.assign({}, clanNicks), nickLinesFor,
+    remote: () => ({ nick: remoteNick, clan: remoteClan }),
+    err: () => window.__tl35Err || null
+  };
+})();
+
+</script>
+<script>
+/* mod36-overhead-bars-clean-settings.js — tony juice 420 — Overhead HP + Mana/Aether bars (2D & 3D) with per-category show/hide + opacity, clean 5-tab Settings */
+(() => {
+  'use strict';
+  if (window.TL_BARS36) return;
+  const running = () => { try { return typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P; } catch (_) { return false; } };
+
+  // ================================================================ Overhead bars
+  const LS = 'tlOverheadBarsV1';
+  const CATS = [
+    ['me', '🧍 My Player'],
+    ['players', '🧑‍🤝‍🧑 Other Players'],
+    ['creatures', '👹 Creatures & Monsters'],
+    ['npcs', '🐾 Summons & NPCs']
+  ];
+  let cfg = {};
+  for (const [k] of CATS) cfg[k] = { show: true, opacity: 0.9 };
+  try {
+    const s = JSON.parse(localStorage.getItem(LS) || 'null');
+    if (s && typeof s === 'object') for (const [k] of CATS) if (s[k]) { cfg[k].show = s[k].show !== false; cfg[k].opacity = Math.max(0.1, Math.min(1, Number(s[k].opacity) || 0.9)); }
+  } catch (_) {}
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch (_) {} };
+
+  function is3D() { try { const c3 = document.getElementById('tl3dCanvas'); return !!(c3 && c3.getClientRects().length && !(window.opt && window.opt.threeD === false)); } catch (_) { return false; } }
+
+  function hpColor(f) { return f > 0.5 ? '#4ee06a' : f > 0.25 ? '#f0c446' : '#e84838'; }
+  function bar(c, x, y, w, h, frac, fill) {
+    frac = Math.max(0, Math.min(1, frac));
+    c.fillStyle = 'rgba(6,6,10,0.92)';
+    c.fillRect(x - 1, y - 1, w + 2, h + 2);
+    c.fillStyle = 'rgba(40,30,30,0.9)';
+    c.fillRect(x, y, w, h);
+    c.fillStyle = fill;
+    c.fillRect(x, y, Math.round(w * frac), h);
+    c.fillStyle = 'rgba(255,255,255,0.22)';
+    c.fillRect(x, y, Math.round(w * frac), 1);
+  }
+
+  const stats = { drawn: 0, last: {} };
+  function drawBars(c, project, scaleFn) {
+    if (!running() || typeof project !== 'function') return;
+    const s = typeof scaleFn === 'function' ? (scaleFn() || 1) : 1;
+    const z = Number(window.TL_ZOOM) || 1;
+    const three = is3D();
+    const head = three ? 50 * s : 50 * Math.sqrt(z);
+    const vw = window.innerWidth, vh = window.innerHeight;
+    stats.drawn = 0; stats.last = {};
+    const draw = (cat, x, y, hp, maxhp, mp, maxmp, big) => {
+      const cf = cfg[cat];
+      if (!cf.show || !(maxhp > 0)) return;
+      const p = project(x, y, 0);
+      if (!p || p[2] === false) return;
+      if (p[0] < -60 || p[0] > vw + 60 || p[1] < -60 || p[1] > vh + 60) return;
+      const w = Math.round((big ? 46 : 34) * Math.max(0.8, Math.min(1.5, three ? s : Math.sqrt(z))));
+      const h = big ? 5 : 4;
+      const top = Math.round(p[1] - head - (maxmp > 0 ? h + 3 : 0) - 4);
+      const left = Math.round(p[0] - w / 2);
+      c.save();
+      c.globalAlpha = cf.opacity;
+      bar(c, left, top, w, h, hp / maxhp, hpColor(hp / maxhp));
+      if (maxmp > 0) bar(c, left, top + h + 2, w, Math.max(2, h - 1), mp / maxmp, '#3f9bff');
+      c.restore();
+      stats.drawn++;
+      stats.last[cat] = (stats.last[cat] || 0) + 1;
+    };
+
+    // Me
+    draw('me', P.x, P.y, P.hp, P.maxhp, P.mp || 0, P.maxmp || 0, false);
+    // Other players
+    try { for (const o of S.others || []) {
+      const maxhp = o.maxhp || o.maxHp || 100;
+      const hp = o.hp != null ? o.hp : maxhp;
+      const maxmp = o.maxmp || o.maxMp || 40 + ((o.level || 1) - 1) * 6;
+      const mp = o.mp != null ? o.mp : maxmp;
+      draw('players', o.x, o.y, hp, maxhp, mp, maxmp, false);
+    } } catch (_) {}
+    // AI adventurers (other players simulated)
+    try { if (window.TL_PVP && window.TL_PVP.getAiPlayers) for (const a of window.TL_PVP.getAiPlayers()) if (a && a.hp > 0) draw('players', a.x, a.y, a.hp, a.maxhp || a.hp, 0, 0, false); } catch (_) {}
+    // Creatures & monsters
+    const mobLists = [];
+    try { if (typeof W !== 'undefined' && W && W.mobs) mobLists.push(W.mobs); } catch (_) {}
+    try { const zz = window.TL_ZONES && window.TL_ZONES.active; if (zz && zz.mobs) mobLists.push(zz.mobs); } catch (_) {}
+    for (const list of mobLists) for (const m of list) {
+      if (!m || m.hp <= 0) continue;
+      const boss = !!(m.isWorldBoss || m.boss || m.raid || (m.maxhp || 0) >= 400);
+      const maxmp = boss ? (m.maxmp || Math.round((m.maxhp || 100) * 0.5)) : 0;
+      const mp = boss ? (m.mp != null ? m.mp : maxmp) : 0;
+      draw('creatures', m.x, m.y, m.hp, m.maxhp || m.hp, mp, maxmp, boss);
+    }
+    // Summons
+    try {
+      if (window.TL_TAME && typeof window.TL_TAME.liveSummons === 'function') {
+        const roster = (P.tame && Array.isArray(P.tame.roster)) ? P.tame.roster : [];
+        for (const e of window.TL_TAME.liveSummons()) {
+          const rec = roster.find(r => r.uid === e.uid) || {};
+          const hp = e.hp != null ? e.hp : (rec.hp || 1);
+          const maxhp = rec.maxhp || e.maxhp || hp || 1;
+          if (hp <= 0) continue;
+          draw('npcs', e.x, e.y, hp, maxhp, 0, 0, false);
+        }
+      }
+    } catch (_) {}
+    // NPCs (if the world exposes any positioned NPCs)
+    try {
+      const npcs = (typeof W !== 'undefined' && W && (W.npcActors || W.villagers)) || [];
+      for (const n of npcs) if (n && Number.isFinite(n.x)) draw('npcs', n.x, n.y, n.hp || 100, n.maxhp || 100, 0, 0, false);
+    } catch (_) {}
+  }
+
+  const prev = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, project, scaleFn) {
+    if (typeof prev === 'function') prev(c, project, scaleFn);
+    try { drawBars(c, project, scaleFn); } catch (e) { if (!window.__tl36Err) window.__tl36Err = String(e && e.stack || e); }
+  };
+
+  // ================================================================ Settings UI for bars
+  const css = document.createElement('style');
+  css.id = 'tlBars36Css';
+  css.textContent = [
+    '#tl36BarsSec{margin:6px 0 10px;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.25);border-radius:8px;font-size:13px;color:#f3ead2}',
+    '#tl36BarsSec h5{margin:0 0 6px;font-size:12.5px;color:#ffe9a8}',
+    '#tl36BarsSec .brow{display:grid;grid-template-columns:minmax(120px,1fr) minmax(90px,1.2fr) 42px;align-items:center;gap:8px;margin:5px 0}',
+    '#tl36BarsSec .brow label{display:flex!important;align-items:center;gap:6px;cursor:pointer;width:auto!important;justify-content:flex-start!important;text-align:left}',
+    '#tl36BarsSec .brow input[type=checkbox]{width:17px;height:17px;margin:0!important;accent-color:#4ee87a}',
+    '#tl36BarsSec .brow input[type=range]{width:100%;accent-color:#3f9bff}',
+    '#tl36BarsSec .brow b{text-align:right;font-variant-numeric:tabular-nums}',
+    '#tl36Tabs{display:flex;gap:4px;flex-wrap:wrap;position:sticky;top:0;z-index:12;padding:6px 2px;margin:4px 0 8px;background:rgba(22,25,38,.96);border-bottom:1px solid rgba(215,180,91,.35)}',
+    '#tl36Tabs button{flex:1 1 auto;min-height:36px;padding:6px 9px;border-radius:8px;border:1px solid rgba(215,180,91,.4);background:rgba(255,255,255,.05);color:#f3ead2;font:700 12px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}',
+    '#tl36Tabs button.on{border-color:#d7b45b;background:rgba(215,180,91,.25);color:#ffe9a8;box-shadow:0 0 8px rgba(215,180,91,.3)}',
+    '.tl36-hide{display:none!important}',
+    '.tl36-pane-title{margin:8px 0 4px}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  function settingsBoxes() {
+    const out = Array.from(document.querySelectorAll('.tlSettingsBox')).filter(b => b.getClientRects().length && getComputedStyle(b).display !== 'none');
+    for (const d of document.body.children) {
+      if (out.includes(d) || !d.querySelector) continue;
+      const h3 = d.querySelector(':scope > h3');
+      if (h3 && h3.textContent.trim() === 'Settings' && d.getClientRects().length && getComputedStyle(d).display !== 'none') out.push(d);
+    }
+    return out;
+  }
+
+  function ensureBarsSection(box) {
+    let sec = box.querySelector('#tl36BarsSec');
+    if (!sec) {
+      sec = document.createElement('div');
+      sec.id = 'tl36BarsSec';
+      sec.dataset.tl36Tab = 'visual';
+      sec.innerHTML = '<h5>❤️ Overhead Health &amp; Mana Bars</h5>' + CATS.map(([k, label]) =>
+        '<div class="brow"><label><input type="checkbox" data-bar-show="' + k + '"> ' + label + '</label><input type="range" min="10" max="100" step="5" data-bar-op="' + k + '" aria-label="' + label + ' opacity"><b data-bar-val="' + k + '"></b></div>').join('') +
+        '<div style="font-size:11.5px;opacity:.75">HP bar: green → yellow → red. Blue bar: Mana / Aether (bosses show a mana bar too).</div>';
+      const anchor = box.querySelector('#tl35BtnSize');
+      if (anchor) anchor.after(sec); else box.appendChild(sec);
+      sec.addEventListener('change', (e) => {
+        const k = e.target.dataset && e.target.dataset.barShow;
+        if (k) { cfg[k].show = !!e.target.checked; save(); }
+      });
+      sec.addEventListener('input', (e) => {
+        const k = e.target.dataset && e.target.dataset.barOp;
+        if (k) { cfg[k].opacity = Math.max(0.1, Math.min(1, Number(e.target.value) / 100)); save(); syncBars(sec); }
+      });
+    }
+    syncBars(sec);
+  }
+  function syncBars(sec) {
+    for (const [k] of CATS) {
+      const cb = sec.querySelector('[data-bar-show="' + k + '"]'); if (cb && cb.checked !== cfg[k].show) cb.checked = cfg[k].show;
+      const r = sec.querySelector('[data-bar-op="' + k + '"]'); const pct = Math.round(cfg[k].opacity * 100);
+      if (r && document.activeElement !== r && Number(r.value) !== pct) r.value = String(pct);
+      const v = sec.querySelector('[data-bar-val="' + k + '"]'); if (v && v.textContent !== pct + '%') v.textContent = pct + '%';
+    }
+  }
+
+  // ================================================================ 5-tab settings
+  const TABS = [
+    ['gameplay', '🎮 Gameplay'],
+    ['visual', '✨ Visual Effects'],
+    ['hud', '🧩 HUD Layout'],
+    ['audio', '🎵 Audio & Music'],
+    ['account', '👤 Account']
+  ];
+  let activeTab = 'gameplay';
+  try { const t = localStorage.getItem('tlSettingsTabV1'); if (t && TABS.some(x => x[0] === t)) activeTab = t; } catch (_) {}
+
+  function headingTab(txt) {
+    const t = txt.replace(/^[^A-Za-z]+/, '').trim();
+    if (/HUD Layout/i.test(t)) return 'hud';
+    if (/Visual/i.test(t)) return 'visual';
+    if (/^Window/i.test(t)) return 'visual';
+    if (/Audio|Music|Sound/i.test(t)) return 'audio';
+    if (/^Game\b/i.test(t) || /Gameplay|Auto-Attack|Quest/i.test(t)) return 'gameplay';
+    if (/Account|Save|Administrator|Players online|Rules/i.test(t)) return 'account';
+    return null;
+  }
+  function classify(el, current) {
+    if (el.dataset && el.dataset.tl36Tab) return el.dataset.tl36Tab;
+    const id = el.id || '';
+    const cls = String(el.className || '');
+    if (id === 'tlHudWidgetsSection') return 'hud';
+    if (/tlAccountSaveSec/.test(cls) || /Account/i.test(id)) return 'account';
+    if (/tlMusicSettings/.test(cls) || /Music/i.test(id)) return 'audio';
+    if (/tlMod27Settings/.test(cls)) return 'audio';
+    if (id === 'tlAutoProSettings' || id === 'tl35Gameplay') return 'gameplay';
+    if (id === 'tl35BtnSize' || id === 'tl36BarsSec' || id === 'tlShowExteriorsRow' || /tlRenderScaleRow|tlHudOpacityRow|tlSettingsWindowRow/.test(cls)) return 'visual';
+    if (/^H4$/.test(el.tagName)) { const t = headingTab(el.textContent || ''); return t || current; }
+    if (el.tagName === 'BUTTON') {
+      const t = (el.textContent || '').trim();
+      if (/^(Grass detail|Building names|Edge shading|On-screen zoom bar|Chat timestamps|3D WebGL|🔊 Combat SFX)/i.test(t)) return 'visual';
+      if (/^(Music|Footsteps)/i.test(t)) return 'audio';
+      if (/^(Friends list|School|Combat log|Events)/i.test(t)) return 'gameplay';
+      if (/Sign in|Teleport|Kick|Ban|Mute|Freeze|Heal|gold|item|announce|Go to/i.test(t)) return 'account';
+    }
+    if (el.tagName === 'LABEL' && /Volume/i.test(el.textContent || '')) return 'audio';
+    if (el.tagName === 'INPUT' && (id === 'pw2' || id === 'at' || id === 'av')) return 'account';
+    if (el.tagName === 'P' && /Move: tap the ground/i.test(el.textContent || '')) return 'gameplay';
+    if (el.tagName === 'P' && /not connected|Administrator|Player commands/i.test(el.textContent || '')) return 'account';
+    if (/Camera Zoom/i.test(el.textContent || '') && el.children.length < 6 && el.tagName === 'DIV') return 'visual';
+    return current;
+  }
+
+  function organize(box) {
+    let tabs = box.querySelector(':scope > #tl36Tabs');
+    if (!tabs) {
+      tabs = document.createElement('div');
+      tabs.id = 'tl36Tabs';
+      tabs.setAttribute('role', 'tablist');
+      tabs.innerHTML = TABS.map(([k, l]) => '<button type="button" role="tab" data-tl36="' + k + '">' + l + '</button>').join('');
+      const h3 = box.querySelector(':scope > h3');
+      if (h3) h3.after(tabs); else box.insertBefore(tabs, box.firstChild);
+      tabs.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-tl36]'); if (!b) return;
+        e.preventDefault(); e.stopPropagation();
+        activeTab = b.dataset.tl36;
+        try { localStorage.setItem('tlSettingsTabV1', activeTab); } catch (_) {}
+        organize(box);
+        try { box.scrollTop = 0; } catch (_) {}
+      });
+    }
+    tabs.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tl36 === activeTab));
+
+    // Walk children in order, tracking the current heading group.
+    let current = 'visual';
+    const kids = Array.from(box.children);
+    const h3 = box.querySelector(':scope > h3');
+    for (const el of kids) {
+      if (el === tabs || el === h3 || el.classList.contains('tl33-mbar') || el.classList.contains('tlBottomCloseBar')) continue;
+      if (el.tagName === 'BUTTON' && /^close$/i.test((el.textContent || '').trim()) && !el.dataset.a) { /* ignore */ }
+      if (el.tagName === 'BUTTON' && (el.dataset.a === 'close' || /^close$/i.test((el.textContent || '').trim())) && kids.indexOf(el) < kids.indexOf(h3 || tabs)) { continue; }
+      if (el.tagName === 'H4') { const t = headingTab(el.textContent || ''); if (t) current = t; el.dataset.tl36Group = current; }
+      let tab;
+      if (el.tagName === 'BR') tab = current;
+      else if (el.tagName === 'P' && !(el.textContent || '').trim()) tab = 'account';
+      else tab = classify(el, current);
+      if (el.tagName !== 'H4' && el.tagName !== 'BR' && tab !== current && !(el.dataset && el.dataset.tl36Tab)) {
+        // loose element after a group keeps its own classification but does not change the running group
+      }
+      if (el.tagName !== 'H4') current = (el.tagName === 'BR') ? current : current;
+      el.dataset.tl36Pane = tab;
+      el.classList.toggle('tl36-hide', tab !== activeTab);
+    }
+    // Rename headings lightly for clarity
+    box.querySelectorAll(':scope > h4').forEach(h => {
+      const t = h.textContent.trim();
+      if (t === 'Game' && h.dataset.lbl !== '1') { h.dataset.lbl = '1'; h.textContent = '🎮 Game'; }
+      if (t === 'Audio' && h.dataset.lbl !== '1') { h.dataset.lbl = '1'; h.textContent = '🎵 Audio'; }
+    });
+  }
+
+  function tick() {
+    try {
+      for (const box of settingsBoxes()) {
+        ensureBarsSection(box);
+        organize(box);
+      }
+    } catch (e) { if (!window.__tl36Err) window.__tl36Err = String(e && e.stack || e); }
+  }
+  setInterval(tick, 350);
+  const mo = new MutationObserver(() => { if (mo._q) return; mo._q = true; setTimeout(() => { mo._q = false; tick(); }, 40); });
+  const start = () => { if (document.body) mo.observe(document.body, { childList: true, subtree: true }); else setTimeout(start, 200); };
+  start();
+
+  window.TL_BARS36 = {
+    cfg: () => JSON.parse(JSON.stringify(cfg)),
+    set: (k, show, opacity) => { if (!cfg[k]) return; if (show != null) cfg[k].show = !!show; if (opacity != null) cfg[k].opacity = Math.max(0.1, Math.min(1, opacity)); save(); },
+    stats: () => JSON.parse(JSON.stringify(stats)),
+    tab: (t) => { if (t && TABS.some(x => x[0] === t)) { activeTab = t; tick(); } return activeTab; },
+    err: () => window.__tl36Err || null
   };
 })();
 

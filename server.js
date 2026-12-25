@@ -920,6 +920,25 @@ wss.on("connection", (ws, req) => {
       return;
     }
 
+    // tony juice 420 — shared color-coded map markers relay (Clan / Friends)
+    if (m.k === "map_marker_sync") {
+      const op = m.op === "remove" ? "remove" : "add";
+      const src = m.marker && typeof m.marker === "object" ? m.marker : {};
+      const cleanMarker = op === "add" ? {
+        id: text(src.id, 40), x: Math.round(Number(src.x) || 0), y: Math.round(Number(src.y) || 0),
+        color: text(src.color, 12) || "Gold", type: text(src.type, 16) || "waypoint", label: text(src.label, 18),
+        by: ws.playerName, clan: !!src.clan, friends: !!src.friends, clanName: text(src.clanName, 40), at: Date.now()
+      } : null;
+      if (op === "add" && (!cleanMarker.id || (!cleanMarker.clan && !cleanMarker.friends))) return;
+      const out = { k: "map_marker_sync", op, from: ws.playerName, id: text(m.id || src.id, 40), marker: cleanMarker, recipients: Array.isArray(m.recipients) ? m.recipients.slice(0, 60).map((n) => text(n, 24)) : [] };
+      for (const c of room) {
+        if (c === ws || !c.playerName) continue;
+        if (out.recipients.length && !out.recipients.some((n) => n && n.toLowerCase() === c.playerName.toLowerCase())) continue;
+        sendJson(c, out);
+      }
+      return;
+    }
+
     if (m.k === "pay" && Number.isFinite(Number(m.amt)) && Number(m.amt) > 0) {
       for (const c of room) if (c.playerName === m.to) sendJson(c, { k: "pay", to: m.to, from: ws.playerName, amt: Number(m.amt) });
       return;
