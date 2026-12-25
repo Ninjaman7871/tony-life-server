@@ -6743,6 +6743,13 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "25d";</script>
 <style id="tlTitleBgCss">
@@ -13543,7 +13550,16 @@ setInterval(() => {
     '#tlAuthCard .auth-tabs{display:flex;gap:6px;margin-bottom:10px}',
     '#tlAuthCard .auth-tabs button{flex:1;padding:7px;border-radius:8px;border:1px solid rgba(215,180,91,.3);background:rgba(255,255,255,.04);color:#d7cfb8;font-size:12px;font-weight:700;cursor:pointer}',
     '#tlAuthCard .auth-tabs button.on{background:rgba(215,180,91,.22);border-color:#ffd868;color:#ffd868}',
-    '#tlCloudBadge{position:fixed;bottom:calc(126px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:10004;display:none;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(14,20,34,.84);border:1px solid rgba(104,224,255,.4);color:#bfefff;font-size:11px;pointer-events:auto}',
+    '/* Account & Save badge moved off the HUD into Settings -> Account & Save (never floats over the game) */',
+    '#tlCloudBadge{display:none!important;visibility:hidden!important;pointer-events:none!important}',
+    '.tlAccountSaveSec{margin:8px 0 12px;padding:10px 12px;background:rgba(104,224,255,.06);border:1px solid rgba(104,224,255,.35);border-radius:10px;color:#e8f6ff}',
+    '.tlAccountSaveSec h4{margin:0 0 8px;color:#bfefff;font-size:14px}',
+    '.tlAccountSaveSec .tl-as-row{display:flex;gap:8px;flex-wrap:wrap;font-size:13px;margin:3px 0}',
+    '.tlAccountSaveSec .tl-as-row b{color:#ffd868;min-width:78px}',
+    '.tlAccountSaveSec .tl-as-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}',
+    '.tlAccountSaveSec button{margin:0;padding:7px 12px;border-radius:8px;border:1px solid rgba(104,224,255,.5);background:rgba(104,224,255,.16);color:#e6f9ff;font-size:12px;font-weight:700;cursor:pointer}',
+    '.tlAccountSaveSec button.primary{background:linear-gradient(180deg,#d7b45b,#a8822e);color:#121622;border-color:#ffd868}',
+    '.tlAccountSaveSec .tl-as-note{font-size:11px;opacity:.75;margin-top:6px}',
     '#tlCloudBadge button{padding:2px 8px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(104,224,255,.18);color:#e6f9ff;border:1px solid rgba(104,224,255,.45);cursor:pointer}'
   ].join('\n');
   document.head.appendChild(css);
@@ -13658,24 +13674,174 @@ setInterval(() => {
     } catch (_) {}
   });
 
-  // --- HUD CLOUD SAVE BADGE ---
+  // --- ACCOUNT & SAVE (moved from the floating HUD badge into Settings) ---
+  // The old floating badge (#tlCloudBadge: player/account name + auto-save status + Save Now) is kept
+  // detached and permanently hidden so it can never float over the HUD again.
   const badge = document.createElement('div');
   badge.id = 'tlCloudBadge';
-  badge.innerHTML = '<span id="tlCloudTxt">☁️ Cloud Ready</span><button id="tlCloudSaveBtn">Save Now</button>';
-  document.body.appendChild(badge);
-  badge.querySelector('#tlCloudSaveBtn').onclick = () => saveCloudNow(false);
+  badge.hidden = true;
+  badge.setAttribute('aria-hidden', 'true');
+  badge.style.display = 'none';
+  badge.innerHTML = '<span id="tlCloudTxt">☁️ Cloud Ready</span><button id="tlCloudSaveBtn" type="button">Save Now</button>';
+
+  let lastLocalSaveAt = null;
+
+  function escHtml(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function fmtTime(d) {
+    return d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  }
+  function isSignedIn() { return !!(authToken && authAccount); }
 
   function updateCloudBadge() {
-    const running = (typeof S !== 'undefined' && S && S.running);
-    if (!running || !authToken || !authAccount) {
-      badge.style.display = 'none';
-      return;
-    }
-    badge.style.display = 'flex';
-    const timeStr = lastSavedAt ? lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Auto (1h)';
-    badge.querySelector('#tlCloudTxt').textContent = '☁️ ' + authAccount.username + ' · Saved: ' + timeStr;
+    // Never show on the main screen (signed in or guest).
+    badge.style.display = 'none';
+    badge.hidden = true;
+    refreshAccountSaveSections();
   }
-  setInterval(updateCloudBadge, 2000);
+
+  // Track local autosaves (every 45s + on leaving the page) so Settings can show the last save time.
+  function hookLocalSaves() {
+    try {
+      if (typeof saveToSlot === 'function' && !saveToSlot._tlAcctHooked) {
+        const orig = saveToSlot;
+        const wrapped = async function () {
+          const m = await orig.apply(this, arguments);
+          if (m) { lastLocalSaveAt = new Date(); refreshAccountSaveSections(); }
+          return m;
+        };
+        wrapped._tlAcctHooked = true;
+        saveToSlot = wrapped;
+      }
+    } catch (_) {}
+  }
+
+  function accountSaveHtml() {
+    const signed = isSignedIn();
+    const playerName = (typeof P !== 'undefined' && P && P.name) ? P.name : '';
+    const acct = signed
+      ? escHtml(authAccount.username) + (authAccount.email ? ' <span style="opacity:.7">(' + escHtml(authAccount.email) + ')</span>' : '')
+      : 'Guest (not signed in — local saves only)';
+    const localTxt = 'Local auto-save every 45 sec' + (lastLocalSaveAt ? ' · last saved ' + fmtTime(lastLocalSaveAt) : '');
+    const cloudTxt = signed
+      ? ' · Cloud auto-save every 1 hour + on actions · ' + (lastSavedAt ? 'last cloud save ' + fmtTime(lastSavedAt) : 'not cloud-saved yet this session')
+      : '';
+    const controls = signed
+      ? '<button type="button" data-as="chars">📂 Cloud Characters</button><button type="button" data-as="signout">Sign Out</button>'
+      : '<button type="button" data-as="signin">🔑 Sign In</button>';
+    return '<h4>👤 Account &amp; Save</h4>' +
+      '<div class="tl-as-row"><b>Player</b><span data-as-player>' + escHtml(playerName || '—') + '</span></div>' +
+      '<div class="tl-as-row"><b>Account</b><span data-as-account>' + acct + '</span></div>' +
+      '<div class="tl-as-row"><b>Auto-Save</b><span data-as-auto>💾 ' + escHtml(localTxt + cloudTxt) + '</span></div>' +
+      '<div class="tl-as-actions"><button type="button" class="primary" data-as="save">💾 Save Now</button>' + controls + '</div>' +
+      '<div class="tl-as-note" data-as-note></div>';
+  }
+
+  async function settingsSaveNow(sec) {
+    let localOk = false;
+    try { if (typeof syncActiveCharacter === 'function') syncActiveCharacter(); } catch (_) {}
+    try {
+      if (typeof saveToSlot === 'function') { const m = await saveToSlot('auto'); localOk = !!m; }
+    } catch (_) {}
+    let cloudOk = false;
+    if (isSignedIn()) cloudOk = await saveCloudNow(true);
+    const note = sec && sec.querySelector('[data-as-note]');
+    const t = fmtTime(new Date());
+    if (note) note.textContent = isSignedIn()
+      ? (cloudOk ? '✅ Saved locally and to the cloud at ' + t : '✅ Saved locally at ' + t + ' (cloud save unavailable right now)')
+      : (localOk ? '✅ Game saved at ' + t : 'Save could not be written.');
+    if (typeof toast === 'function') toast(isSignedIn() && cloudOk ? 'Saved locally and to the cloud!' : 'Game saved!', 'good');
+    refreshAccountSaveSections();
+  }
+
+  function wireSection(sec) {
+    sec.addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-as]');
+      if (!b) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const a = b.dataset.as;
+      if (a === 'save') return settingsSaveNow(sec);
+      if (a === 'signin' || a === 'chars') return openAuthModal(a === 'signin' ? 'login' : 'chars');
+      if (a === 'signout') {
+        await apiPost('/api/auth/logout', {}).catch(() => {});
+        setSession('', null, []);
+        if (typeof toast === 'function') toast('Signed out. Playing as Guest.', '');
+        refreshAccountSaveSections(true);
+      }
+    });
+  }
+
+  function makeSection() {
+    const sec = document.createElement('div');
+    sec.className = 'tlAccountSaveSec';
+    sec.setAttribute('data-tl-account-save', '1');
+    sec.innerHTML = accountSaveHtml();
+    wireSection(sec);
+    return sec;
+  }
+
+  // Hosts: the gear ⚙ Settings modal, plus the Realm Records (saves) panel that Menu -> Settings opens.
+  function findAccountSaveHosts() {
+    const hosts = [];
+    document.querySelectorAll('div').forEach(el => {
+      if (el.classList.contains('tlAccountSaveSec')) return;
+      const h3 = el.querySelector(':scope > h3');
+      if (h3 && h3.textContent.trim() === 'Settings' && el.style.display !== 'none' && el.isConnected) hosts.push({ el, after: h3 });
+    });
+    const panel = document.getElementById('panel');
+    const ptitle = document.getElementById('ptitle');
+    const pbody = document.getElementById('pbody');
+    if (panel && ptitle && pbody && panel.classList.contains('on') && /Realm Records/i.test(ptitle.textContent || '')) {
+      hosts.push({ el: pbody, after: null });
+    }
+    return hosts;
+  }
+
+  function ensureAccountSaveSections() {
+    hookLocalSaves();
+    for (const h of findAccountSaveHosts()) {
+      if (h.el.querySelector(':scope > .tlAccountSaveSec')) continue;
+      const sec = makeSection();
+      if (h.after && h.after.nextSibling) h.el.insertBefore(sec, h.after.nextSibling);
+      else if (h.after) h.el.appendChild(sec);
+      else h.el.insertBefore(sec, h.el.firstChild);
+    }
+  }
+
+  function refreshAccountSaveSections(rebuild) {
+    const secs = document.querySelectorAll('.tlAccountSaveSec');
+    if (!secs.length) return;
+    const html = accountSaveHtml();
+    secs.forEach(sec => {
+      const signedNow = sec.dataset.signed === '1';
+      if (rebuild || signedNow !== isSignedIn() || !sec.querySelector('[data-as-auto]')) {
+        const note = sec.querySelector('[data-as-note]');
+        const noteTxt = note ? note.textContent : '';
+        sec.innerHTML = html;
+        const n2 = sec.querySelector('[data-as-note]');
+        if (n2) n2.textContent = noteTxt;
+      } else {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = html;
+        ['[data-as-player]', '[data-as-account]', '[data-as-auto]'].forEach(q => {
+          const a = sec.querySelector(q), b = tmp.querySelector(q);
+          if (a && b && a.innerHTML !== b.innerHTML) a.innerHTML = b.innerHTML;
+        });
+      }
+      sec.dataset.signed = isSignedIn() ? '1' : '0';
+    });
+  }
+
+  const acctObserver = new MutationObserver(() => { ensureAccountSaveSections(); });
+  acctObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+  setInterval(() => {
+    badge.style.display = 'none';
+    ensureAccountSaveSections();
+    refreshAccountSaveSections();
+  }, 1000);
+  ensureAccountSaveSections();
 
   // --- TITLE SCREEN ACCOUNT BAR ---
   const authBar = document.createElement('div');
@@ -14201,7 +14367,7 @@ setInterval(() => {
         '<div class="rm-card"><b>🏠 Houses, Upkeep Bills & Foreclosure</b><div style="font-size:12px;opacity:.85;margin-top:5px">Cottages: 650g–900g (Upkeep 95g / 24h) · Clan Halls: 2,500g (Upkeep 240g / 24h) · Grace Period: 12h before automatic foreclosure (chest contents safely moved to Bank).</div></div>' +
         '<div class="rm-card"><b>💀 Tibia PvP Skulls, Daily Decay & Court Hearings</b><div style="font-size:12px;opacity:.85;margin-top:5px">White Skull: 5 min · Red Skull (3+ frags): drops all gear + bag + 50% gold; decays in <b>3 real days (72h)</b> · Black Skull (6+ frags): 2x PvP dmg taken, drops all + 100% gold; decays in <b>7 real days (168h)</b> · Court Hearing Filing Fee: <b>500g (Red) / 1,500g (Black)</b> · Immediate Royal Pardon: <b>5,000g (Red) / 15,000g (Black)</b>.</div></div>' +
         '<div class="rm-card"><b>⚒️ Gear Honing (+1 to +10)</b><div style="font-size:12px;opacity:.85;margin-top:5px">Each +1 grants <b>+3 ATK & +1.5 DEF</b>. Cost: <b>80g × next level</b>. Success chance scales from 98% (+1) down to 35% (+10). Failed honing never destroys your gear!</div></div>' +
-        '<div class="rm-card"><b>☁️ PostgreSQL Cloud Auto-Save</b><div style="font-size:12px;opacity:.85;margin-top:5px">Signed-in accounts auto-save every <b>1 hour</b> + on major interactions + on tab close (plus manual Save Now button in HUD).</div></div>';
+        '<div class="rm-card"><b>☁️ PostgreSQL Cloud Auto-Save</b><div style="font-size:12px;opacity:.85;margin-top:5px">Signed-in accounts auto-save every <b>1 hour</b> + on major interactions + on tab close (plus the manual Save Now button in Settings → Account & Save).</div></div>';
     }
   }
 
@@ -21169,6 +21335,470 @@ setInterval(() => {
       realmThreat: state.realmThreat,
       activePhase: state.activeRaid ? state.activeRaid.phase : 'idle'
     })
+  };
+})();
+
+</script>
+<script>
+/* tony juice 420 — Module 22: Android Minimap Fix + Clean Non-Overlapping Top HUD + Collapsible Player Info Card */
+(() => {
+  'use strict';
+
+  const LS_COMPACT = 'tlVitalsCompactV5';
+
+  const css = document.createElement('style');
+  css.id = 'tlMod22Css';
+  css.textContent = [
+    '/* tony juice 420 — Mod 22 HUD / Android fixes */',
+    '/* Minimap: the global canvas{position:absolute;inset:0;width:100%;height:100%} rule pulled the minimap canvas out of flow,',
+    '   collapsing #tlHudMiniWrap to ~10px and pushing the 116px map off the right edge. Put it back in flow. */',
+    '#tlHudMiniWrap{right:max(8px, env(safe-area-inset-right))!important;left:auto!important;width:max-content!important;box-sizing:content-box!important;max-width:calc(100vw - 16px)!important;top:calc(10px + env(safe-area-inset-top))!important}',
+    '#tlHudMiniWrap > canvas#tlHudMini{position:relative!important;inset:auto!important;left:auto!important;top:auto!important;right:auto!important;bottom:auto!important;width:var(--tl-mini-size,116px)!important;height:var(--tl-mini-size,116px)!important;max-width:none!important;max-height:none!important;flex:0 0 auto}',
+    '#tlHudMiniWrap > canvas#tlHudMiniRaid{position:absolute!important;inset:auto!important;left:5px!important;top:5px!important;right:auto!important;bottom:auto!important;width:var(--tl-mini-size,116px)!important;height:var(--tl-mini-size,116px)!important}',
+    '@media (max-width: 900px), (max-height: 500px) and (orientation: landscape) {',
+    '  #tlHudMiniWrap{--tl-mini-size:92px;top:calc(8px + env(safe-area-inset-top))!important}',
+    '}',
+    '@media (max-height: 500px) and (orientation: landscape) {',
+    '  #tlHudMiniWrap{--tl-mini-size:84px;top:calc(6px + env(safe-area-inset-top))!important}',
+    '}',
+    '/* Window Mode / Minimize / Fullscreen buttons: desktop only (still in Menu -> Window Mode and Settings -> Window) */',
+    '@media (max-width: 900px), (pointer: coarse) { #tlWinBar{display:none!important} }',
+    '/* Narrow screens: Gold moves into the Player Info card (expanded view); on-screen zoom bar hidden (zoom stays in Settings) */',
+    '@media (max-width: 760px) { #hud .tr .purse{display:none!important} #tlZoomCtrl{display:none!important} }',
+    '/* Keep the Player Info card clear of the right-side minimap on phones */',
+    '@media (max-width: 760px) { #hud .tl{max-width:min(calc(100vw - var(--tl-mini-size, 92px) - 30px), calc(100vw - 150px))!important} #hud .tl .vitals, #hud .tl #joinbar .plate{max-width:100%;box-sizing:border-box} }',
+    '/* Collapsible Player Info card */',
+    '#hud .tl .vitals{position:relative}',
+    '#tlVitalsToggle{position:absolute;top:4px;right:4px;width:24px;height:22px;padding:0;border-radius:6px;border:1px solid rgba(215,180,91,.5);background:rgba(215,180,91,.14);color:#ffd868;font-size:11px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:2}',
+    '#hud .tl .vitals #pname{padding-right:28px}',
+    '#hud .tl.tl-vitals-compact .vitals > .tl-xp-block{display:none!important}',
+    '#hud .tl.tl-vitals-compact #joinbar{display:none!important}',
+    '#hud .tl.tl-vitals-compact #tlVitalsExtra{display:none!important}',
+    '#hud .tl.tl-vitals-compact .vitals{min-width:0!important;width:max-content;min-width:132px!important;gap:3px;padding:6px 8px}',
+    '#hud .tl.tl-vitals-compact #pname{font-size:14px}',
+    '#hud .tl.tl-vitals-compact .vrow{margin-bottom:1px}',
+    '#hud .tl.tl-vitals-compact .bar{height:6px}',
+    '#tlVitalsExtra{display:flex;flex-direction:column;gap:3px;margin-top:2px;font-size:11px;color:#e8e0cc}',
+    '#tlVitalsExtra .tl-vx-gold{color:#ffd868;font-weight:700}',
+    '#tlVitalsExtra .tl-vx-stats{display:flex;gap:8px;flex-wrap:wrap}',
+    '#tlVitalsExtra .tl-vx-stats span{background:rgba(255,255,255,.05);border:1px solid rgba(215,180,91,.25);border-radius:6px;padding:1px 6px;white-space:nowrap}',
+    '#tlVitalsExtra .tl-vx-stats b{color:#ffd868}',
+    '.tlSettingsWindowRow{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px}',
+    '.tlSettingsWindowRow button{margin:0;padding:7px 11px;border-radius:8px;cursor:pointer}',
+    /* tony juice 420 — Semi-transparent HUD, top bar & bottom dock so the world shows through */
+    ':root{--surface:rgba(12,14,20,0.46)!important}',
+    '.plate,#hud .plate,.vitals,.purse,#joinbar .plate{background:rgba(12,14,20,0.46)!important;border:1px solid rgba(255,233,168,0.28)!important;backdrop-filter:blur(3px)!important;-webkit-backdrop-filter:blur(3px)!important;box-shadow:none!important}',
+    '#hud .tr .xbtn,#gear,#btnSys,#btnChat,#tlWinBar button{background:rgba(12,14,20,0.44)!important;border:1px solid rgba(255,233,168,0.32)!important;color:#ffffff!important;text-shadow:0 1px 3px rgba(0,0,0,0.95)!important;backdrop-filter:blur(3px)}',
+    '#hud, #hud .plate, #pname, .vrow, .vrow b, .purse .g, .purse .d, #joinbar, #pvpBadge, #tlSafeZonePill{text-shadow:0 1px 3px rgba(0,0,0,0.95)}',
+    '#pname{color:#ffe9a8!important}',
+    '.vrow b,#hptxt,#mptxt,#xptxt{color:#ffffff!important;font-weight:700}',
+    '#tlVitalsExtra,#tlVitalsExtra .tl-vx-gold{text-shadow:0 1px 3px rgba(0,0,0,0.95)}',
+    '#tlHudMiniWrap{background:rgba(12,14,20,0.42)!important;border:1px solid rgba(255,233,168,0.32)!important}',
+    '#tlZoomCtrl{background:rgba(12,14,20,0.44)!important;border:1px solid rgba(255,233,168,0.32)!important;color:#ffffff!important;text-shadow:0 1px 3px rgba(0,0,0,0.95)}',
+    '#actionbar{background:rgba(12,14,20,0.44)!important;border:1px solid rgba(255,233,168,0.34)!important;box-shadow:0 4px 14px rgba(0,0,0,0.28)!important;backdrop-filter:blur(3px)!important;-webkit-backdrop-filter:blur(3px)!important}',
+    '#actionbar .tl-dock-btn,#actionbar .ab{background:rgba(12,14,20,0.30)!important;border:1px solid rgba(255,233,168,0.26)!important;color:#ffffff!important}',
+    '#actionbar .tl-dock-btn:hover,#actionbar .tl-dock-btn:focus-visible,#actionbar .ab:hover{background:rgba(255,233,168,0.16)!important;border-color:#ffe9a8!important}',
+    '#actionbar .tl-dock-btn .tl-dl,#actionbar .ab span,#actionbar #abAttack .tl-dl{color:#ffe9a8!important;font-weight:800!important;font-size:12.5px!important;text-shadow:0 1px 3px rgba(0,0,0,0.95),0 0 2px rgba(0,0,0,0.9)!important}',
+    '#actionbar .tl-dock-btn .tl-di,#actionbar .ab .ic{filter:drop-shadow(0 1px 3px rgba(0,0,0,0.95))!important;color:#ffffff!important}',
+    '#actionbar #abAuto.aa-on{background:rgba(28,96,52,0.42)!important}',
+    '#actionbar #abMenu.menu-open{background:rgba(116,86,32,0.42)!important}',
+    '@media (max-width:600px){#actionbar .tl-dock-btn .tl-dl,#actionbar .ab span{font-size:11px!important}}',
+    '#tlQuickHealBtn{background:rgba(120,24,34,0.48)!important;border:1px solid rgba(255,180,180,0.45)!important;color:#ffffff!important;text-shadow:0 1px 3px rgba(0,0,0,0.95)!important;font-weight:800!important}',
+    /* tony juice 420 — Top-right utility buttons moved to the swipeable bottom dock; top stays clear */
+    '#hud .tr{display:none!important}',
+    '#tlZoomCtrl{display:none!important}',
+    '#actionbar{overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;justify-content:flex-start!important;scroll-behavior:smooth;scrollbar-width:thin;scrollbar-color:rgba(255,233,168,.45) transparent;cursor:grab;touch-action:pan-x}',
+    '#actionbar.tl-dock-fits{justify-content:center!important}',
+    '#actionbar.tl-dragging{cursor:grabbing;scroll-behavior:auto;scroll-snap-type:none}',
+    '#actionbar .tl-dock-btn,#actionbar .ab{flex:0 0 auto!important;min-width:64px!important;scroll-snap-align:start}',
+    '@media (max-width:600px){#actionbar .tl-dock-btn,#actionbar .ab{min-width:60px!important}}',
+    '#actionbar .tl-dock-moved .tl-dl{color:#ffffff!important}',
+    '.tlDockHint{position:fixed;bottom:calc(22px + env(safe-area-inset-bottom));z-index:100;width:26px;height:40px;border-radius:9px;border:1px solid rgba(255,233,168,.4);background:rgba(12,14,20,var(--tl-hud-opacity,.82));color:#ffe9a8;font-size:16px;font-weight:800;display:none;align-items:center;justify-content:center;cursor:pointer;text-shadow:0 1px 3px rgba(0,0,0,.95);padding:0}',
+    '.tlDockHint.on{display:flex}',
+    '#tlDockHintL{left:max(4px, env(safe-area-inset-left))}',
+    '#tlDockHintR{right:max(4px, env(safe-area-inset-right))}',
+    '/* HUD & Menu Visibility (opacity slider in Settings) */',
+    '.plate,#hud .plate,.vitals,.purse,#joinbar .plate{background:rgba(12,14,20,var(--tl-hud-opacity,.82))!important}',
+    '#tlHudMiniWrap{background:rgba(12,14,20,var(--tl-hud-opacity,.82))!important}',
+    '#actionbar{background:rgba(12,14,20,var(--tl-hud-opacity,.82))!important}',
+    '#actionbar .tl-dock-btn,#actionbar .ab{background:rgba(20,22,30,calc(var(--tl-hud-opacity,.82) * .72))!important}',
+    '#tlQuickHealBtn{background:rgba(120,24,34,var(--tl-hud-opacity,.82))!important}',
+    '#tlMenuDrawer{background:rgba(16,13,11,var(--tl-hud-opacity,.82))!important;backdrop-filter:blur(4px)}',
+    '#panel{background:rgba(12,15,26,var(--tl-hud-opacity,.82))!important;backdrop-filter:blur(4px)}',
+    '.tl-modal,#tlRealmModal,#tlCycModal{background:rgba(14,18,30,var(--tl-hud-opacity,.82))!important}',
+    'div.tlSettingsBox{background:rgba(22,25,38,var(--tl-hud-opacity,.82))!important;backdrop-filter:blur(4px)}',
+    '#tlAuthCard{background:rgba(17,22,36,var(--tl-hud-opacity,.82))!important}',
+    '.tlHudOpacityRow{margin:6px 0 10px;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.25);border-radius:8px}',
+    '.tlHudOpacityRow label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
+    '.tlHudOpacityRow input[type=range]{flex:1;min-width:140px;accent-color:#d7b45b}',
+    /* tony juice 420 — Lock root + canvas to the visible screen (Android address bar safe) */
+    'html,body{position:fixed!important;inset:0!important;width:100%!important;height:100%!important;width:100dvw!important;height:100dvh!important;max-width:100vw!important;max-height:100dvh!important;overflow:hidden!important;box-sizing:border-box!important;margin:0!important;padding:0!important}',
+    'canvas#cv{position:fixed!important;inset:0!important;left:0!important;top:0!important;width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important}',
+    '#tl3dCanvas,#tlVfxCanvas{max-width:100vw!important;max-height:100dvh!important}',
+    '#hud{overflow:hidden!important}',
+    '.tlRenderScaleRow{margin:6px 0 10px;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.25);border-radius:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
+    '.tlRenderScaleRow select{flex:1;min-width:150px;padding:6px 8px;border-radius:7px;background:rgba(12,14,20,.7);color:#ffe9a8;border:1px solid rgba(215,180,91,.45);font-weight:700}',
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const tl = () => document.querySelector('#hud .tl');
+  const vitals = () => document.querySelector('#hud .tl .vitals');
+
+  function isMobileDefault() {
+    return window.innerWidth <= 900 || (window.innerHeight <= 500 && window.innerWidth > window.innerHeight);
+  }
+
+  let userChose = false;
+  let compact;
+  try {
+    const saved = localStorage.getItem(LS_COMPACT);
+    if (saved === '0' || saved === '1') { userChose = true; compact = saved === '1'; }
+    else compact = isMobileDefault();
+  } catch (_) { compact = isMobileDefault(); }
+
+  // Until the player explicitly toggles, follow the screen size (phones start compact, desktop expanded).
+  function syncDefaultToViewport() {
+    if (userChose) return;
+    const want = isMobileDefault();
+    if (want !== compact) { compact = want; applyCompact(); }
+  }
+
+  function markXpBlock() {
+    const v = vitals();
+    if (!v) return;
+    const xp = v.querySelector('.bar.xp');
+    if (xp && xp.parentElement && xp.parentElement !== v) xp.parentElement.classList.add('tl-xp-block');
+  }
+
+  function ensureToggle() {
+    const v = vitals();
+    if (!v) return;
+    markXpBlock();
+    if (!v.querySelector('#tlVitalsToggle')) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = 'tlVitalsToggle';
+      b.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        setCompact(!compact, true);
+      });
+      v.appendChild(b);
+    }
+    if (!v.querySelector('#tlVitalsExtra')) {
+      const x = document.createElement('div');
+      x.id = 'tlVitalsExtra';
+      v.appendChild(x);
+    }
+    applyCompact();
+  }
+
+  function applyCompact() {
+    const host = tl();
+    if (!host) return;
+    host.classList.toggle('tl-vitals-compact', !!compact);
+    const b = document.getElementById('tlVitalsToggle');
+    if (b) {
+      b.textContent = compact ? '▼' : '▲';
+      b.title = compact ? 'Show full player info' : 'Compact player info';
+      b.setAttribute('aria-label', b.title);
+      b.setAttribute('aria-expanded', compact ? 'false' : 'true');
+    }
+    updateExtra();
+  }
+
+  function setCompact(v, persist) {
+    compact = !!v;
+    if (persist) { userChose = true; try { localStorage.setItem(LS_COMPACT, compact ? '1' : '0'); } catch (_) {} }
+    applyCompact();
+  }
+
+  function fmtNum(n) { return (Math.round((Number(n) || 0) * 10) / 10).toLocaleString(); }
+
+  function updateExtra() {
+    const x = document.getElementById('tlVitalsExtra');
+    if (!x || compact) return;
+    if (typeof P === 'undefined' || !P) return;
+    const goldEl = document.getElementById('goldtxt');
+    const gold = goldEl ? goldEl.textContent.trim() : fmtNum(P.gold);
+    const html =
+      '<div class="tl-vx-gold">🪙 Gold: ' + gold + '</div>' +
+      '<div class="tl-vx-stats"><span>⚔️ ATK <b>' + fmtNum(P.atk) + '</b></span><span>🛡️ DEF <b>' + fmtNum(P.def) + '</b></span><span>👟 SPD <b>' + fmtNum(P.spd || 3.4) + '</b></span></div>';
+    if (x.innerHTML !== html) x.innerHTML = html;
+  }
+
+  // Window controls inside Settings (for phones where the top-right window buttons are hidden)
+  function ensureSettingsWindowRow() {
+    document.querySelectorAll('div').forEach(el => {
+      const h3 = el.querySelector(':scope > h3');
+      if (!h3 || h3.textContent.trim() !== 'Settings' || el.style.display === 'none') return;
+      if (el.querySelector(':scope > .tlSettingsWindowRow')) return;
+      const h4 = document.createElement('h4');
+      h4.className = 'tlSettingsWindowHead';
+      h4.textContent = 'Window';
+      const row = document.createElement('div');
+      row.className = 'tlSettingsWindowRow';
+      row.innerHTML = '<button type="button" data-wm="minimized">🗕 Minimize</button><button type="button" data-wm="windowed">❐ Windowed</button><button type="button" data-wm="fullscreen">⛶ Fullscreen</button><button type="button" data-wm="normal">▣ Normal</button>';
+      row.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-wm]');
+        if (!b) return;
+        e.stopPropagation();
+        const m = b.dataset.wm;
+        try {
+          if (m === 'fullscreen' && !(window.TL_QOL && window.TL_QOL.setWindowMode)) {
+            if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
+            return;
+          }
+          if (typeof window.setWindowMode === 'function') window.setWindowMode(m);
+          else if (window.TL_QOL && window.TL_QOL.setWindowMode) window.TL_QOL.setWindowMode(m);
+        } catch (_) {}
+      });
+      const anchor = el.querySelector(':scope > .tlAccountSaveSec');
+      if (anchor) { anchor.insertAdjacentElement('afterend', h4); h4.insertAdjacentElement('afterend', row); }
+      else { h3.insertAdjacentElement('afterend', h4); h4.insertAdjacentElement('afterend', row); }
+    });
+  }
+
+
+  // ---------- Move top-right utility buttons into the bottom dock + swipeable dock ----------
+  function clickEl(id) { const el = document.getElementById(id); if (el) el.click(); }
+  function mkMoved(id, icon, label, title, fn) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.id = id;
+    b.className = 'tl-dock-btn tl-dock-moved';
+    b.title = title;
+    b.innerHTML = '<span class="tl-di">' + icon + '</span><span class="tl-dl">' + label + '</span>';
+    b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+    return b;
+  }
+  function setWin(mode) {
+    try {
+      if (typeof window.setWindowMode === 'function') window.setWindowMode(mode);
+      else if (window.TL_QOL && window.TL_QOL.setWindowMode) window.TL_QOL.setWindowMode(mode);
+      else if (mode === 'fullscreen') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); }
+    } catch (_) {}
+  }
+  let hintL = null, hintR = null;
+  function ensureDockHints() {
+    if (hintL) return;
+    hintL = document.createElement('button'); hintL.type = 'button'; hintL.id = 'tlDockHintL'; hintL.className = 'tlDockHint'; hintL.textContent = '‹'; hintL.title = 'Scroll toolbar left';
+    hintR = document.createElement('button'); hintR.type = 'button'; hintR.id = 'tlDockHintR'; hintR.className = 'tlDockHint'; hintR.textContent = '›'; hintR.title = 'Scroll toolbar right';
+    document.body.appendChild(hintL); document.body.appendChild(hintR);
+    hintL.addEventListener('click', () => { const ab = document.getElementById('actionbar'); if (ab) ab.scrollBy({ left: -Math.max(120, ab.clientWidth * 0.6), behavior: 'smooth' }); });
+    hintR.addEventListener('click', () => { const ab = document.getElementById('actionbar'); if (ab) ab.scrollBy({ left: Math.max(120, ab.clientWidth * 0.6), behavior: 'smooth' }); });
+  }
+  function updateDockHints() {
+    const ab = document.getElementById('actionbar');
+    if (!ab || !hintL) return;
+    const running = typeof S !== 'undefined' && S && S.running;
+    const shown = running && getComputedStyle(ab).display !== 'none';
+    const overflow = ab.scrollWidth > ab.clientWidth + 2;
+    ab.classList.toggle('tl-dock-fits', !overflow);
+    const canL = overflow && ab.scrollLeft > 2;
+    const canR = overflow && ab.scrollLeft + ab.clientWidth < ab.scrollWidth - 2;
+    hintL.classList.toggle('on', !!(shown && canL));
+    hintR.classList.toggle('on', !!(shown && canR));
+    if (shown) {
+      const r = ab.getBoundingClientRect();
+      const top = Math.round(r.top - 44);
+      hintL.style.top = hintR.style.top = top + 'px';
+      hintL.style.bottom = hintR.style.bottom = 'auto';
+      // keep the dock clear of the hint buttons
+      ab.style.maxWidth = 'calc(100vw - 64px)';
+    }
+  }
+  function wireDockScroll(ab) {
+    if (ab.dataset.tlScrollWired === '1') return;
+    ab.dataset.tlScrollWired = '1';
+    ab.addEventListener('wheel', (e) => {
+      if (ab.scrollWidth <= ab.clientWidth + 2) return;
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (!d) return;
+      ab.scrollLeft += d;
+      e.preventDefault();
+      updateDockHints();
+    }, { passive: false });
+    let down = false, startX = 0, startLeft = 0, moved = false, pid = null;
+    ab.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return; // native touch swipe
+      if (e.button !== 0) return;
+      down = true; moved = false; startX = e.clientX; startLeft = ab.scrollLeft; pid = e.pointerId;
+    });
+    ab.addEventListener('pointermove', (e) => {
+      if (!down) return;
+      const dx = e.clientX - startX;
+      if (!moved && Math.abs(dx) > 6) { moved = true; ab.classList.add('tl-dragging'); try { ab.setPointerCapture(pid); } catch (_) {} }
+      if (moved) { ab.scrollLeft = startLeft - dx; updateDockHints(); }
+    });
+    const end = () => { if (!down) return; down = false; ab.classList.remove('tl-dragging'); setTimeout(() => { moved = false; }, 0); };
+    ab.addEventListener('pointerup', end);
+    ab.addEventListener('pointercancel', end);
+    ab.addEventListener('click', (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+    ab.addEventListener('scroll', updateDockHints, { passive: true });
+  }
+  function ensureBottomDockButtons() {
+    const ab = document.getElementById('actionbar');
+    if (!ab || !document.getElementById('abMenu')) return;
+    if (!document.getElementById('abTopSaves')) {
+      ab.appendChild(mkMoved('abTopSaves', '☰', 'Saves', 'Saves and game options', () => clickEl('btnSys')));
+      ab.appendChild(mkMoved('abTopChat', '💬', 'Chat', 'Chat', () => clickEl('btnChat')));
+      ab.appendChild(mkMoved('abTopSettings', '⚙️', 'Settings', 'Settings (visuals, audio, account & save)', () => { if (typeof window.openSettingsModal === 'function') window.openSettingsModal(); else clickEl('gear'); }));
+      ab.appendChild(mkMoved('abTopWin', '❐', 'Window', 'Windowed mode', () => setWin(document.body.classList.contains('tl-win-windowed') ? 'normal' : 'windowed')));
+      ab.appendChild(mkMoved('abTopMin', '🗕', 'Minimize', 'Minimize', () => setWin('minimized')));
+      ab.appendChild(mkMoved('abTopFull', '⛶', 'Fullscreen', 'Fullscreen', () => setWin(document.fullscreenElement ? 'normal' : 'fullscreen')));
+    }
+    ensureDockHints();
+    wireDockScroll(ab);
+    updateDockHints();
+  }
+
+  // ---------- HUD & Menu Visibility slider ----------
+  const LS_OPACITY = 'tlHudOpacityV5';
+  let hudOpacity = 82;
+  try { const v = parseInt(localStorage.getItem(LS_OPACITY) || '', 10); if (v >= 25 && v <= 100) hudOpacity = v; } catch (_) {}
+  function applyHudOpacity(v, persist) {
+    v = Math.max(25, Math.min(100, Math.round(Number(v) || 82)));
+    hudOpacity = v;
+    document.documentElement.style.setProperty('--tl-hud-opacity', (v / 100).toFixed(2));
+    if (persist) { try { localStorage.setItem(LS_OPACITY, String(v)); } catch (_) {} }
+    document.querySelectorAll('.tlHudOpacityVal').forEach(el => { el.textContent = v + '%'; });
+    document.querySelectorAll('.tlHudOpacitySlider').forEach(el => { if (document.activeElement !== el && +el.value !== v) el.value = String(v); });
+  }
+  applyHudOpacity(hudOpacity, false);
+  function ensureOpacitySlider() {
+    document.querySelectorAll('div').forEach(el => {
+      const h3 = el.querySelector(':scope > h3');
+      if (!h3 || h3.textContent.trim() !== 'Settings' || el.style.display === 'none') return;
+      el.classList.add('tlSettingsBox');
+      if (el.querySelector(':scope > .tlHudOpacityRow')) return;
+      const row = document.createElement('div');
+      row.className = 'tlHudOpacityRow';
+      row.innerHTML = '<label><span>👁️ HUD &amp; Menu Visibility: <b class="tlHudOpacityVal">' + hudOpacity + '%</b></span><input type="range" class="tlHudOpacitySlider" min="25" max="100" step="1" value="' + hudOpacity + '" aria-label="HUD & Menu Visibility"></label><div style="font-size:11px;opacity:.75;margin-top:4px">25% = subtle see-through · 100% = fully solid</div>';
+      row.querySelector('input').addEventListener('input', (e) => applyHudOpacity(e.target.value, true));
+      const anchor = el.querySelector(':scope > .tlAccountSaveSec');
+      if (anchor) anchor.insertAdjacentElement('afterend', row);
+      else h3.insertAdjacentElement('afterend', row);
+    });
+  }
+
+
+  // ---------- Fit root container & canvas to the visible viewport (Android Chrome address bar) ----------
+  function fitVisibleViewport() {
+    try {
+      const vv = window.visualViewport;
+      const w = Math.round(vv && vv.width ? vv.width : window.innerWidth);
+      const h = Math.round(vv && vv.height ? vv.height : window.innerHeight);
+      const root = document.documentElement;
+      root.style.setProperty('--tl-vvw', w + 'px');
+      root.style.setProperty('--tl-vvh', h + 'px');
+      // Only pin explicit pixel size when the visual viewport differs from layout (URL bar show/hide, pinch)
+      if (vv && (Math.abs(vv.width - window.innerWidth) > 1 || Math.abs(vv.height - window.innerHeight) > 1 || (vv.scale && vv.scale !== 1))) {
+        root.style.width = w + 'px'; root.style.height = h + 'px';
+        document.body.style.width = w + 'px'; document.body.style.height = h + 'px';
+      } else {
+        root.style.width = ''; root.style.height = '';
+        document.body.style.width = ''; document.body.style.height = '';
+      }
+      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+      applyRenderScale();
+    } catch (_) {}
+  }
+
+  // ---------- Resolution / Render Scale ----------
+  const LS_SCALE = 'tlRenderScaleV5';
+  let renderScale = 'auto';
+  try { const v = localStorage.getItem(LS_SCALE); if (v && ['auto', '0.75', '1', '1.5', '2'].includes(v)) renderScale = v; } catch (_) {}
+  function currentScale() {
+    if (renderScale === 'auto') return Math.min(window.devicePixelRatio || 1, 2);
+    return parseFloat(renderScale) || 1;
+  }
+  function applyRenderScale() {
+    const cv = document.getElementById('cv');
+    if (!cv || typeof ctx === 'undefined' || !ctx) return;
+    const vv = window.visualViewport;
+    const w = Math.round(vv && vv.width ? Math.min(vv.width, window.innerWidth) : window.innerWidth);
+    const h = Math.round(vv && vv.height ? Math.min(vv.height, window.innerHeight) : window.innerHeight);
+    const sc = currentScale();
+    const pw = Math.max(1, Math.floor(w * sc)), ph = Math.max(1, Math.floor(h * sc));
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    cv.style.width = '100%'; cv.style.height = '100%';
+    try { if (typeof view !== 'undefined' && view) { view.dpr = sc; view.w = w; view.h = h; } } catch (_) {}
+    ctx.setTransform(sc, 0, 0, sc, 0, 0);
+    // 3D renderer (if active) follows the same scale
+    try {
+      const r3 = window.__tl3dRenderer;
+      if (r3 && r3.setPixelRatio) { r3.setPixelRatio(sc); r3.setSize(w, h, false); }
+    } catch (_) {}
+  }
+  function setRenderScale(v) {
+    renderScale = ['auto', '0.75', '1', '1.5', '2'].includes(String(v)) ? String(v) : 'auto';
+    try { localStorage.setItem(LS_SCALE, renderScale); } catch (_) {}
+    applyRenderScale();
+    document.querySelectorAll('.tlRenderScaleSel').forEach(sel => { if (sel.value !== renderScale) sel.value = renderScale; });
+  }
+  function hookResize() {
+    if (typeof resize === 'function' && !resize._tlScaleHooked) {
+      const orig = resize;
+      const wrapped = function () { const out = orig.apply(this, arguments); applyRenderScale(); return out; };
+      wrapped._tlScaleHooked = true;
+      try { resize = wrapped; } catch (_) {}
+    }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', fitVisibleViewport);
+    window.visualViewport.addEventListener('scroll', fitVisibleViewport);
+  }
+  window.addEventListener('resize', () => setTimeout(fitVisibleViewport, 30));
+  window.addEventListener('orientationchange', () => setTimeout(fitVisibleViewport, 150));
+
+  // ---------- Visual Effects: group Resolution, Camera Zoom, HUD Opacity together ----------
+  function ensureVisualControls() {
+    hookResize();
+    document.querySelectorAll('div').forEach(el => {
+      const h3 = el.querySelector(':scope > h3');
+      if (!h3 || h3.textContent.trim() !== 'Settings' || el.style.display === 'none') return;
+      const zoom = el.querySelector('#tlZoomSlider');
+      const zoomBox = zoom ? zoom.closest('div[style]') || zoom.parentElement : null;
+      // Resolution selector
+      let res = el.querySelector(':scope > .tlRenderScaleRow');
+      if (!res) {
+        res = document.createElement('div');
+        res.className = 'tlRenderScaleRow';
+        res.innerHTML = '<span>🖥️ Resolution / Render Scale</span><select class="tlRenderScaleSel" aria-label="Resolution / Render Scale">' +
+          '<option value="auto">Auto (Fit Screen)</option><option value="0.75">Low (0.75x)</option><option value="1">Balanced (1x)</option><option value="1.5">Sharp (1.5x)</option><option value="2">Ultra HD (2x)</option></select>';
+        res.querySelector('select').value = renderScale;
+        res.querySelector('select').addEventListener('change', (e) => setRenderScale(e.target.value));
+      }
+      const op = el.querySelector(':scope > .tlHudOpacityRow');
+      const h4v = [...el.querySelectorAll(':scope > h4')].find(x => /Visual Effects/i.test(x.textContent));
+      if (h4v) {
+        if (res.previousElementSibling !== h4v) h4v.insertAdjacentElement('afterend', res);
+        if (zoomBox && zoomBox.parentElement === el && zoomBox.previousElementSibling !== res) res.insertAdjacentElement('afterend', zoomBox);
+        const afterZoom = (zoomBox && zoomBox.parentElement === el) ? zoomBox : res;
+        if (op && op.previousElementSibling !== afterZoom) afterZoom.insertAdjacentElement('afterend', op);
+      } else if (false) {
+        const h4 = [...el.querySelectorAll(':scope > h4')].find(x => /Visual Effects/i.test(x.textContent));
+        if (h4 && res.previousElementSibling !== h4) h4.insertAdjacentElement('afterend', res);
+        if (op && op.previousElementSibling !== res) res.insertAdjacentElement('afterend', op);
+      }
+    });
+  }
+
+  setInterval(() => { ensureToggle(); syncDefaultToViewport(); ensureSettingsWindowRow(); ensureBottomDockButtons(); ensureOpacitySlider(); ensureVisualControls(); applyRenderScale(); }, 700);
+  setTimeout(fitVisibleViewport, 0);
+  window.addEventListener('resize', () => { ensureToggle(); syncDefaultToViewport(); });
+  window.addEventListener('orientationchange', () => setTimeout(syncDefaultToViewport, 250));
+  ensureToggle();
+
+  window.TL_HUD22 = {
+    setCompact: (v) => setCompact(v, true),
+    isCompact: () => !!compact,
+    toggle: () => setCompact(!compact, true),
+    setHudOpacity: (v) => applyHudOpacity(v, true),
+    getHudOpacity: () => hudOpacity,
+    setRenderScale,
+    getRenderScale: () => renderScale,
+    fitVisibleViewport
   };
 })();
 
