@@ -6754,6 +6754,10 @@ setInterval(() => {
 
 
 
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "25d";</script>
 <style id="tlTitleBgCss">
@@ -15858,7 +15862,7 @@ setInterval(() => {
     const px = z ? z.px : P.x, py = z ? z.py : P.y;
     const mobs = z ? (z.mobs || []) : ((typeof W !== 'undefined' && W.mobs) || []);
     let i = 0;
-    for (const e of live.values()) {
+    if (!window.TL_COSMETIC_DRAW_SUMMONS) for (const e of live.values()) {
       const rec = t.roster.find(r => r.uid === e.uid);
       if (!rec) continue;
       i++;
@@ -22065,7 +22069,7 @@ setInterval(() => {
 
   // ---------- Which elements are "windows" ----------
   const WINDOW_IDS = ['tlSchoolModal','tlLootModal','tlPvpModal','tlSocialModal','tlRealmModal','tlCourtModal','tlAuthModal','tlInspectWrap','tlCycModal','tlTameModal','tlClassModal','tlHelpModal','tlMenuDrawer','tlFHModal','tlInvitePrompt','autoAtkPop'];
-  const CARD_OF = { tlAuthModal: '#tlAuthCard', tlInspectWrap: '#tlInspectCard', tlTameModal: '.tm-box', tlClassModal: '.cm-box', tlHelpModal: '#tlHelpCard', tlInvitePrompt: ':scope > *' };
+  const CARD_OF = { tlAuthModal: '#tlAuthCard', tlInspectWrap: '#tlInspectCard', tlTameModal: '.tm-box', tlClassModal: '.cm-box', tlHelpModal: '#tlHelpCard', tlCosmeticModal: '#tlCosCard', tlInvitePrompt: ':scope > *' };
 
   function isShown(el) {
     if (!el || !el.isConnected) return false;
@@ -22199,6 +22203,1665 @@ setInterval(() => {
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 
   window.TL_BOTTOM_CLOSE = { refresh, openWindows, syncPopUnder };
+})();
+
+</script>
+<script>
+/* mod23-cosmetic-totem.js — tony juice 420 — Dedicated In-Town Cosmetic Totem
+   Customize Character, Employees & Summons: 12 Pixel-Art Sprites, Curated Themes + Per-Feature Colors,
+   Strict 50%–100% Opacity Slider, Live Animated 4-Direction Preview, Persistence & Multiplayer Sync. */
+(() => {
+  'use strict';
+  if (window.TL_COSMETICS) return;
+
+  const LS_KEY = 'tlCosmeticsV1';
+  const INK = '#141013';
+  const SPRITE_CACHE = new Map();
+  const MAX_CACHE = 1800;
+
+  // ============================================================================
+  //  1. DATA DEFINITIONS: 12 CHARACTER/EMPLOYEE SPRITES, 12 SUMMON SPRITES, THEMES
+  // ============================================================================
+  const CHAR_SPRITES = [
+    { id: 'knight',      name: 'Knight',       head: 'helmet',    body: 'plate',  weapon: 'sword',      shield: true,  desc: 'Full steel helm & plate' },
+    { id: 'paladin',     name: 'Paladin',      head: 'winged',    body: 'tabard', weapon: 'greatsword', shield: true,  desc: 'Crested helm & holy tabard' },
+    { id: 'wizard',      name: 'Wizard',       head: 'wizhat',    body: 'robe',   weapon: 'staff',      shield: false, desc: 'Starred hat & arcane robes' },
+    { id: 'necromancer', name: 'Necromancer',  head: 'skullhood', body: 'robe',   weapon: 'soulstaff',  shield: false, desc: 'Dark hood & soul staff' },
+    { id: 'druid',       name: 'Druid',        head: 'antler',    body: 'robe',   weapon: 'oakstaff',   shield: false, desc: 'Antler crown & wild robes' },
+    { id: 'ranger',      name: 'Ranger',       head: 'hood',      body: 'jerkin', weapon: 'bow',        shield: false, desc: 'Forest hood & longbow' },
+    { id: 'rogue',       name: 'Shadow Rogue', head: 'mask',      body: 'sleek',  weapon: 'dagger',     shield: false, desc: 'Masked cowl & twin blades' },
+    { id: 'berserker',   name: 'Berserker',    head: 'horned',    body: 'harness',weapon: 'axe',        shield: false, desc: 'Horned helm & battleaxe' },
+    { id: 'guard',       name: 'Royal Guard',  head: 'plumed',    body: 'plate',  weapon: 'halberd',    shield: true,  desc: 'Plumed helm & halberd' },
+    { id: 'noble',       name: 'Noble',        head: 'crown',     body: 'doublet',weapon: 'rapier',     shield: false, desc: 'Jeweled crown & royal cape' },
+    { id: 'alchemist',   name: 'Alchemist',    head: 'goggles',   body: 'apron',  weapon: 'wand',       shield: false, desc: 'Goggled cap & potion apron' },
+    { id: 'merchant',    name: 'Merchant',     head: 'beret',     body: 'vest',   weapon: 'ledger',     shield: false, desc: 'Feathered cap & gold vest' }
+  ];
+
+  const SUMMON_SPRITES = [
+    { id: 'default',  name: 'Default',         desc: 'Natural creature form' },
+    { id: 'wolf',     name: 'Dire Wolf',       desc: 'Swift fanged hound' },
+    { id: 'bear',     name: 'Shadow Bear',     desc: 'Heavy clawed bruiser' },
+    { id: 'golem',    name: 'Arcane Golem',    desc: 'Runic stone sentinel' },
+    { id: 'skeleton', name: 'Skeleton Knight', desc: 'Armored bone warrior' },
+    { id: 'spider',   name: 'Venom Spider',    desc: 'Eight-legged stalker' },
+    { id: 'dragon',   name: 'Frost Drake',     desc: 'Winged horned drake' },
+    { id: 'minotaur', name: 'Minotaur',        desc: 'Horned axe champion' },
+    { id: 'imp',      name: 'Imp',             desc: 'Winged fiery trickster' },
+    { id: 'serpent',  name: 'Serpent',         desc: 'Coiled fang viper' },
+    { id: 'slime',    name: 'Slime King',      desc: 'Crowned royal ooze' },
+    { id: 'demon',    name: 'Demon',           desc: 'Horned abyssal fiend' }
+  ];
+
+  const CHAR_THEMES = [
+    { name: 'Default',         colors: { skin: '#eac096', hair: '#4a2e1a', armor: '#4a6a9a', cloak: '#8a2c2c', boots: '#2d1f16', weapon: '#d7b45b' } },
+    { name: 'Crimson',         colors: { skin: '#eac096', hair: '#2a1616', armor: '#9c262c', cloak: '#4d1016', boots: '#261414', weapon: '#f0c45a' } },
+    { name: 'Royal Blue',      colors: { skin: '#f0c8a0', hair: '#d8b468', armor: '#2c54a8', cloak: '#1b2e68', boots: '#1e2234', weapon: '#ffe078' } },
+    { name: 'Emerald',         colors: { skin: '#e4b88c', hair: '#3b2818', armor: '#2c7a4c', cloak: '#1a4a2e', boots: '#2a2216', weapon: '#a8e878' } },
+    { name: 'Obsidian & Gold', colors: { skin: '#dfb28a', hair: '#1c1a24', armor: '#26242e', cloak: '#5a1e2e', boots: '#16141c', weapon: '#f4c84c' } },
+    { name: 'Frost',           colors: { skin: '#f2d8c4', hair: '#dceeff', armor: '#4c8cb8', cloak: '#2a4c78', boots: '#243448', weapon: '#9cf4ff' } },
+    { name: 'Void Violet',     colors: { skin: '#d8b8c8', hair: '#2b163c', armor: '#5e2c94', cloak: '#321454', boots: '#1c102a', weapon: '#e078ff' } },
+    { name: 'Bone',            colors: { skin: '#e6dec8', hair: '#b8b09c', armor: '#d4ccb8', cloak: '#544a40', boots: '#3a322a', weapon: '#f2e8c8' } }
+  ];
+
+  const SUMMON_THEMES = [
+    { name: 'Default',         colors: { body: '#7a9a6a', belly: '#b8cc9e', eyes: '#ffe066', aura: '#6eff96' } },
+    { name: 'Crimson',         colors: { body: '#a82c2c', belly: '#e07a5a', eyes: '#ffe052', aura: '#ff5c5c' } },
+    { name: 'Royal Blue',      colors: { body: '#3464b4', belly: '#8cb8f0', eyes: '#fff288', aura: '#68b8ff' } },
+    { name: 'Emerald',         colors: { body: '#2c8a52', belly: '#88e0a4', eyes: '#e8ff70', aura: '#58ff9a' } },
+    { name: 'Obsidian & Gold', colors: { body: '#2a2634', belly: '#524860', eyes: '#ffd24c', aura: '#f0c446' } },
+    { name: 'Frost',           colors: { body: '#58a0c8', belly: '#c4ecff', eyes: '#ffffff', aura: '#84f0ff' } },
+    { name: 'Void Violet',     colors: { body: '#6430a0', belly: '#b078e8', eyes: '#ff70ff', aura: '#d868ff' } },
+    { name: 'Bone',            colors: { body: '#d8d0bc', belly: '#f0ead8', eyes: '#68f4ff', aura: '#e4dcc4' } }
+  ];
+
+  const CHAR_FEATURES = [
+    { key: 'skin',   label: 'Skin / Face' },
+    { key: 'hair',   label: 'Hair / Headgear' },
+    { key: 'armor',  label: 'Armor / Tunic' },
+    { key: 'cloak',  label: 'Cloak / Trim' },
+    { key: 'boots',  label: 'Boots / Pants' },
+    { key: 'weapon', label: 'Weapon / Accent' }
+  ];
+
+  const SUMMON_FEATURES = [
+    { key: 'body',  label: 'Body Primary' },
+    { key: 'belly', label: 'Belly / Secondary' },
+    { key: 'eyes',  label: 'Eyes / Glow' },
+    { key: 'aura',  label: 'Armor / Aura' }
+  ];
+
+  // ============================================================================
+  //  2. STRICT CLAMPING, STATE, PERSISTENCE & MULTIPLAYER SYNC
+  // ============================================================================
+  function clampOpacity(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 100;
+    return Math.max(50, Math.min(100, Math.round(n)));
+  }
+
+  function safeHex(c, fallback) {
+    if (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.trim())) return c.trim().toLowerCase();
+    return fallback;
+  }
+
+  function defaultCharCfg(spriteId) {
+    return {
+      enabled: false,
+      sprite: spriteId || 'knight',
+      colors: Object.assign({}, CHAR_THEMES[0].colors),
+      opacity: 100
+    };
+  }
+
+  function defaultSummonCfg() {
+    return {
+      enabled: false,
+      sprite: 'default',
+      colors: Object.assign({}, SUMMON_THEMES[0].colors),
+      opacity: 100
+    };
+  }
+
+  function sanitizeCharCfg(raw, fallbackSprite) {
+    const base = defaultCharCfg(fallbackSprite);
+    if (!raw || typeof raw !== 'object') return base;
+    const validSprite = CHAR_SPRITES.some(s => s.id === raw.sprite) ? raw.sprite : base.sprite;
+    const cols = raw.colors && typeof raw.colors === 'object' ? raw.colors : {};
+    return {
+      enabled: !!raw.enabled,
+      sprite: validSprite,
+      colors: {
+        skin:   safeHex(cols.skin,   base.colors.skin),
+        hair:   safeHex(cols.hair,   base.colors.hair),
+        armor:  safeHex(cols.armor,  base.colors.armor),
+        cloak:  safeHex(cols.cloak,  base.colors.cloak),
+        boots:  safeHex(cols.boots,  base.colors.boots),
+        weapon: safeHex(cols.weapon, base.colors.weapon)
+      },
+      opacity: clampOpacity(raw.opacity)
+    };
+  }
+
+  function sanitizeSummonCfg(raw) {
+    const base = defaultSummonCfg();
+    if (!raw || typeof raw !== 'object') return base;
+    const validSprite = SUMMON_SPRITES.some(s => s.id === raw.sprite) ? raw.sprite : 'default';
+    const cols = raw.colors && typeof raw.colors === 'object' ? raw.colors : {};
+    return {
+      enabled: !!raw.enabled,
+      sprite: validSprite,
+      colors: {
+        body:  safeHex(cols.body,  base.colors.body),
+        belly: safeHex(cols.belly, base.colors.belly),
+        eyes:  safeHex(cols.eyes,  base.colors.eyes),
+        aura:  safeHex(cols.aura,  base.colors.aura)
+      },
+      opacity: clampOpacity(raw.opacity)
+    };
+  }
+
+  function defaultState() {
+    return {
+      character: defaultCharCfg('knight'),
+      employees: { _default: defaultCharCfg('merchant'), byName: {} },
+      summons: { _default: defaultSummonCfg(), byUid: {} }
+    };
+  }
+
+  function sanitizeState(raw) {
+    const st = defaultState();
+    if (!raw || typeof raw !== 'object') return st;
+    st.character = sanitizeCharCfg(raw.character, 'knight');
+    if (raw.employees && typeof raw.employees === 'object') {
+      st.employees._default = sanitizeCharCfg(raw.employees._default, 'merchant');
+      if (raw.employees.byName && typeof raw.employees.byName === 'object') {
+        for (const k of Object.keys(raw.employees.byName)) {
+          st.employees.byName[k] = sanitizeCharCfg(raw.employees.byName[k], 'merchant');
+        }
+      }
+    }
+    if (raw.summons && typeof raw.summons === 'object') {
+      st.summons._default = sanitizeSummonCfg(raw.summons._default);
+      if (raw.summons.byUid && typeof raw.summons.byUid === 'object') {
+        for (const k of Object.keys(raw.summons.byUid)) {
+          st.summons.byUid[k] = sanitizeSummonCfg(raw.summons.byUid[k]);
+        }
+      }
+    }
+    return st;
+  }
+
+  let state = defaultState();
+  const remoteCosmetics = new Map();
+
+  function loadState() {
+    try {
+      if (typeof P !== 'undefined' && P && P.cosmetics) {
+        state = sanitizeState(P.cosmetics);
+        return;
+      }
+    } catch (_) {}
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) state = sanitizeState(JSON.parse(raw));
+    } catch (_) {}
+    syncToPlayer();
+  }
+
+  function syncToPlayer() {
+    try {
+      if (typeof P !== 'undefined' && P) {
+        P.cosmetics = JSON.parse(JSON.stringify(state));
+      }
+    } catch (_) {}
+  }
+
+  function saveState(broadcast) {
+    state = sanitizeState(state);
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (_) {}
+    syncToPlayer();
+    try { if (typeof save === 'function') save(); } catch (_) {}
+    if (broadcast !== false) broadcastMyCosmetics();
+  }
+
+  function broadcastMyCosmetics() {
+    try {
+      if (typeof S === 'undefined' || !S || !S.net || typeof S.net.send !== 'function') return;
+      if (S.net.ws && S.net.ws.readyState !== 1) return;
+      const c = state.character;
+      S.net.send({
+        k: 'mmo',
+        op: 'tl_cosmetic',
+        data: {
+          enabled: !!c.enabled,
+          sprite: c.sprite,
+          colors: Object.assign({}, c.colors),
+          opacity: clampOpacity(c.opacity)
+        }
+      });
+    } catch (_) {}
+  }
+
+  function hookMultiplayer() {
+    try {
+      if (typeof Net === 'undefined' || !Net.prototype || !Net.prototype.recv) return;
+      if (Net.prototype.recv.__tlCosmeticRecv) return;
+      const prev = Net.prototype.recv;
+      const wrapped = function (m) {
+        try {
+          if (m && m.k === 'mmo' && m.op === 'tl_cosmetic' && m.from && m.data) {
+            if (typeof P === 'undefined' || !P || m.from !== P.name) {
+              remoteCosmetics.set(m.from, sanitizeCharCfg(m.data, 'knight'));
+            }
+            return;
+          }
+        } catch (_) {}
+        return prev.apply(this, arguments);
+      };
+      wrapped.__tlCosmeticRecv = true;
+      Net.prototype.recv = wrapped;
+    } catch (_) {}
+  }
+
+  loadState();
+
+  // ============================================================================
+  //  3. PIXEL-ART SPRITE ENGINE (12 HUMANOID STYLES + 12 SUMMON ARCHETYPES)
+  // ============================================================================
+  function parseHex(col) {
+    if (!col) return [130, 130, 138];
+    col = String(col).trim();
+    if (col[0] === '#' && col.length >= 7) {
+      return [parseInt(col.slice(1, 3), 16), parseInt(col.slice(3, 5), 16), parseInt(col.slice(5, 7), 16)];
+    }
+    if (col[0] === '#' && col.length === 4) {
+      return [parseInt(col[1] + col[1], 16), parseInt(col[2] + col[2], 16), parseInt(col[3] + col[3], 16)];
+    }
+    return [130, 130, 138];
+  }
+  function rgbHex(r, g, b) {
+    const c = v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+    return '#' + c(r) + c(g) + c(b);
+  }
+  function tone(col, amt) {
+    const [r, g, b] = parseHex(col);
+    if (amt >= 0) return rgbHex(r + (255 - r) * amt, g + (255 - g) * amt, b + (255 - b) * amt);
+    const f = 1 + amt;
+    return rgbHex(r * f, g * f, b * f);
+  }
+  function pal3(base) {
+    return { hi: tone(base, 0.34), mid: tone(base, 0), sh: tone(base, -0.28), dk: tone(base, -0.48) };
+  }
+
+  function createGrid(w, h) {
+    const buf = new Array(w * h).fill(null);
+    return {
+      w, h, buf,
+      set(x, y, col) {
+        x = x | 0; y = y | 0;
+        if (x < 0 || y < 0 || x >= w || y >= h || !col) return;
+        buf[y * w + x] = col;
+      },
+      rect(x, y, rw, rh, col) {
+        for (let yy = 0; yy < rh; yy++) for (let xx = 0; xx < rw; xx++) this.set(x + xx, y + yy, col);
+      },
+      box3(x, y, rw, rh, p) {
+        for (let yy = 0; yy < rh; yy++) {
+          for (let xx = 0; xx < rw; xx++) {
+            let c = p.mid;
+            if (yy === 0 || xx === 0) c = p.hi;
+            if (yy === rh - 1 || xx === rw - 1) c = p.sh;
+            if (yy === rh - 1 && xx === rw - 1) c = p.dk;
+            this.set(x + xx, y + yy, c);
+          }
+        }
+      },
+      ellipse(cx, cy, rx, ry, p, verticalLight) {
+        const x0 = Math.floor(cx - rx), x1 = Math.ceil(cx + rx);
+        const y0 = Math.floor(cy - ry), y1 = Math.ceil(cy + ry);
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const dx = (x - cx) / rx, dy = (y - cy) / ry;
+            if (dx * dx + dy * dy <= 1.0) {
+              let c = p.mid;
+              const l = verticalLight ? dy : (dx * 0.55 + dy * 0.75);
+              if (l < -0.35) c = p.hi;
+              else if (l > 0.42) c = p.sh;
+              if (l > 0.72) c = p.dk;
+              this.set(x, y, c);
+            }
+          }
+        }
+      },
+      line(x0, y0, x1, y1, col) {
+        x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+        const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+        const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+        let err = dx - dy;
+        for (let i = 0; i < 96; i++) {
+          this.set(x0, y0, col);
+          if (x0 === x1 && y0 === y1) break;
+          const e2 = err * 2;
+          if (e2 > -dy) { err -= dy; x0 += sx; }
+          if (e2 < dx) { err += dx; y0 += sy; }
+        }
+      },
+      toCanvas() {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const g = c.getContext('2d');
+        g.imageSmoothingEnabled = false;
+        g.fillStyle = INK;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            if (buf[y * w + x]) continue;
+            if ((x > 0 && buf[y * w + x - 1]) || (x + 1 < w && buf[y * w + x + 1]) ||
+                (y > 0 && buf[(y - 1) * w + x]) || (y + 1 < h && buf[(y + 1) * w + x])) {
+              g.fillRect(x, y, 1, 1);
+            }
+          }
+        }
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const col = buf[y * w + x];
+            if (col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); }
+          }
+        }
+        return c;
+      }
+    };
+  }
+
+  function cached(key, w, h, fn) {
+    let img = SPRITE_CACHE.get(key);
+    if (img) return img;
+    if (SPRITE_CACHE.size > MAX_CACHE) {
+      const first = SPRITE_CACHE.keys().next().value;
+      SPRITE_CACHE.delete(first);
+    }
+    const g = createGrid(w, h);
+    fn(g);
+    img = g.toCanvas();
+    SPRITE_CACHE.set(key, img);
+    return img;
+  }
+
+  function drawCustomWeapon(g, kind, wx, wy, weaponPal, cloakPal) {
+    const steel = pal3('#d4dce6');
+    const wood = pal3('#7a502c');
+    if (kind === 'sword' || kind === 'greatsword' || kind === 'rapier') {
+      const len = kind === 'greatsword' ? 12 : kind === 'rapier' ? 10 : 9;
+      const bw = kind === 'rapier' ? 1 : 2;
+      g.rect(wx, wy - len + 2, bw, len, steel.mid);
+      g.rect(wx, wy - len + 2, 1, len - 1, steel.hi);
+      g.rect(wx - 1, wy + 1, 4, 1, weaponPal.hi);
+      g.rect(wx, wy + 2, bw, 2, weaponPal.sh);
+    } else if (kind === 'halberd') {
+      g.rect(wx, wy - 13, 1, 18, wood.mid);
+      g.rect(wx, wy - 16, 2, 4, steel.hi);
+      g.rect(wx - 2, wy - 14, 2, 3, weaponPal.mid);
+    } else if (kind === 'axe') {
+      g.rect(wx, wy - 8, 1, 12, wood.mid);
+      g.rect(wx + 1, wy - 9, 3, 4, steel.mid);
+      g.rect(wx + 3, wy - 9, 1, 4, weaponPal.hi);
+      g.rect(wx - 2, wy - 9, 2, 3, steel.sh);
+    } else if (kind === 'staff' || kind === 'soulstaff' || kind === 'oakstaff' || kind === 'wand') {
+      const h = kind === 'wand' ? 8 : 14;
+      g.rect(wx, wy - h + 3, 1, h, kind === 'soulstaff' ? '#3a3444' : wood.mid);
+      g.rect(wx - 1, wy - h + 1, 3, 3, weaponPal.mid);
+      g.set(wx, wy - h + 1, weaponPal.hi);
+      if (kind === 'oakstaff') { g.set(wx - 2, wy - h + 2, '#58c868'); g.set(wx + 2, wy - h + 2, '#58c868'); }
+    } else if (kind === 'bow') {
+      g.set(wx, wy - 5, weaponPal.hi);
+      g.set(wx + 1, wy - 4, weaponPal.mid);
+      g.rect(wx + 2, wy - 3, 1, 6, weaponPal.sh);
+      g.set(wx + 1, wy + 3, weaponPal.mid);
+      g.set(wx, wy + 4, weaponPal.hi);
+      g.line(wx, wy - 4, wx, wy + 3, '#e8dfc8');
+    } else if (kind === 'dagger') {
+      g.rect(wx, wy - 4, 2, 5, steel.hi);
+      g.rect(wx - 1, wy + 1, 3, 1, weaponPal.hi);
+    } else if (kind === 'ledger') {
+      g.box3(wx - 1, wy - 3, 4, 5, weaponPal);
+      g.rect(wx, wy - 2, 2, 3, '#f4ecd4');
+    }
+  }
+
+  function renderCustomHumanoid(cfg, dir, frame) {
+    const c = sanitizeCharCfg(cfg, 'knight');
+    const def = CHAR_SPRITES.find(s => s.id === c.sprite) || CHAR_SPRITES[0];
+    dir = dir || 'S';
+    frame = frame || 0;
+    const key = ['CH', def.id, dir, frame, c.colors.skin, c.colors.hair, c.colors.armor, c.colors.cloak, c.colors.boots, c.colors.weapon].join('|');
+
+    return cached(key, 32, 32, (g) => {
+      const skin = pal3(c.colors.skin);
+      const hair = pal3(c.colors.hair);
+      const armor = pal3(c.colors.armor);
+      const cloak = pal3(c.colors.cloak);
+      const boots = pal3(c.colors.boots);
+      const pants = pal3(tone(c.colors.boots, 0.16));
+      const weapon = pal3(c.colors.weapon);
+      const leather = pal3('#4c3320');
+
+      const yOff = frame === 0 ? 0 : -1;
+      const lStep = frame === 1 ? -1 : frame === 2 ? 1 : 0;
+      const rStep = -lStep;
+
+      // Cloak behind body (S, E, W)
+      if (dir !== 'N') {
+        const cx = dir === 'E' ? 9 : dir === 'W' ? 18 : 10;
+        const cw = dir === 'S' ? 12 : 5;
+        const ch = (def.body === 'robe' || def.body === 'doublet') ? 13 : 11;
+        g.box3(cx, 13 + yOff, cw, ch, cloak);
+      }
+
+      // Legs & Boots
+      if (def.body === 'robe') {
+        // Flowing robe skirt + peeking boots
+        g.box3(11, 20 + yOff, 10, 7, armor);
+        g.rect(15, 20 + yOff, 2, 7, cloak.mid);
+        g.box3(12, 26 + yOff + (lStep < 0 ? -1 : 0), 3, 3, boots);
+        g.box3(17, 26 + yOff + (rStep < 0 ? -1 : 0), 3, 3, boots);
+      } else if (dir === 'S' || dir === 'N') {
+        g.box3(12, 21 + yOff + (lStep < 0 ? -1 : 0), 3, 5, pants);
+        g.box3(12, 26 + yOff + (lStep < 0 ? -1 : 0), 3, 3, boots);
+        g.box3(17, 21 + yOff + (rStep < 0 ? -1 : 0), 3, 5, pants);
+        g.box3(17, 26 + yOff + (rStep < 0 ? -1 : 0), 3, 3, boots);
+      } else {
+        g.box3(14 + lStep, 21 + yOff, 3, 5, pants);
+        g.box3(14 + lStep, 26 + yOff, 3, 3, boots);
+        g.box3(15 + rStep, 21 + yOff, 3, 5, pants);
+        g.box3(15 + rStep, 26 + yOff, 3, 3, boots);
+      }
+
+      // Torso silhouette by body type
+      if (dir === 'S' || dir === 'N') {
+        g.box3(11, 13 + yOff, 10, 9, armor);
+        if (def.body === 'plate' || def.body === 'tabard' || def.body === 'harness') {
+          g.box3(9, 13 + yOff, 3, 3, armor);
+          g.box3(20, 13 + yOff, 3, 3, armor);
+        } else {
+          g.box3(9, 14 + yOff, 2, 5, armor);
+          g.box3(21, 14 + yOff, 2, 5, armor);
+        }
+        // Belt
+        g.rect(11, 19 + yOff, 10, 2, leather.mid);
+        g.rect(15, 19 + yOff, 2, 2, weapon.hi);
+        // Body emblem / trim
+        if (def.body === 'tabard') {
+          g.rect(15, 14 + yOff, 2, 6, weapon.hi);
+          g.rect(13, 16 + yOff, 6, 1, weapon.hi);
+        } else if (def.body === 'apron') {
+          g.box3(13, 15 + yOff, 6, 6, pal3('#d8d2c0'));
+          g.set(13, 18 + yOff, '#44e0ff');
+          g.set(17, 18 + yOff, '#ff5c9c');
+        } else if (def.body === 'vest' || def.body === 'doublet') {
+          g.rect(15, 14 + yOff, 2, 5, weapon.mid);
+          g.rect(12, 14 + yOff, 1, 5, cloak.hi);
+          g.rect(19, 14 + yOff, 1, 5, cloak.hi);
+        } else if (def.body === 'harness') {
+          g.line(11, 13 + yOff, 20, 19 + yOff, leather.hi);
+          g.line(20, 13 + yOff, 11, 19 + yOff, leather.hi);
+        } else if (def.body === 'plate') {
+          g.rect(15, 14 + yOff, 2, 4, weapon.mid);
+        }
+        // Arms & Hands
+        g.box3(9, 16 + yOff + (lStep > 0 ? 1 : 0), 2, 4, skin);
+        g.box3(21, 16 + yOff + (rStep > 0 ? 1 : 0), 2, 4, skin);
+      } else {
+        g.box3(12, 13 + yOff, 8, 9, armor);
+        g.rect(12, 19 + yOff, 8, 2, leather.mid);
+        g.rect(15, 19 + yOff, 2, 2, weapon.hi);
+        g.box3(14, 15 + yOff, 4, 4, armor);
+        g.box3(15, 19 + yOff, 2, 2, skin);
+      }
+
+      // Cloak over back when facing N
+      if (dir === 'N') {
+        g.box3(10, 13 + yOff, 12, 12, cloak);
+        g.rect(11, 13 + yOff, 10, 1, weapon.hi);
+      }
+
+      // Head
+      g.box3(12, 6 + yOff, 8, 7, skin);
+      if (dir === 'S') {
+        g.set(14, 9 + yOff, '#18141c');
+        g.set(17, 9 + yOff, '#18141c');
+        g.set(15, 11 + yOff, skin.sh);
+        g.set(16, 11 + yOff, skin.sh);
+      } else if (dir === 'E') {
+        g.set(18, 9 + yOff, '#18141c');
+      } else if (dir === 'W') {
+        g.set(13, 9 + yOff, '#18141c');
+      }
+
+      // Headgear (tinted by hair / headgear color!)
+      const ht = def.head;
+      if (ht === 'helmet' || ht === 'winged' || ht === 'plumed' || ht === 'horned') {
+        g.box3(11, 4 + yOff, 10, 5, hair);
+        if (dir === 'S') {
+          g.rect(12, 8 + yOff, 8, 2, hair.dk);
+          g.rect(13, 8 + yOff, 2, 1, '#18141c');
+          g.rect(17, 8 + yOff, 2, 1, '#18141c');
+        } else if (dir === 'N') {
+          g.box3(11, 5 + yOff, 10, 7, hair);
+        }
+        if (ht === 'winged') {
+          g.line(11, 6 + yOff, 8, 2 + yOff, weapon.hi);
+          g.line(20, 6 + yOff, 23, 2 + yOff, weapon.hi);
+        } else if (ht === 'plumed') {
+          g.rect(15, 1 + yOff, 2, 4, cloak.hi);
+          g.set(16, 1 + yOff, weapon.hi);
+        } else if (ht === 'horned') {
+          g.line(11, 5 + yOff, 8, 2 + yOff, '#e8e0c8');
+          g.line(20, 5 + yOff, 23, 2 + yOff, '#e8e0c8');
+        }
+      } else if (ht === 'wizhat') {
+        g.rect(9, 6 + yOff, 14, 2, hair.mid);
+        g.rect(11, 4 + yOff, 10, 2, hair.mid);
+        g.rect(13, 2 + yOff, 6, 2, hair.hi);
+        g.rect(15, 0 + yOff, 3, 2, hair.hi);
+        g.rect(11, 5 + yOff, 10, 1, weapon.hi);
+      } else if (ht === 'hood' || ht === 'skullhood') {
+        g.box3(11, 4 + yOff, 10, 8, hair);
+        if (dir === 'S') {
+          g.rect(13, 7 + yOff, 6, 5, skin.sh);
+          g.set(14, 9 + yOff, ht === 'skullhood' ? weapon.hi : '#18141c');
+          g.set(17, 9 + yOff, ht === 'skullhood' ? weapon.hi : '#18141c');
+        }
+        if (ht === 'skullhood') g.set(15, 5 + yOff, '#ebe4d0');
+      } else if (ht === 'antler') {
+        g.box3(11, 5 + yOff, 10, 3, hair);
+        g.line(12, 5 + yOff, 9, 1 + yOff, '#b89464');
+        g.line(19, 5 + yOff, 22, 1 + yOff, '#b89464');
+        g.set(15, 5 + yOff, '#5ce078');
+      } else if (ht === 'mask') {
+        g.box3(11, 4 + yOff, 10, 4, hair);
+        if (dir === 'S') {
+          g.rect(12, 10 + yOff, 8, 3, hair.sh);
+        }
+      } else if (ht === 'crown') {
+        g.box3(11, 5 + yOff, 10, 3, hair);
+        g.rect(12, 3 + yOff, 8, 2, weapon.hi);
+        g.set(12, 2 + yOff, weapon.hi);
+        g.set(15, 2 + yOff, cloak.hi);
+        g.set(19, 2 + yOff, weapon.hi);
+      } else if (ht === 'goggles') {
+        g.box3(11, 4 + yOff, 10, 3, hair);
+        if (dir === 'S') {
+          g.rect(13, 6 + yOff, 2, 2, '#68f0ff');
+          g.rect(17, 6 + yOff, 2, 2, '#68f0ff');
+        }
+      } else {
+        // beret / merchant cap
+        g.box3(10, 4 + yOff, 12, 3, hair);
+        g.line(20, 4 + yOff, 23, 2 + yOff, weapon.hi);
+      }
+
+      // Shield & Weapon
+      if (def.shield && dir !== 'N') {
+        const sx = dir === 'E' ? 18 : dir === 'W' ? 8 : 6;
+        g.box3(sx, 15 + yOff, 5, 6, cloak);
+        g.rect(sx, 15 + yOff, 5, 1, weapon.hi);
+        g.set(sx + 2, 17 + yOff, weapon.hi);
+        g.set(sx + 2, 18 + yOff, weapon.mid);
+      }
+      const wx = dir === 'W' ? 8 : dir === 'E' ? 22 : 22;
+      drawCustomWeapon(g, def.weapon, wx, 18 + yOff, weapon, cloak);
+    });
+  }
+
+  function renderCustomCreature(cfg, fallbackArch, frame) {
+    const c = sanitizeSummonCfg(cfg);
+    const arch = (c.sprite && c.sprite !== 'default') ? c.sprite : (fallbackArch || 'wolf');
+    frame = frame ? 1 : 0;
+    const isLarge = arch === 'dragon' || arch === 'demon';
+    const sz = isLarge ? 48 : 32;
+    const key = ['CR', arch, frame, c.colors.body, c.colors.belly, c.colors.eyes, c.colors.aura].join('|');
+
+    return cached(key, sz, sz, (g) => {
+      const p = pal3(c.colors.body);
+      const belly = pal3(c.colors.belly);
+      const dk = pal3(tone(c.colors.body, -0.25));
+      const eye = c.colors.eyes;
+      const aura = pal3(c.colors.aura);
+      const bone = pal3('#e6e0cc');
+      const f = frame;
+
+      if (arch === 'slime') {
+        const h = f ? 11 : 10, w = f ? 10 : 11;
+        g.ellipse(16, 22 - f, w, h * 0.65, p, true);
+        g.ellipse(16, 24 - f, w * 0.65, h * 0.35, belly, true);
+        // Crown
+        g.rect(12, 11 - f, 8, 3, aura.mid);
+        g.set(12, 10 - f, aura.hi); g.set(16, 10 - f, aura.hi); g.set(19, 10 - f, aura.hi);
+        g.rect(13, 19 - f, 2, 2, eye); g.rect(18, 19 - f, 2, 2, eye);
+      } else if (arch === 'wolf') {
+        g.rect(9 + f, 23, 2, 5, dk.sh); g.rect(13 - f, 24, 2, 4, dk.sh);
+        g.rect(19 - f, 23, 2, 5, dk.sh); g.rect(22 + f, 24, 2, 4, dk.sh);
+        g.ellipse(16, 20, 7, 4, p, true);
+        g.ellipse(16, 22, 5, 2, belly, true);
+        g.box3(19, 13, 7, 6, p);
+        g.rect(24, 15, 3, 3, belly.mid);
+        g.rect(20, 10, 2, 3, p.sh); g.rect(23, 10, 2, 3, p.hi);
+        g.set(22, 15, eye); g.set(25, 15, eye);
+        g.rect(18, 18, 3, 2, aura.hi); // collar/armor
+        g.line(9, 19, 5, 15 + f, p.hi);
+      } else if (arch === 'bear') {
+        g.box3(9 + f, 22, 4, 6, dk); g.box3(19 - f, 22, 4, 6, dk);
+        g.ellipse(16, 19, 8, 6, p, true);
+        g.ellipse(16, 20, 5, 4, belly, true);
+        g.box3(11, 9, 10, 8, p);
+        g.rect(10, 7, 3, 3, p.sh); g.rect(19, 7, 3, 3, p.sh);
+        g.rect(14, 14, 4, 3, belly.mid);
+        g.set(13, 12, eye); g.set(18, 12, eye);
+        g.rect(11, 16, 10, 2, aura.mid); // shoulder strap
+      } else if (arch === 'golem') {
+        g.box3(10, 22 + f, 4, 7, dk); g.box3(18, 22 - f, 4, 7, dk);
+        g.box3(8, 10, 16, 13, p);
+        g.box3(4, 12 - f, 4, 10, p); g.box3(24, 12 + f, 4, 10, p);
+        g.box3(12, 6, 8, 5, belly);
+        g.rect(13, 8, 2, 1, eye); g.rect(17, 8, 2, 1, eye);
+        g.rect(14, 14, 4, 4, aura.hi); // runic core
+        g.set(15, 15, eye);
+      } else if (arch === 'skeleton') {
+        g.rect(12, 22 + f, 2, 6, bone.sh); g.rect(18, 22 - f, 2, 6, bone.sh);
+        g.box3(11, 13, 10, 9, p);
+        g.rect(13, 14, 6, 1, belly.hi); g.rect(13, 16, 6, 1, belly.mid); g.rect(13, 18, 6, 1, belly.sh);
+        g.box3(12, 5, 8, 7, bone);
+        g.rect(13, 8, 2, 2, eye); g.rect(17, 8, 2, 2, eye);
+        g.rect(22, 9 - f, 2, 12, aura.hi); // rune blade
+        g.rect(20, 18 - f, 5, 1, aura.mid);
+      } else if (arch === 'spider') {
+        for (let i = 0; i < 4; i++) {
+          const ly = 13 + i * 3 + (i % 2 ? f : -f);
+          g.line(12, 17, 4, ly, dk.mid);
+          g.line(20, 17, 28, ly, dk.mid);
+        }
+        g.ellipse(16, 14, 6, 5, p, true);
+        g.ellipse(16, 21, 5, 4, belly, true);
+        g.set(16, 13, aura.hi); g.set(16, 15, aura.mid);
+        g.set(14, 22, eye); g.set(16, 23, eye); g.set(18, 22, eye);
+      } else if (arch === 'minotaur') {
+        g.box3(11, 22 + f, 4, 7, dk); g.box3(17, 22 - f, 4, 7, dk);
+        g.box3(9, 12, 14, 11, p);
+        g.box3(12, 14, 8, 6, belly);
+        g.box3(12, 5, 8, 7, p);
+        g.line(12, 6, 7, 3, bone.hi); g.line(20, 6, 25, 3, bone.hi);
+        g.set(14, 8, eye); g.set(18, 8, eye);
+        g.rect(24, 8 - f, 2, 15, aura.mid);
+        g.rect(25, 9 - f, 4, 5, aura.hi);
+      } else if (arch === 'imp') {
+        const wy = f ? 11 : 14;
+        g.line(12, 16, 5, wy, aura.sh); g.line(12, 18, 6, wy + 4, aura.mid);
+        g.line(20, 16, 27, wy, aura.sh); g.line(20, 18, 26, wy + 4, aura.mid);
+        g.box3(13, 22 + f, 2, 5, dk); g.box3(17, 22 - f, 2, 5, dk);
+        g.ellipse(16, 18, 5, 5, p, true);
+        g.ellipse(16, 19, 3, 3, belly, true);
+        g.box3(13, 9, 6, 6, p);
+        g.line(13, 9, 11, 6, bone.hi); g.line(19, 9, 21, 6, bone.hi);
+        g.set(14, 12, eye); g.set(17, 12, eye);
+      } else if (arch === 'serpent') {
+        g.ellipse(16, 24, 9, 3.5, p, true);
+        g.ellipse(16, 20, 7, 3, belly, true);
+        g.box3(14, 12, 4, 8, p);
+        g.box3(13, 7, 7, 6, p);
+        g.set(15, 9, eye); g.set(18, 9, eye);
+        g.line(16, 13, 16, 16 + f, aura.hi);
+      } else if (arch === 'dragon') {
+        const wingY = f ? 8 : 14;
+        for (let i = 0; i < 12; i++) {
+          g.line(22, 22, 4 + i, wingY + Math.floor(i * 0.7), aura.sh);
+          g.line(26, 22, 44 - i, wingY + Math.floor(i * 0.7), aura.sh);
+        }
+        g.line(22, 20, 4, wingY, aura.hi); g.line(26, 20, 44, wingY, aura.hi);
+        g.line(16, 34, 6, 38 + f, p.sh); g.line(16, 35, 7, 39 + f, p.mid);
+        g.ellipse(24, 28, 10, 9, p, true);
+        g.ellipse(24, 30, 6, 6, belly, true);
+        g.box3(14, 36 + f, 5, 7, p); g.box3(29, 36 - f, 5, 7, p);
+        g.box3(20, 12, 8, 10, p); g.box3(18, 7, 12, 8, p);
+        g.line(19, 8, 14, 2, bone.hi); g.line(29, 8, 34, 2, bone.hi);
+        g.rect(20, 10, 2, 2, eye); g.rect(26, 10, 2, 2, eye);
+        g.rect(21, 14, 6, 1, aura.hi);
+      } else {
+        // demon (48x48)
+        const wingY = f ? 10 : 16;
+        g.line(20, 20, 5, wingY, dk.dk); g.line(20, 22, 7, wingY + 5, dk.sh);
+        g.line(28, 20, 43, wingY, dk.dk); g.line(28, 22, 41, wingY + 5, dk.sh);
+        g.box3(15, 33 + f, 6, 10, dk); g.box3(27, 33 - f, 6, 10, dk);
+        g.box3(13, 17, 22, 17, p);
+        g.box3(18, 20, 12, 10, belly);
+        g.box3(18, 8, 12, 10, p);
+        g.line(18, 9, 12, 2, bone.mid); g.line(30, 9, 36, 2, bone.mid);
+        g.rect(20, 12, 3, 2, eye); g.rect(26, 12, 3, 2, eye);
+        g.rect(36, 8 - f, 3, 22, aura.mid);
+        g.rect(37, 9 - f, 1, 18, aura.hi);
+      }
+    });
+  }
+
+  // ============================================================================
+  //  4. DEDICATED IN-TOWN COSMETIC TOTEM PLACEMENT (EDEN, 0 OVERLAP)
+  // ============================================================================
+  let cosmeticTotem = null;
+
+  function boxOfStructure(o) {
+    if (o.w && o.d) return { x: Math.floor(o.x), y: Math.floor(o.y), w: Math.ceil(o.w), d: Math.ceil(o.d) };
+    return { x: Math.floor(o.x), y: Math.floor(o.y), w: 1, d: 1 };
+  }
+
+  function boxesOverlap(a, b, gap) {
+    return a.x - gap < b.x + b.w && a.x + a.w + gap > b.x && a.y - gap < b.y + b.d && a.y + a.d + gap > b.y;
+  }
+
+  function collectAllObstacles(excludeTotem) {
+    const arr = [];
+    if (typeof W !== 'undefined' && W) {
+      if (W.buildings) for (const b of W.buildings) arr.push(boxOfStructure(b));
+      if (W.totems) for (const t of W.totems) { if (t !== excludeTotem) arr.push(boxOfStructure(t)); }
+    }
+    if (window.TL_CLASSMASTER && typeof window.TL_CLASSMASTER.buildings === 'function') {
+      for (const b of window.TL_CLASSMASTER.buildings()) arr.push(boxOfStructure(b));
+    }
+    return arr;
+  }
+
+  function isValidTotemTile(x, y, obstacles) {
+    if (typeof W === 'undefined' || !W || typeof inMap !== 'function' || typeof IDX !== 'function') return false;
+    if (!inMap(x, y) || x < 2 || y < 2 || x >= W.w - 2 || y >= W.h - 2) return false;
+    const i = IDX(x, y);
+    if (W.occ && W.occ[i]) return false;
+    if (typeof WALKABLE !== 'undefined' && !WALKABLE.has(W.biome[i])) return false;
+    if (typeof BIOME !== 'undefined' && W.biome[i] === BIOME.WATER) return false;
+    const cand = { x, y, w: 1, d: 1 };
+    for (const ob of obstacles) {
+      if (boxesOverlap(cand, ob, 2)) return false;
+    }
+    return true;
+  }
+
+  function ensureCosmeticTotem() {
+    try {
+      if (typeof W === 'undefined' || !W || !W.settlements || !W.settlements.length || !W.totems) return false;
+      const existing = W.totems.find(t => t.kind === 'cosmetic');
+      if (existing) { cosmeticTotem = existing; return true; }
+
+      const eden = W.settlements.find(s => /eden/i.test((s.name || '') + ' ' + (s.id || ''))) || W.settlements[0];
+      const hall = (W.buildings || []).find(b => b.s === eden.id && /hall/i.test(b.kind || b.name || '')) ||
+                   (W.buildings || []).find(b => b.s === eden.id);
+      const cx = hall ? Math.floor(hall.x + (hall.w || 4) / 2) : Math.floor(eden.x);
+      const cy = hall ? Math.floor(hall.y + (hall.d || 4) + 3) : Math.floor(eden.y + 2);
+
+      const obstacles = collectAllObstacles(null);
+      let spot = null;
+      for (let r = 0; r <= 24 && !spot; r++) {
+        for (let dy = -r; dy <= r && !spot; dy++) {
+          for (let dx = -r; dx <= r && !spot; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+            const tx = cx + dx, ty = cy + dy;
+            if (isValidTotemTile(tx, ty, obstacles)) spot = { x: tx, y: ty };
+          }
+        }
+      }
+      if (!spot) return false;
+
+      let stand = { x: spot.x, y: spot.y + 1 };
+      for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1]]) {
+        const nx = spot.x + dx, ny = spot.y + dy;
+        if (inMap(nx, ny) && !W.occ[IDX(nx, ny)] && WALKABLE.has(W.biome[IDX(nx, ny)])) {
+          stand = { x: nx, y: ny };
+          break;
+        }
+      }
+
+      W.occ[IDX(spot.x, spot.y)] = 1;
+      cosmeticTotem = { x: spot.x, y: spot.y, kind: 'cosmetic', s: eden.id, stand, isCosmeticTotem: true };
+      W.totems.push(cosmeticTotem);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Wrap totemLabel, totemGlow, drawTotem, openTotem
+  function hookTotemFunctions() {
+    if (typeof window.totemLabel === 'function' && !window.totemLabel.__tlCos) {
+      const prev = window.totemLabel;
+      const fn = function (tm) {
+        if (tm && tm.kind === 'cosmetic') return '✨ Cosmetic Totem';
+        return prev.apply(this, arguments);
+      };
+      fn.__tlCos = true;
+      window.totemLabel = fn;
+    }
+    if (typeof window.totemGlow === 'function' && !window.totemGlow.__tlCos) {
+      const prev = window.totemGlow;
+      const fn = function (tm) {
+        if (tm && tm.kind === 'cosmetic') return '#e066ff';
+        return prev.apply(this, arguments);
+      };
+      fn.__tlCos = true;
+      window.totemGlow = fn;
+    }
+    if (typeof window.openTotem === 'function' && !window.openTotem.__tlCos) {
+      const prev = window.openTotem;
+      const fn = function (tm) {
+        if (tm && tm.kind === 'cosmetic') {
+          openCosmeticModal();
+          return;
+        }
+        return prev.apply(this, arguments);
+      };
+      fn.__tlCos = true;
+      window.openTotem = fn;
+    }
+    if (typeof window.drawTotem === 'function' && !window.drawTotem.__tlCos) {
+      const prev = window.drawTotem;
+      const fn = function (tm, t) {
+        if (!tm || tm.kind !== 'cosmetic') return prev.apply(this, arguments);
+        try {
+          const p = worldToScreen(tm.x + 0.5, tm.y + 0.5, 0);
+          const pulse = 0.72 + 0.28 * Math.sin((t || 0) * 3.1 + tm.x);
+          ctx.save();
+          // Ground violet-magenta & gold aura
+          ctx.fillStyle = '#d85cff';
+          ctx.globalAlpha = 0.14 * pulse;
+          ctx.beginPath(); ctx.ellipse(p[0], p[1] - 2, 26, 12, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#ffd666';
+          ctx.lineWidth = 1.6;
+          ctx.globalAlpha = 0.45 * pulse;
+          ctx.beginPath(); ctx.ellipse(p[0], p[1] - 2, 21, 9.5, 0, 0, Math.PI * 2); ctx.stroke();
+          ctx.globalAlpha = 1;
+
+          // Shadow
+          ctx.fillStyle = 'rgba(0,0,0,0.42)';
+          ctx.beginPath(); ctx.ellipse(p[0], p[1] + 2, 16, 6, 0, 0, Math.PI * 2); ctx.fill();
+
+          // Dark marble plinth with gold trim
+          ctx.fillStyle = '#2d223c'; ctx.fillRect(p[0] - 14, p[1] - 10, 28, 10);
+          ctx.fillStyle = '#191224'; ctx.fillRect(p[0] - 14, p[1] - 2, 28, 4);
+          ctx.fillStyle = '#d7b45b'; ctx.fillRect(p[0] - 13, p[1] - 11, 26, 2);
+          ctx.fillStyle = '#3c2d52'; ctx.fillRect(p[0] - 11, p[1] - 16, 22, 6);
+
+          // Obelisk shaft
+          const gr = ctx.createLinearGradient(p[0] - 10, 0, p[0] + 10, 0);
+          gr.addColorStop(0, '#241a36'); gr.addColorStop(0.45, '#4b346b'); gr.addColorStop(1, '#1e152c');
+          ctx.fillStyle = gr; ctx.fillRect(p[0] - 10, p[1] - 64, 20, 49);
+
+          // Gold bands
+          ctx.fillStyle = '#d7b45b';
+          ctx.fillRect(p[0] - 10, p[1] - 52, 20, 2);
+          ctx.fillRect(p[0] - 10, p[1] - 31, 20, 2);
+
+          // Glowing violet prism rune
+          ctx.strokeStyle = '#f08cff';
+          ctx.globalAlpha = 0.65 + 0.3 * Math.sin((t || 0) * 2.8);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(p[0], p[1] - 48); ctx.lineTo(p[0] + 6, p[1] - 41);
+          ctx.lineTo(p[0], p[1] - 34); ctx.lineTo(p[0] - 6, p[1] - 41);
+          ctx.closePath(); ctx.stroke();
+          ctx.globalAlpha = 1;
+
+          // Capital
+          ctx.fillStyle = '#3f2c5c';
+          ctx.beginPath();
+          ctx.moveTo(p[0] - 13, p[1] - 64); ctx.lineTo(p[0] + 13, p[1] - 64);
+          ctx.lineTo(p[0] + 8, p[1] - 73); ctx.lineTo(p[0] - 8, p[1] - 73);
+          ctx.closePath(); ctx.fill();
+          ctx.fillStyle = '#f2cc68'; ctx.fillRect(p[0] - 13, p[1] - 65, 26, 2);
+
+          // Floating magenta-gold crystal orb
+          const bob = Math.sin((t || 0) * 3.2) * 3;
+          const oy = p[1] - 86 + bob;
+          ctx.fillStyle = '#e066ff'; ctx.globalAlpha = 0.22 * pulse;
+          ctx.beginPath(); ctx.arc(p[0], oy, 17, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = 0.45;
+          ctx.beginPath(); ctx.arc(p[0], oy, 9, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = '#ffd878';
+          ctx.beginPath();
+          ctx.moveTo(p[0], oy - 7); ctx.lineTo(p[0] + 5, oy);
+          ctx.lineTo(p[0], oy + 7); ctx.lineTo(p[0] - 5, oy);
+          ctx.closePath(); ctx.fill();
+
+          // Orbiting motes
+          for (let k = 0; k < 3; k++) {
+            const a = (t || 0) * 2.4 + k * 2.094;
+            const mx = p[0] + Math.cos(a) * 14;
+            const my = oy + Math.sin(a) * 5;
+            ctx.fillStyle = k % 2 ? '#ffe48c' : '#f48cff';
+            ctx.fillRect(mx - 1.5, my - 1.5, 3, 3);
+          }
+
+          // Crisp floating label
+          ctx.font = '800 11.5px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = 'rgba(12,6,20,0.94)';
+          const ly = oy - 16;
+          ctx.strokeText('✨ Cosmetic Totem', p[0], ly);
+          ctx.fillStyle = '#f8c8ff';
+          ctx.fillText('✨ Cosmetic Totem', p[0], ly);
+          ctx.restore();
+          return;
+        } catch (_) {}
+        return prev.apply(this, arguments);
+      };
+      fn.__tlCos = true;
+      window.drawTotem = fn;
+    }
+  }
+
+  // ============================================================================
+  //  5. LIVE WORLD RENDERING FOR CHARACTER, REMOTE PLAYERS, EMPLOYEES & SUMMONS
+  // ============================================================================
+  let lastPlayerPos = null;
+  let playerDir = 'S';
+  const empAnim = new Map();
+
+  function getPlayerDir() {
+    if (typeof P === 'undefined' || !P) return playerDir;
+    if (!lastPlayerPos) { lastPlayerPos = { x: P.x, y: P.y }; return playerDir; }
+    const dx = P.x - lastPlayerPos.x, dy = P.y - lastPlayerPos.y;
+    if (Math.abs(dx) > 0.015 || Math.abs(dy) > 0.015) {
+      const sdx = dx - dy, sdy = dx + dy;
+      if (Math.abs(sdx) > Math.abs(sdy) * 1.15) playerDir = sdx > 0 ? 'E' : 'W';
+      else playerDir = sdy >= 0 ? 'S' : 'N';
+      lastPlayerPos.x = P.x; lastPlayerPos.y = P.y;
+    }
+    return playerDir;
+  }
+
+  function walkFrame(moving, t) {
+    if (!moving) return 0;
+    const step = Math.floor((t || 0) * 7.5) % 4;
+    return step === 1 ? 1 : step === 3 ? 2 : 0;
+  }
+
+  function drawCustomizedActor(sx, sy, o, cfg, isMe) {
+    const s = o.size || 1;
+    const z = window.TL_ZOOM || 1;
+    const dir = isMe ? getPlayerDir() : (o.face === -1 ? 'W' : 'S');
+    const frame = walkFrame(o.moving, o.t);
+    const img = renderCustomHumanoid(cfg, dir, frame);
+    const drawSz = Math.round(54 * s * Math.sqrt(z));
+    const alpha = clampOpacity(cfg.opacity) / 100;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    // Shadow stays normal alpha
+    ctx.fillStyle = 'rgba(0,0,0,0.44)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 2, drawSz * 0.3, drawSz * 0.12, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const dx = Math.round(sx - drawSz / 2);
+    const dy = Math.round(sy - drawSz + 5);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(img, dx, dy, drawSz, drawSz);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // HP bar (always 100% opaque)
+    if (o.hpShow && o.maxhp > 0) {
+      const wdt = Math.max(28, Math.round(drawSz * 0.62));
+      const hpf = Math.max(0, Math.min(1, o.hp / o.maxhp));
+      const bx = Math.round(sx - wdt / 2), by = dy - 3;
+      ctx.fillStyle = '#0d0a0c'; ctx.fillRect(bx - 1, by - 1, wdt + 2, 6);
+      ctx.fillStyle = '#2a1818'; ctx.fillRect(bx, by, wdt, 4);
+      ctx.fillStyle = hpf > 0.55 ? '#5be068' : hpf > 0.25 ? '#f0c446' : '#e84838';
+      ctx.fillRect(bx, by, Math.round(wdt * hpf), 4);
+    }
+
+    // Name (always 100% opaque)
+    if (o.name) {
+      const ny = dy - (o.hpShow ? 8 : 3);
+      ctx.save();
+      ctx.font = '700 11px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(10,8,12,0.92)';
+      ctx.strokeText(o.name, sx, ny);
+      ctx.fillStyle = o.nameCol || '#f5ebd0';
+      ctx.fillText(o.name, sx, ny);
+      ctx.restore();
+    }
+  }
+
+  function hookDrawActor() {
+    if (typeof window.drawActor !== 'function' || window.drawActor.__tlCosmeticActor) return;
+    const prev = window.drawActor;
+    const wrapped = function (sx, sy, o) {
+      try {
+        if (o && !o.beast && o.name && typeof P !== 'undefined' && P) {
+          const isMe = o.name === P.name;
+          if (isMe && state.character && state.character.enabled) {
+            drawCustomizedActor(sx, sy, o, state.character, true);
+            return;
+          }
+          if (!isMe && remoteCosmetics.has(o.name)) {
+            const rc = remoteCosmetics.get(o.name);
+            if (rc && rc.enabled) {
+              drawCustomizedActor(sx, sy, o, rc, false);
+              return;
+            }
+          }
+        }
+      } catch (_) {}
+      return prev.apply(this, arguments);
+    };
+    wrapped.__tlCosmeticActor = true;
+    window.drawActor = wrapped;
+  }
+
+  // Upgrade Summons & Render Hired Employees on the shared VFX overlay
+  window.TL_COSMETIC_DRAW_SUMMONS = true;
+
+  function getEmployeeCfg(empName) {
+    if (empName && state.employees.byName[empName] && state.employees.byName[empName].enabled) {
+      return state.employees.byName[empName];
+    }
+    return state.employees._default;
+  }
+
+  function getSummonCfg(uid) {
+    if (uid && state.summons.byUid[uid] && state.summons.byUid[uid].enabled) {
+      return state.summons.byUid[uid];
+    }
+    return state.summons._default;
+  }
+
+  const prevVfxExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, project, scaleFn) {
+    if (typeof prevVfxExtra === 'function') prevVfxExtra(c, project, scaleFn);
+    if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+    const s = typeof scaleFn === 'function' ? scaleFn() : 1;
+
+    // 1. Render Active Summons as crisp pixel-art sprites with custom archetype, feature colors & 50–100% opacity
+    try {
+      if (window.TL_TAME && typeof window.TL_TAME.liveSummons === 'function') {
+        const liveList = window.TL_TAME.liveSummons();
+        const roster = (P.tame && Array.isArray(P.tame.roster)) ? P.tame.roster : [];
+        for (const e of liveList) {
+          const rec = roster.find(r => r.uid === e.uid);
+          if (!rec) continue;
+          const p = project(e.x, e.y, 0);
+          const cfg = getSummonCfg(e.uid);
+          const hasCustom = !!(cfg && cfg.enabled);
+          const naturalArch = (window.TL_TIBIA_UI && window.TL_TIBIA_UI.detectArchetype)
+            ? window.TL_TIBIA_UI.detectArchetype(rec.kind || '', rec.name || '')
+            : 'wolf';
+          const effectiveCfg = hasCustom ? cfg : {
+            enabled: true,
+            sprite: 'default',
+            colors: { body: rec.color || '#7a9a6a', belly: tone(rec.color || '#7a9a6a', 0.28), eyes: '#ffe066', aura: '#6eff96' },
+            opacity: 100
+          };
+          const frame = Math.floor((e.t || S.t || 0) * (e.moving ? 6 : 2.2)) % 2;
+          const img = renderCustomCreature(effectiveCfg, naturalArch, frame);
+          const isBig = img.width >= 48;
+          const drawSz = Math.round((isBig ? 56 : 44) * s);
+          const alpha = clampOpacity(effectiveCfg.opacity) / 100;
+
+          c.save();
+          c.imageSmoothingEnabled = false;
+          // Ally aura ring
+          c.strokeStyle = effectiveCfg.colors.aura || '#6eff96';
+          c.lineWidth = 2 * s;
+          c.globalAlpha = 0.72;
+          c.beginPath(); c.ellipse(p[0], p[1] + 2, 16 * s, 7 * s, 0, 0, Math.PI * 2); c.stroke();
+          c.fillStyle = 'rgba(0,0,0,0.38)';
+          c.globalAlpha = 1;
+          c.beginPath(); c.ellipse(p[0], p[1] + 2, 13 * s, 5 * s, 0, 0, Math.PI * 2); c.fill();
+
+          const dx = Math.round(p[0] - drawSz / 2);
+          const dy = Math.round(p[1] - drawSz + 6 * s);
+          c.globalAlpha = alpha;
+          c.drawImage(img, dx, dy, drawSz, drawSz);
+          c.globalAlpha = 1;
+
+          // HP bar & label (always 100% opaque)
+          const w = Math.max(26, Math.round(drawSz * 0.65));
+          const pct = Math.max(0, Math.min(1, rec.hp / Math.max(1, rec.maxhp)));
+          c.fillStyle = 'rgba(0,0,0,0.7)'; c.fillRect(p[0] - w / 2, dy - 6, w, 4);
+          c.fillStyle = '#6fe08a'; c.fillRect(p[0] - w / 2, dy - 6, Math.round(w * pct), 4);
+          const label = rec.name + ' [Lv.' + rec.lv + ']';
+          c.font = '700 ' + Math.max(10, Math.round(11 * s)) + 'px Inter, sans-serif';
+          c.textAlign = 'center';
+          c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,0.85)';
+          c.strokeText(label, p[0], dy - 10);
+          c.fillStyle = '#9ff6b0'; c.fillText(label, p[0], dy - 10);
+          c.restore();
+        }
+      }
+    } catch (_) {}
+
+    // 2. Render Hired Employees following in tidy formation beside the player
+    try {
+      const hires = Array.isArray(P.hires) ? P.hires.filter(h => h && h.end > Date.now()) : [];
+      if (hires.length) {
+        const z = window.TL_ZONES && window.TL_ZONES.active;
+        const px = z ? z.px : P.x, py = z ? z.py : P.y;
+        const offsets = [[-1.25, 0.85], [1.25, 0.85], [-1.75, -0.6], [1.75, -0.6], [0, 1.55]];
+        for (let i = 0; i < hires.length && i < 5; i++) {
+          const h = hires[i];
+          const off = offsets[i];
+          const tx = px + off[0], ty = py + off[1];
+          let st = empAnim.get(h.name);
+          if (!st) { st = { x: tx, y: ty, dir: 'S' }; empAnim.set(h.name, st); }
+          const dxw = tx - st.x, dyw = ty - st.y;
+          const dist = Math.hypot(dxw, dyw);
+          const moving = dist > 0.12;
+          if (dist > 8) { st.x = tx; st.y = ty; }
+          else if (moving) {
+            st.x += dxw * 0.12; st.y += dyw * 0.12;
+            const sdx = dxw - dyw, sdy = dxw + dyw;
+            st.dir = Math.abs(sdx) > Math.abs(sdy) * 1.15 ? (sdx > 0 ? 'E' : 'W') : (sdy >= 0 ? 'S' : 'N');
+          }
+          const p = project(st.x, st.y, 0);
+          const cfg = getEmployeeCfg(h.name);
+          const img = renderCustomHumanoid(cfg, st.dir, walkFrame(moving, S.t || 0));
+          const drawSz = Math.round(48 * s);
+          const alpha = clampOpacity(cfg.opacity) / 100;
+
+          c.save();
+          c.imageSmoothingEnabled = false;
+          c.fillStyle = 'rgba(0,0,0,0.4)';
+          c.beginPath(); c.ellipse(p[0], p[1] + 2, drawSz * 0.28, drawSz * 0.11, 0, 0, Math.PI * 2); c.fill();
+          const dx = Math.round(p[0] - drawSz / 2);
+          const dy = Math.round(p[1] - drawSz + 5 * s);
+          c.globalAlpha = alpha;
+          c.drawImage(img, dx, dy, drawSz, drawSz);
+          c.globalAlpha = 1;
+          c.font = '700 ' + Math.max(10, Math.round(10.5 * s)) + 'px Inter, sans-serif';
+          c.textAlign = 'center';
+          c.lineWidth = 3; c.strokeStyle = 'rgba(8,6,12,0.9)';
+          const tag = h.name + ' (' + h.job + ')';
+          c.strokeText(tag, p[0], dy - 4);
+          c.fillStyle = '#ffe599'; c.fillText(tag, p[0], dy - 4);
+          c.restore();
+        }
+      }
+    } catch (_) {}
+  };
+
+  // ============================================================================
+  //  6. COSMETIC TOTEM MODAL UI (3 TABS, LIVE PREVIEW, SPRITES, COLORS, 50-100% OPACITY)
+  // ============================================================================
+  const styleEl = document.createElement('style');
+  styleEl.id = 'tlCosmeticCss';
+  styleEl.textContent = [
+    '#tlCosPrompt{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:35;display:none;align-items:center;gap:8px;padding:10px 18px;border-radius:999px;border:1.5px solid #e066ff;background:linear-gradient(180deg,rgba(48,20,72,.96),rgba(24,10,40,.98));color:#fce2ff;font:800 13.5px Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 22px rgba(180,60,255,.45);touch-action:manipulation}',
+    '#tlCosPrompt.show{display:inline-flex}',
+    '#tlCosmeticModal{position:fixed!important;inset:0!important;left:0!important;top:0!important;transform:none!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;border:none!important;border-radius:0!important;overflow:hidden!important;z-index:10050!important;display:none!important;align-items:center;justify-content:center;padding:10px!important;background:rgba(6,8,16,.78)!important;backdrop-filter:blur(4px);box-sizing:border-box}',
+    '#tlCosmeticModal.open{display:flex!important}',
+    '#tlCosCard{position:relative;display:flex;flex-direction:column;width:min(760px,100%);max-height:calc(100dvh - 16px);background:linear-gradient(180deg,#1a1428,#110d1b);border:1.5px solid rgba(224,102,255,.65);border-radius:16px;box-shadow:0 18px 54px rgba(0,0,0,.78),0 0 28px rgba(190,70,255,.22);color:#f3ebff;overflow:hidden;font-family:Inter,system-ui,sans-serif}',
+    '.tl-cos-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;background:linear-gradient(180deg,rgba(68,30,98,.75),rgba(32,16,52,.85));border-bottom:1px solid rgba(224,102,255,.35);flex:0 0 auto}',
+    '.tl-cos-head h3{margin:0;font-size:16px;font-weight:800;color:#fae0ff;letter-spacing:.02em}',
+    '.tl-cos-head .sub{font-size:11.5px;color:#cdb8e6;margin-top:2px}',
+    '#tlCosCloseTop{width:34px;height:34px;border-radius:10px;border:1px solid rgba(224,102,255,.5);background:rgba(30,14,48,.85);color:#f8d4ff;font-size:18px;font-weight:800;cursor:pointer;flex:0 0 auto}',
+    '.tl-cos-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:10px 12px 8px;background:rgba(18,12,30,.9);border-bottom:1px solid rgba(255,255,255,.08);flex:0 0 auto}',
+    '.tl-cos-tab{padding:9px 6px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(30,22,46,.75);color:#c8badc;font:700 12.5px Inter,system-ui,sans-serif;cursor:pointer;transition:all .15s;touch-action:manipulation}',
+    '.tl-cos-tab.on{background:linear-gradient(180deg,#682c98,#411964);border-color:#f08cff;color:#fff;box-shadow:0 0 12px rgba(224,102,255,.35)}',
+    '.tl-cos-body{flex:1 1 auto;overflow-y:auto;padding:8px 12px 6px;display:flex;flex-direction:column;gap:8px;-webkit-overflow-scrolling:touch}',
+    '.tl-cos-target{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09)}',
+    '.tl-cos-target label{font-size:12px;font-weight:700;color:#e5d2ff}',
+    '.tl-cos-target select{flex:1 1 180px;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid rgba(224,102,255,.45);background:#1b132b;color:#fff;font:600 12.5px Inter,system-ui,sans-serif}',
+    '.tl-cos-preview-row{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:12px;background:radial-gradient(circle at 30% 30%,rgba(104,44,152,.35),rgba(14,10,24,.92));border:1px solid rgba(224,102,255,.32)}',
+    '#tlCosPreviewCanvas{position:static!important;inset:auto!important;display:block!important;width:88px!important;height:88px!important;flex:0 0 auto;border-radius:12px;border:1.5px solid rgba(215,180,91,.55);background:repeating-conic-gradient(#1f1a2c 0% 25%,#161221 0% 50%) 50%/16px 16px;image-rendering:pixelated}',
+    '.tl-cos-prev-info{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1 1 auto}',
+    '.tl-cos-prev-title{font-size:14px;font-weight:800;color:#ffe79e}',
+    '.tl-cos-prev-sub{font-size:11.5px;color:#cdbde2}',
+    '.tl-cos-prev-btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}',
+    '.tl-cos-smbtn{padding:6px 10px;border-radius:8px;border:1px solid rgba(215,180,91,.5);background:rgba(46,34,62,.9);color:#ffe79e;font:700 11.5px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}',
+    '.tl-cos-sec{background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09);border-radius:12px;padding:8px 10px}',
+    '.tl-cos-sec-h{display:flex;align-items:center;justify-content:space-between;margin:0 0 8px;font-size:12.5px;font-weight:800;color:#f5c8ff;letter-spacing:.03em;text-transform:uppercase}',
+    '.tl-cos-sprite-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px}',
+    '.tl-cos-sp{display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 4px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(24,18,38,.85);color:#dcd0ec;cursor:pointer;font:700 10.5px Inter,system-ui,sans-serif;text-align:center;touch-action:manipulation}',
+    '.tl-cos-sp canvas{position:static!important;inset:auto!important;display:block!important;width:34px!important;height:34px!important;image-rendering:pixelated}',
+    '.tl-cos-sp.on{border-color:#ffd666;background:linear-gradient(180deg,rgba(104,44,152,.78),rgba(56,22,88,.92));color:#fff;box-shadow:0 0 12px rgba(224,102,255,.4)}',
+    '.tl-cos-themes{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}',
+    '.tl-cos-theme{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(28,20,44,.9);color:#e6daf8;font:700 11px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}',
+    '.tl-cos-theme i{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid rgba(255,255,255,.45)}',
+    '.tl-cos-feat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}',
+    '.tl-cos-feat{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:9px;background:rgba(16,12,28,.85);border:1px solid rgba(255,255,255,.1)}',
+    '.tl-cos-feat span{font-size:11.5px;font-weight:700;color:#e5d8f6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.tl-cos-feat input[type="color"]{width:34px;height:26px;padding:0;border:1.5px solid rgba(215,180,91,.6);border-radius:6px;background:transparent;cursor:pointer;flex:0 0 auto}',
+    '.tl-cos-op-row{display:flex;align-items:center;gap:10px}',
+    '.tl-cos-op-row input[type="range"]{flex:1 1 auto;accent-color:#e066ff;height:24px;cursor:pointer}',
+    '.tl-cos-op-val{min-width:48px;text-align:right;font:800 14px Inter,system-ui,sans-serif;color:#ffe48c}',
+    '.tl-cos-actions{display:flex;gap:8px;flex-wrap:wrap;padding:4px 0 4px}',
+    '.tl-cos-btn-primary{flex:1 1 160px;min-height:42px;border-radius:10px;border:1.5px solid #f08cff;background:linear-gradient(180deg,#8b34cc,#521b80);color:#fff;font:800 13.5px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation;box-shadow:0 4px 14px rgba(160,50,235,.4)}',
+    '.tl-cos-btn-reset{flex:0 1 140px;min-height:42px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(36,28,52,.9);color:#ddd0ee;font:700 12.5px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}',
+    '@media (max-width:480px){.tl-cos-sprite-grid{grid-template-columns:repeat(3,minmax(0,1fr))}#tlCosPreviewCanvas{width:92px;height:92px}.tl-cos-feat-grid{grid-template-columns:1fr}}'
+  ].join('\n');
+  document.head.appendChild(styleEl);
+
+  // Proximity prompt button
+  const promptBtn = document.createElement('button');
+  promptBtn.id = 'tlCosPrompt';
+  promptBtn.type = 'button';
+  promptBtn.textContent = '✨ Cosmetic Totem';
+  promptBtn.addEventListener('click', (e) => { e.stopPropagation(); openCosmeticModal(); });
+  document.body.appendChild(promptBtn);
+
+  // Modal DOM
+  const modal = document.createElement('div');
+  modal.id = 'tlCosmeticModal';
+  modal.className = 'tl-modal';
+  modal.innerHTML =
+    '<div id="tlCosCard">' +
+      '<div class="tl-cos-head">' +
+        '<div><h3>✨ Cosmetic Totem</h3><div class="sub">Customize Character, Employees &amp; Summons</div></div>' +
+        '<button type="button" id="tlCosCloseTop" aria-label="Close">×</button>' +
+      '</div>' +
+      '<div class="tl-cos-tabs">' +
+        '<button type="button" class="tl-cos-tab on" data-tab="character">🧙 My Character</button>' +
+        '<button type="button" class="tl-cos-tab" data-tab="employees">👷 Employees</button>' +
+        '<button type="button" class="tl-cos-tab" data-tab="summons">🐾 Summons</button>' +
+      '</div>' +
+      '<div class="tl-cos-body" id="tlCosBody">' +
+        '<div class="tl-cos-target" id="tlCosTargetRow" style="display:none">' +
+          '<label for="tlCosTargetSel" id="tlCosTargetLbl">Target:</label>' +
+          '<select id="tlCosTargetSel"></select>' +
+        '</div>' +
+        '<div class="tl-cos-preview-row">' +
+          '<canvas id="tlCosPreviewCanvas" width="96" height="96"></canvas>' +
+          '<div class="tl-cos-prev-info">' +
+            '<div class="tl-cos-prev-title" id="tlCosPrevTitle">Knight</div>' +
+            '<div class="tl-cos-prev-sub" id="tlCosPrevSub">Facing: S · Opacity: 100%</div>' +
+            '<div class="tl-cos-prev-btns">' +
+              '<button type="button" class="tl-cos-smbtn" id="tlCosRotate">↻ Rotate (S)</button>' +
+              '<button type="button" class="tl-cos-smbtn" id="tlCosAnimBtn">▶ Walking</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="tl-cos-sec">' +
+          '<div class="tl-cos-sec-h"><span>Sprite</span><span id="tlCosSpriteCount" style="color:#b8a4d4;font-weight:600">12 styles</span></div>' +
+          '<div class="tl-cos-sprite-grid" id="tlCosSpriteGrid"></div>' +
+        '</div>' +
+        '<div class="tl-cos-sec">' +
+          '<div class="tl-cos-sec-h"><span>Color &amp; Sprite Features</span></div>' +
+          '<div class="tl-cos-themes" id="tlCosThemes"></div>' +
+          '<div class="tl-cos-feat-grid" id="tlCosFeatGrid"></div>' +
+        '</div>' +
+        '<div class="tl-cos-sec">' +
+          '<div class="tl-cos-sec-h"><span>Opacity</span><span style="color:#b8a4d4;font-weight:600">50% – 100%</span></div>' +
+          '<div class="tl-cos-op-row">' +
+            '<span style="font-size:11.5px;color:#b8a4d4;font-weight:700">50%</span>' +
+            '<input type="range" id="tlCosOpacity" min="50" max="100" step="1" value="100">' +
+            '<span class="tl-cos-op-val" id="tlCosOpVal">100%</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="tl-cos-actions">' +
+          '<button type="button" class="tl-cos-btn-primary" id="tlCosApply">✨ Apply &amp; Save</button>' +
+          '<button type="button" class="tl-cos-btn-reset" id="tlCosReset">↺ Reset to Default</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(modal);
+
+  // Editor state
+  let activeTab = 'character';
+  let activeTarget = '_default';
+  let draft = null;
+  let previewDirIdx = 0;
+  const DIRS = ['S', 'E', 'N', 'W'];
+  let previewWalk = true;
+  let previewRaf = 0;
+
+  function getSavedTargetCfg(tab, target) {
+    if (tab === 'character') return sanitizeCharCfg(state.character, 'knight');
+    if (tab === 'employees') {
+      if (target && target !== '_default' && state.employees.byName[target]) {
+        return sanitizeCharCfg(state.employees.byName[target], 'merchant');
+      }
+      return sanitizeCharCfg(state.employees._default, 'merchant');
+    }
+    if (target && target !== '_default' && state.summons.byUid[target]) {
+      return sanitizeSummonCfg(state.summons.byUid[target]);
+    }
+    return sanitizeSummonCfg(state.summons._default);
+  }
+
+  function populateTargetDropdown() {
+    const row = modal.querySelector('#tlCosTargetRow');
+    const sel = modal.querySelector('#tlCosTargetSel');
+    const lbl = modal.querySelector('#tlCosTargetLbl');
+    if (activeTab === 'character') {
+      row.style.display = 'none';
+      activeTarget = '_default';
+      return;
+    }
+    row.style.display = 'flex';
+    sel.innerHTML = '';
+    if (activeTab === 'employees') {
+      lbl.textContent = 'Employee:';
+      const opt0 = document.createElement('option');
+      opt0.value = '_default'; opt0.textContent = 'All Employees (Default Look)';
+      sel.appendChild(opt0);
+      const hires = (typeof P !== 'undefined' && P && Array.isArray(P.hires)) ? P.hires : [];
+      for (const h of hires) {
+        const o = document.createElement('option');
+        o.value = h.name; o.textContent = h.name + ' ("' + h.job + '")';
+        sel.appendChild(o);
+      }
+    } else {
+      lbl.textContent = 'Summon:';
+      const opt0 = document.createElement('option');
+      opt0.value = '_default'; opt0.textContent = 'All Summons (Default Look)';
+      sel.appendChild(opt0);
+      const roster = (typeof P !== 'undefined' && P && P.tame && Array.isArray(P.tame.roster)) ? P.tame.roster : [];
+      for (const r of roster) {
+        const o = document.createElement('option');
+        o.value = r.uid; o.textContent = r.name + ' [Lv.' + r.lv + ']';
+        sel.appendChild(o);
+      }
+    }
+    if (!Array.from(sel.options).some(o => o.value === activeTarget)) activeTarget = '_default';
+    sel.value = activeTarget;
+  }
+
+  function renderSpriteGrid() {
+    const grid = modal.querySelector('#tlCosSpriteGrid');
+    grid.innerHTML = '';
+    const isSummon = activeTab === 'summons';
+    const list = isSummon ? SUMMON_SPRITES : CHAR_SPRITES;
+    modal.querySelector('#tlCosSpriteCount').textContent = list.length + ' styles';
+
+    for (const item of list) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tl-cos-sp' + (draft.sprite === item.id ? ' on' : '');
+      btn.dataset.sprite = item.id;
+      const cv = document.createElement('canvas');
+      cv.width = 48; cv.height = 48;
+      const g = cv.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      const previewCfg = Object.assign({}, draft, { sprite: item.id });
+      const spr = isSummon ? renderCustomCreature(previewCfg, 'wolf', 0) : renderCustomHumanoid(previewCfg, 'S', 0);
+      g.drawImage(spr, 0, 0, 48, 48);
+      const spName = document.createElement('span');
+      spName.textContent = item.name;
+      btn.appendChild(cv);
+      btn.appendChild(spName);
+      btn.addEventListener('click', () => {
+        draft.sprite = item.id;
+        draft.enabled = true;
+        renderSpriteGrid();
+        updatePreviewMeta();
+      });
+      grid.appendChild(btn);
+    }
+  }
+
+  function renderColorControls() {
+    const isSummon = activeTab === 'summons';
+    const themesEl = modal.querySelector('#tlCosThemes');
+    const featEl = modal.querySelector('#tlCosFeatGrid');
+    themesEl.innerHTML = '';
+    featEl.innerHTML = '';
+
+    const themes = isSummon ? SUMMON_THEMES : CHAR_THEMES;
+    for (const th of themes) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tl-cos-theme';
+      const swatchCol = isSummon ? th.colors.body : th.colors.armor;
+      b.innerHTML = '<i style="background:' + swatchCol + '"></i>' + th.name;
+      b.addEventListener('click', () => {
+        draft.colors = Object.assign({}, th.colors);
+        draft.enabled = true;
+        renderColorControls();
+        renderSpriteGrid();
+      });
+      themesEl.appendChild(b);
+    }
+
+    const feats = isSummon ? SUMMON_FEATURES : CHAR_FEATURES;
+    for (const f of feats) {
+      const wrap = document.createElement('label');
+      wrap.className = 'tl-cos-feat';
+      const sp = document.createElement('span');
+      sp.textContent = f.label;
+      const inp = document.createElement('input');
+      inp.type = 'color';
+      inp.dataset.feature = f.key;
+      inp.value = draft.colors[f.key] || '#ffffff';
+      inp.addEventListener('input', () => {
+        draft.colors[f.key] = safeHex(inp.value, draft.colors[f.key]);
+        draft.enabled = true;
+        renderSpriteGrid();
+      });
+      wrap.appendChild(sp);
+      wrap.appendChild(inp);
+      featEl.appendChild(wrap);
+    }
+  }
+
+  function syncOpacityUI() {
+    const op = clampOpacity(draft.opacity);
+    draft.opacity = op;
+    const sl = modal.querySelector('#tlCosOpacity');
+    const vl = modal.querySelector('#tlCosOpVal');
+    if (sl) sl.value = String(op);
+    if (vl) vl.textContent = op + '%';
+    updatePreviewMeta();
+  }
+
+  function updatePreviewMeta() {
+    const isSummon = activeTab === 'summons';
+    const list = isSummon ? SUMMON_SPRITES : CHAR_SPRITES;
+    const item = list.find(x => x.id === draft.sprite) || list[0];
+    const dir = DIRS[previewDirIdx];
+    modal.querySelector('#tlCosPrevTitle').textContent = item.name;
+    modal.querySelector('#tlCosPrevSub').textContent = 'Facing: ' + dir + ' · Opacity: ' + clampOpacity(draft.opacity) + '%';
+    modal.querySelector('#tlCosRotate').textContent = '↻ Rotate (' + dir + ')';
+    modal.querySelector('#tlCosAnimBtn').textContent = previewWalk ? '▶ Walking' : '⏸ Idle';
+  }
+
+  function drawPreviewFrame(ts) {
+    if (!modal.classList.contains('open')) { previewRaf = 0; return; }
+    try {
+      const cv = modal.querySelector('#tlCosPreviewCanvas');
+      const g = cv.getContext('2d');
+      g.clearRect(0, 0, cv.width, cv.height);
+      g.imageSmoothingEnabled = false;
+      const t = (ts || 0) / 1000;
+      const isSummon = activeTab === 'summons';
+      const dir = DIRS[previewDirIdx];
+      const spr = isSummon
+        ? renderCustomCreature(draft, 'wolf', previewWalk ? (Math.floor(t * 4) % 2) : 0)
+        : renderCustomHumanoid(draft, dir, walkFrame(previewWalk, t));
+      // Ground shadow
+      g.fillStyle = 'rgba(0,0,0,0.42)';
+      g.beginPath(); g.ellipse(48, 82, 24, 9, 0, 0, Math.PI * 2); g.fill();
+      if (isSummon && draft.colors.aura) {
+        g.strokeStyle = draft.colors.aura;
+        g.lineWidth = 2;
+        g.globalAlpha = 0.7;
+        g.beginPath(); g.ellipse(48, 82, 28, 11, 0, 0, Math.PI * 2); g.stroke();
+      }
+      g.globalAlpha = clampOpacity(draft.opacity) / 100;
+      g.drawImage(spr, 8, 4, 80, 80);
+      g.globalAlpha = 1;
+    } catch (_) {}
+    previewRaf = requestAnimationFrame(drawPreviewFrame);
+  }
+
+  function loadDraftForTab() {
+    populateTargetDropdown();
+    draft = getSavedTargetCfg(activeTab, activeTarget);
+    renderSpriteGrid();
+    renderColorControls();
+    syncOpacityUI();
+  }
+
+  function applyDraft() {
+    draft.enabled = true;
+    draft.opacity = clampOpacity(draft.opacity);
+    if (activeTab === 'character') {
+      state.character = sanitizeCharCfg(draft, 'knight');
+    } else if (activeTab === 'employees') {
+      if (activeTarget === '_default') state.employees._default = sanitizeCharCfg(draft, 'merchant');
+      else state.employees.byName[activeTarget] = sanitizeCharCfg(draft, 'merchant');
+    } else {
+      if (activeTarget === '_default') state.summons._default = sanitizeSummonCfg(draft);
+      else state.summons.byUid[activeTarget] = sanitizeSummonCfg(draft);
+    }
+    saveState(true);
+    if (typeof toast === 'function') toast('✨ Cosmetics applied & saved!', 'good');
+  }
+
+  function resetDraft() {
+    if (activeTab === 'character') {
+      state.character = defaultCharCfg('knight');
+      draft = defaultCharCfg('knight');
+    } else if (activeTab === 'employees') {
+      if (activeTarget === '_default') state.employees._default = defaultCharCfg('merchant');
+      else delete state.employees.byName[activeTarget];
+      draft = defaultCharCfg('merchant');
+    } else {
+      if (activeTarget === '_default') state.summons._default = defaultSummonCfg();
+      else delete state.summons.byUid[activeTarget];
+      draft = defaultSummonCfg();
+    }
+    saveState(true);
+    renderSpriteGrid();
+    renderColorControls();
+    syncOpacityUI();
+    if (typeof toast === 'function') toast('Cosmetics reset to default.', 'good');
+  }
+
+  function openCosmeticModal(tab) {
+    if (tab && (tab === 'character' || tab === 'employees' || tab === 'summons')) activeTab = tab;
+    modal.querySelectorAll('.tl-cos-tab').forEach(b => b.classList.toggle('on', b.dataset.tab === activeTab));
+    loadDraftForTab();
+    modal.classList.add('open');
+    if (window.TL_BOTTOM_CLOSE && window.TL_BOTTOM_CLOSE.refresh) window.TL_BOTTOM_CLOSE.refresh();
+    if (!previewRaf) previewRaf = requestAnimationFrame(drawPreviewFrame);
+  }
+
+  function closeCosmeticModal() {
+    modal.classList.remove('open');
+    if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = 0; }
+    if (window.TL_BOTTOM_CLOSE && window.TL_BOTTOM_CLOSE.refresh) window.TL_BOTTOM_CLOSE.refresh();
+  }
+
+  // Wire modal events
+  modal.querySelector('#tlCosCloseTop').addEventListener('click', closeCosmeticModal);
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeCosmeticModal(); });
+  modal.querySelectorAll('.tl-cos-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeTab = btn.dataset.tab;
+      activeTarget = '_default';
+      modal.querySelectorAll('.tl-cos-tab').forEach(b => b.classList.toggle('on', b.dataset.tab === activeTab));
+      loadDraftForTab();
+    });
+  });
+  modal.querySelector('#tlCosTargetSel').addEventListener('change', (e) => {
+    activeTarget = e.target.value;
+    draft = getSavedTargetCfg(activeTab, activeTarget);
+    renderSpriteGrid();
+    renderColorControls();
+    syncOpacityUI();
+  });
+  modal.querySelector('#tlCosRotate').addEventListener('click', () => {
+    previewDirIdx = (previewDirIdx + 1) % DIRS.length;
+    updatePreviewMeta();
+  });
+  modal.querySelector('#tlCosAnimBtn').addEventListener('click', () => {
+    previewWalk = !previewWalk;
+    updatePreviewMeta();
+  });
+  const opSlider = modal.querySelector('#tlCosOpacity');
+  opSlider.addEventListener('input', () => {
+    draft.opacity = clampOpacity(opSlider.value);
+    draft.enabled = true;
+    syncOpacityUI();
+  });
+  modal.querySelector('#tlCosApply').addEventListener('click', applyDraft);
+  modal.querySelector('#tlCosReset').addEventListener('click', resetDraft);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal.classList.contains('open')) closeCosmeticModal(); });
+
+  // Add clean Cosmetics entry in Game Menu drawer (next to Dyes & Gear)
+  function injectMenuEntry() {
+    const drawer = document.getElementById('tlMenuDrawer');
+    if (!drawer || drawer.querySelector('#miCosmetics')) return;
+    const dyesBtn = drawer.querySelector('#miDyes');
+    if (!dyesBtn || !dyesBtn.parentElement) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tl-menu-item';
+    btn.id = 'miCosmetics';
+    btn.innerHTML = '<span class="mi-ic">✨</span><span class="mi-tx"><span class="mi-t">Cosmetic Totem</span><span class="mi-s">Sprites, colors &amp; opacity</span></span>';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (window.TL_TIBIA_UI && window.TL_TIBIA_UI.closeMenu) window.TL_TIBIA_UI.closeMenu();
+      openCosmeticModal();
+    });
+    dyesBtn.parentElement.insertBefore(btn, dyesBtn);
+  }
+
+  // Proximity prompt check + periodic hook/totem bootstrap
+  function tick() {
+    hookTotemFunctions();
+    hookDrawActor();
+    hookMultiplayer();
+    injectMenuEntry();
+    if (!cosmeticTotem) ensureCosmeticTotem();
+    try {
+      const running = typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P;
+      const inZone = !!(window.TL_ZONES && window.TL_ZONES.active);
+      if (running && !inZone && cosmeticTotem && !modal.classList.contains('open')) {
+        const d = Math.hypot(P.x - (cosmeticTotem.x + 0.5), P.y - (cosmeticTotem.y + 0.5));
+        promptBtn.classList.toggle('show', d <= 4.5);
+      } else {
+        promptBtn.classList.remove('show');
+      }
+      if (running && P && !P.cosmetics) syncToPlayer();
+    } catch (_) {}
+  }
+
+  tick();
+  setTimeout(tick, 300);
+  setTimeout(tick, 1200);
+  setInterval(tick, 600);
+  setInterval(() => {
+    try { if (typeof S !== 'undefined' && S && S.running && state.character.enabled) broadcastMyCosmetics(); } catch (_) {}
+  }, 15000);
+
+  window.TL_COSMETICS = {
+    version: '1.0',
+    CHAR_SPRITES,
+    SUMMON_SPRITES,
+    CHAR_THEMES,
+    SUMMON_THEMES,
+    clampOpacity,
+    getState: () => JSON.parse(JSON.stringify(state)),
+    setCharacterCosmetic(cfg) {
+      state.character = sanitizeCharCfg(Object.assign({}, state.character, cfg, { enabled: true }), 'knight');
+      saveState(true);
+      return state.character;
+    },
+    setEmployeeCosmetic(name, cfg) {
+      if (!name || name === '_default') state.employees._default = sanitizeCharCfg(Object.assign({}, state.employees._default, cfg, { enabled: true }), 'merchant');
+      else state.employees.byName[name] = sanitizeCharCfg(Object.assign({}, state.employees.byName[name] || state.employees._default, cfg, { enabled: true }), 'merchant');
+      saveState(true);
+    },
+    setSummonCosmetic(uid, cfg) {
+      if (!uid || uid === '_default') state.summons._default = sanitizeSummonCfg(Object.assign({}, state.summons._default, cfg, { enabled: true }));
+      else state.summons.byUid[uid] = sanitizeSummonCfg(Object.assign({}, state.summons.byUid[uid] || state.summons._default, cfg, { enabled: true }));
+      saveState(true);
+    },
+    getTotem: () => cosmeticTotem,
+    open: openCosmeticModal,
+    close: closeCosmeticModal,
+    renderCustomHumanoid,
+    renderCustomCreature
+  };
 })();
 
 </script>
