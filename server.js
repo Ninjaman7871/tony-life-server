@@ -393,7 +393,7 @@ const roomBags = new Map();    // roomCode -> Map<bagId, bagObj>
 const roomWorld = new Map();   // roomCode -> { bounties, auctions, houses, laws, evictions, worldBoss }
 
 function defaultWorldData() {
-  return { bounties: [], auctions: [], houses: {}, laws: [], evictions: [], worldBoss: null };
+  return { bounties: [], auctions: [], houses: {}, laws: [], evictions: [], worldBoss: null, chessTables: {} };
 }
 
 function getRoom(code) {
@@ -920,6 +920,129 @@ wss.on("connection", (ws, req) => {
       return;
     }
 
+    // tony juice 420 — 2-player pub chess table relay (seat, join, move, resign, draw, leave)
+    function cleanupPlayerChess(pname) {
+      if (!pname || !world.chessTables) return;
+      const low = pname.toLowerCase();
+      for (const [tk, tbl] of Object.entries(world.chessTables)) {
+        if (!tbl) continue;
+        const isW = tbl.white && tbl.white.toLowerCase() === low;
+        const isB = tbl.black && tbl.black.toLowerCase() === low;
+        if (!isW && !isB) continue;
+        const wasPlaying = tbl.status === "playing";
+        const opp = isW ? tbl.black : tbl.white;
+        delete world.chessTables[tk];
+        const out = { k: "chess", op: "chess_leave", tableKey: tk, pubId: tbl.pubId, tableId: tbl.tableId, by: pname, wasPlaying, opponent: opp || null };
+        for (const c of room) sendJson(c, out);
+      }
+    }
+
+    if (m.k === "chess" && m.op) {
+      if (!world.chessTables || typeof world.chessTables !== "object") world.chessTables = {};
+      const op = text(m.op, 24);
+      const tableKey = text(m.tableKey || ((m.pubId || "") + ":" + (m.tableId || "")), 64);
+      const pubId = text(m.pubId || (tableKey.split(":")[0] || ""), 40);
+      const tableId = text(m.tableId || (tableKey.split(":")[1] || ""), 20);
+      const wager = Math.max(0, Math.min(1000000, Math.floor(Number(m.wager) || 0)));
+
+      if (op === "chess_state_req") {
+        sendJson(ws, { k: "chess", op: "chess_state", tables: world.chessTables });
+        return;
+      }
+      if (!tableKey || !ws.playerName) return;
+
+      if (op === "chess_seat") {
+        const cur = world.chessTables[tableKey];
+        if (cur && cur.status === "playing") {
+          sendJson(ws, { k: "chess", op: "chess_error", tableKey, text: "A match is already in progress at this table." });
+          return;
+        }
+        if (cur && cur.status === "waiting" && cur.white && cur.white.toLowerCase() !== ws.playerName.toLowerCase()) {
+          sendJson(ws, { k: "chess", op: "chess_error", tableKey, text: cur.white + " is already seated here. Join as Black instead!" });
+          return;
+        }
+        // Leave any other table this player was seated at
+        cleanupPlayerChess(ws.playerName);
+        const tbl = {
+          tableKey, pubId, tableId,
+          white: ws.playerName, black: null,
+          wager, status: "waiting", turn: "w",
+          moves: [], matchId: null, updatedAt: Date.now()
+        };
+        world.chessTables[tableKey] = tbl;
+        for (const c of room) sendJson(c, { k: "chess", op: "chess_table_update", table: tbl });
+        return;
+      }
+
+      if (op === "chess_join") {
+        const tbl = world.chessTables[tableKey];
+        if (!tbl || tbl.status !== "waiting" || !tbl.white) {
+          sendJson(ws, { k: "chess", op: "chess_error", tableKey, text: "No player is waiting at this chess table." });
+          return;
+        }
+        if (tbl.white.toLowerCase() === ws.playerName.toLowerCase()) {
+          sendJson(ws, { k: "chess", op: "chess_error", tableKey, text: "You are already seated as White at this table." });
+          return;
+        }
+        tbl.black = ws.playerName;
+        tbl.status = "playing";
+        tbl.turn = "w";
+        tbl.moves = [];
+        tbl.matchId = "cm_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+        tbl.updatedAt = Date.now();
+        for (const c of room) sendJson(c, { k: "chess", op: "chess_start", table: tbl });
+        return;
+      }
+
+      if (op === "chess_move") {
+        const tbl = world.chessTables[tableKey];
+        if (!tbl || tbl.status !== "playing") return;
+        const isW = tbl.white && tbl.white.toLowerCase() === ws.playerName.toLowerCase();
+        const isB = tbl.black && tbl.black.toLowerCase() === ws.playerName.toLowerCase();
+        if (!isW && !isB) return;
+        const expected = tbl.turn === "w" ? isW : isB;
+        if (!expected) return;
+        const mv = {
+          from: text(m.from, 4),
+          to: text(m.to, 4),
+          promo: m.promo ? text(m.promo, 2) : null,
+          by: ws.playerName
+        };
+        if (!mv.from || !mv.to) return;
+        tbl.moves.push(mv);
+        tbl.turn = tbl.turn === "w" ? "b" : "w";
+        tbl.updatedAt = Date.now();
+        for (const c of room) sendJson(c, { k: "chess", op: "chess_move", tableKey, pubId: tbl.pubId, tableId: tbl.tableId, matchId: tbl.matchId, from: mv.from, to: mv.to, promo: mv.promo, by: ws.playerName, turn: tbl.turn });
+        return;
+      }
+
+      if (op === "chess_resign" || op === "chess_draw" || op === "chess_draw_accept" || op === "chess_end") {
+        const tbl = world.chessTables[tableKey];
+        if (!tbl) return;
+        const isW = tbl.white && tbl.white.toLowerCase() === ws.playerName.toLowerCase();
+        const isB = tbl.black && tbl.black.toLowerCase() === ws.playerName.toLowerCase();
+        if (!isW && !isB) return;
+        if (op === "chess_draw") {
+          for (const c of room) sendJson(c, { k: "chess", op: "chess_draw_offer", tableKey, by: ws.playerName });
+          return;
+        }
+        const winner = op === "chess_resign"
+          ? (isW ? tbl.black : tbl.white)
+          : (op === "chess_draw_accept" ? null : (m.winner ? text(m.winner, 24) : null));
+        const reason = op === "chess_resign" ? "resign" : (op === "chess_draw_accept" ? "draw" : text(m.reason || "end", 24));
+        const snap = { ...tbl };
+        delete world.chessTables[tableKey];
+        for (const c of room) sendJson(c, { k: "chess", op: "chess_end", tableKey, pubId: snap.pubId, tableId: snap.tableId, matchId: snap.matchId, white: snap.white, black: snap.black, wager: snap.wager, winner, reason, by: ws.playerName });
+        return;
+      }
+
+      if (op === "chess_leave") {
+        cleanupPlayerChess(ws.playerName);
+        return;
+      }
+      return;
+    }
+
     // tony juice 420 — shared color-coded map markers relay (Clan / Friends)
     if (m.k === "map_marker_sync") {
       const op = m.op === "remove" ? "remove" : "add";
@@ -945,6 +1068,7 @@ wss.on("connection", (ws, req) => {
     }
 
     if (m.k === "bye") {
+      if (ws.playerName && world.chessTables) { const low = ws.playerName.toLowerCase(); for (const [tk, tbl] of Object.entries(world.chessTables)) { if (tbl && ((tbl.white && tbl.white.toLowerCase() === low) || (tbl.black && tbl.black.toLowerCase() === low))) { const opp = tbl.white && tbl.white.toLowerCase() === low ? tbl.black : tbl.white; delete world.chessTables[tk]; for (const c of room) sendJson(c, { k: "chess", op: "chess_leave", tableKey: tk, pubId: tbl.pubId, tableId: tbl.tableId, by: ws.playerName, wasPlaying: tbl.status === "playing", opponent: opp || null }); } } }
       room.delete(ws);
       broadcast(room, ws, { k: "bye", name: ws.playerName });
       ws.playerName = null;
@@ -989,6 +1113,7 @@ wss.on("connection", (ws, req) => {
   });
 
   ws.on("close", () => {
+    if (ws.playerName && world.chessTables) { const low = ws.playerName.toLowerCase(); for (const [tk, tbl] of Object.entries(world.chessTables)) { if (tbl && ((tbl.white && tbl.white.toLowerCase() === low) || (tbl.black && tbl.black.toLowerCase() === low))) { const opp = tbl.white && tbl.white.toLowerCase() === low ? tbl.black : tbl.white; delete world.chessTables[tk]; for (const c of room) sendJson(c, { k: "chess", op: "chess_leave", tableKey: tk, pubId: tbl.pubId, tableId: tbl.tableId, by: ws.playerName, wasPlaying: tbl.status === "playing", opponent: opp || null }); } } }
     room.delete(ws);
     if (ws.playerName) broadcast(room, ws, { k: "bye", name: ws.playerName });
     if (room.size === 0) rooms.delete(roomCode);
