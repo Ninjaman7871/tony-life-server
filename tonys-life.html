@@ -6741,6 +6741,7 @@ setInterval(() => {
 
 
 
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -12837,7 +12838,8 @@ setInterval(() => {
     '/* tony juice 420 — Mod 10 Three.js 3D Renderer CSS */',
     '#tl3dCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:2;display:none;touch-action:none;pointer-events:auto}',
     '#hud{z-index:10!important}',
-    '#tlCamOrbit{position:fixed;bottom:calc(126px + env(safe-area-inset-bottom));right:46px;z-index:10004;display:none;gap:4px;opacity:.45;transition:opacity .2s;pointer-events:auto}',
+    '#tlCamOrbit{position:fixed;top:236px;right:10px;bottom:auto;z-index:10004;display:none;align-items:center;gap:4px;padding:3px 5px;border-radius:10px;background:rgba(12,16,28,.76);border:1px solid rgba(215,180,91,.35);opacity:.82;transition:opacity .2s;pointer-events:auto}',
+    '@media (max-width:720px){#tlCamOrbit{top:216px;right:6px;bottom:auto}}',
     '#tlCamOrbit:hover,#tlCamOrbit:active{opacity:.95}',
     '#tlCamOrbit button{width:30px;height:30px;border-radius:8px;border:1px solid rgba(215,180,91,.45);background:rgba(14,18,30,.88);color:#ffd868;font-size:14px;font-weight:700;cursor:pointer;padding:0}'
   ].join('\n');
@@ -27605,7 +27607,8 @@ setInterval(() => {
     { id: 'heal', label: 'Heal [Q] Button', el: () => document.getElementById('tlQuickHealBtn'), min: false },
     { id: 'guide', label: 'Starter Guide', el: () => document.getElementById('tlStarterGuide'), min: true },
     { id: 'pvp', label: 'PvP / PZ Status', el: () => document.getElementById('joinbar'), min: true },
-    { id: 'skills', label: 'Skills & Items Bar', el: () => document.getElementById('tlSkillItemBar'), min: true }
+    { id: 'skills', label: 'Skills & Items Bar', el: () => document.getElementById('tlSkillItemBar'), min: true },
+    { id: 'camOrbit', label: 'Camera Rotation', el: () => document.getElementById('tlCamOrbit'), min: false }
   ];
   const byId = (id) => WIDGETS.find(w => w.id === id);
 
@@ -27753,10 +27756,15 @@ setInterval(() => {
       const head = sb.querySelector('.sib-head');
       if (head && !head.querySelector('[data-hw-tools="skills"]')) head.insertBefore(tools('skills', { min: true }), head.firstChild);
     }
+    // Camera rotation bar
+    const co = document.getElementById('tlCamOrbit');
+    if (co && !co.querySelector('[data-hw-tools="camOrbit"]')) {
+      co.insertBefore(tools('camOrbit', { min: false }), co.firstChild);
+    }
     for (const w of WIDGETS) { applyWidget(w.id); if (!w.external) wireDelegatedDrag(w.id); }
     maintainGuide();
     // The sticky '✕ Close' footer is for dialog windows only; our × buttons made HUD widgets look like dialogs.
-    for (const sel of ['#tlStarterGuide', '#tlSkillItemBar', '#hud .tl', '#joinbar', '#tlQuickHealBtn']) {
+    for (const sel of ['#tlStarterGuide', '#tlSkillItemBar', '#hud .tl', '#joinbar', '#tlQuickHealBtn', '#tlCamOrbit']) {
       const host = document.querySelector(sel);
       if (host) host.querySelectorAll('.tlBottomCloseBar').forEach(b => b.remove());
     }
