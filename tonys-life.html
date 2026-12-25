@@ -6730,6 +6730,17 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -27291,6 +27302,545 @@ setInterval(() => {
     setStarlightAura,
     hasStarlightAura: () => starlightAura
   };
+})();
+
+</script>
+<script>
+/* mod29-house-visuals-toggle.js — tony juice 420 — Restore visible 2.5D/3D house & building exteriors + Settings → Visual Effects "Show House & Building Exteriors" toggle */
+(() => {
+  'use strict';
+  const LS = 'tlShowBuildingExteriors';
+  let showExteriors = true;
+  try { const v = localStorage.getItem(LS); if (v === '0') showExteriors = false; } catch (_) {}
+
+  function save() { try { localStorage.setItem(LS, showExteriors ? '1' : '0'); } catch (_) {} }
+
+  // ---------- 2.5D canvas fallback (when 3D WebGL is off) ----------
+  function drawFootprint2D(b) {
+    if (typeof worldToScreen !== 'function' || typeof ctx === 'undefined') return;
+    const A = worldToScreen(b.x, b.y, 0), B = worldToScreen(b.x + b.w, b.y, 0);
+    const C = worldToScreen(b.x + b.w, b.y + b.d, 0), D = worldToScreen(b.x, b.y + b.d, 0);
+    ctx.save();
+    ctx.fillStyle = 'rgba(120, 190, 255, 0.13)';
+    ctx.strokeStyle = 'rgba(150, 210, 255, 0.75)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.lineTo(C[0], C[1]); ctx.lineTo(D[0], D[1]); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.setLineDash([]);
+    // doorway marker on the near (south) edge
+    const dx = b.door ? b.door.x + 0.5 : b.x + b.w / 2;
+    const dp = worldToScreen(dx, b.y + b.d, 0);
+    ctx.fillStyle = 'rgba(255, 214, 120, 0.9)';
+    ctx.fillRect(dp[0] - 7, dp[1] - 4, 14, 7);
+    ctx.strokeStyle = '#3a2414'; ctx.lineWidth = 1; ctx.strokeRect(dp[0] - 7, dp[1] - 4, 14, 7);
+    const label = buildingLabel(b);
+    const cx = (A[0] + C[0]) / 2, cy = (A[1] + C[1]) / 2 - 10;
+    ctx.font = '700 10px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(10, 14, 24, 0.78)';
+    ctx.strokeStyle = 'rgba(215, 180, 91, 0.7)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(cx - tw / 2 - 7, cy - 8, tw + 14, 16, 6); else ctx.rect(cx - tw / 2 - 7, cy - 8, tw + 14, 16);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f6e7b8';
+    ctx.fillText(label, cx, cy + 0.5);
+    ctx.restore();
+  }
+
+  function houseFor(b) {
+    try {
+    if (window.TL_MMO && typeof TL_MMO.initHouses === 'function' && !window.__tlHvHousesInit) { try { TL_MMO.initHouses(); window.__tlHvHousesInit = true; } catch (_) {} }
+    const hs = window.TL_MMO && window.TL_MMO.state && window.TL_MMO.state.houses;
+      if (!hs || !b) return null;
+      for (const h of Object.values(hs)) if (h && h.bldgId === b.id) return h;
+    } catch (_) {}
+    return null;
+  }
+  function buildingLabel(b) {
+    const h = houseFor(b);
+    if (h) {
+      let s = h.name || b.name || 'House';
+      if (h.owner) s += ' · ' + h.owner; else if (h.price) s += ' · ' + h.price + 'g';
+      return s;
+    }
+    return b.name || (typeof BNAME !== 'undefined' && BNAME[b.type]) || b.type || 'Building';
+  }
+
+  function hook2D() {
+    if (typeof window.drawBuilding !== 'function' || window.drawBuilding.__tlHv) return;
+    const orig = window.drawBuilding;
+    const wrapped = function (b, t) {
+      if (!showExteriors) { try { drawFootprint2D(b); return; } catch (e) { if (!window.__tlHv2dErr) window.__tlHv2dErr = String(e); } }
+      return orig.apply(this, arguments);
+    };
+    wrapped.__tlHv = true;
+    window.drawBuilding = wrapped;
+  }
+
+  // ---------- 3D WebGL buildings ----------
+  function geoType(m) { return m && m.geometry && m.geometry.type; }
+  function buildingParts(g) {
+    const kids = g.children;
+    const roof = kids.find(k => geoType(k) === 'ConeGeometry' && k.geometry.parameters && k.geometry.parameters.radialSegments === 4);
+    if (!roof) return null;
+    const boxes = kids.filter(k => geoType(k) === 'BoxGeometry' && !k.userData.__hd && !k.userData.__tlHv);
+    if (!boxes.length) return null;
+    // wall is the largest box
+    let wall = boxes[0];
+    for (const bx of boxes) {
+      const p = bx.geometry.parameters, q = wall.geometry.parameters;
+      if (p.width * p.depth * p.height > q.width * q.depth * q.height) wall = bx;
+    }
+    const door = boxes.find(k => k !== wall) || null;
+    const label = kids.find(k => k.isSprite) || null;
+    const hd = kids.filter(k => k.userData.__hd);
+    return { roof, wall, door, label, hd };
+  }
+
+  function findBuilding(g) {
+    try {
+      if (typeof W === 'undefined' || !W.buildings) return null;
+      let best = null, bd = 0.6;
+      for (const b of W.buildings) {
+        const bw = Math.max(1.8, b.w || 2), bdd = Math.max(1.8, b.d || 2);
+        const d = Math.hypot(b.x + bw / 2 - g.position.x, b.y + bdd / 2 - g.position.z);
+        if (d < bd) { bd = d; best = b; }
+      }
+      return best;
+    } catch (_) { return null; }
+  }
+
+  function makeFootprint(T, g, parts) {
+    const bw = parts.wall.geometry.parameters.width, bd = parts.wall.geometry.parameters.depth;
+    const grp = new T.Group();
+    grp.userData.__tlHv = true;
+    grp.userData.__tlFoot = true;
+    const fill = new T.Mesh(new T.PlaneGeometry(bw, bd), new T.MeshBasicMaterial({ color: 0x6fb8ff, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide }));
+    fill.rotation.x = -Math.PI / 2; fill.position.y = 0.04; fill.userData.__tlHv = true; grp.add(fill);
+    const hw = bw / 2, hd = bd / 2;
+    const pts = [new T.Vector3(-hw, 0.06, -hd), new T.Vector3(hw, 0.06, -hd), new T.Vector3(hw, 0.06, hd), new T.Vector3(-hw, 0.06, hd)];
+    const line = new T.LineLoop(new T.BufferGeometry().setFromPoints(pts), new T.LineDashedMaterial({ color: 0x9fd4ff, dashSize: 0.35, gapSize: 0.2, transparent: true, opacity: 0.9 }));
+    line.computeLineDistances(); line.userData.__tlHv = true; grp.add(line);
+    const doorMark = new T.Mesh(new T.PlaneGeometry(0.7, 0.32), new T.MeshBasicMaterial({ color: 0xffd678, transparent: true, opacity: 0.92, depthWrite: false, side: T.DoubleSide }));
+    doorMark.rotation.x = -Math.PI / 2; doorMark.position.set(0, 0.07, hd - 0.12); doorMark.userData.__tlHv = true; grp.add(doorMark);
+    grp.visible = false;
+    g.add(grp);
+    return grp;
+  }
+
+  function makeBadge(T, g, parts, text) {
+    const c = document.createElement('canvas');
+    c.width = 320; c.height = 56;
+    const x = c.getContext('2d');
+    x.fillStyle = 'rgba(28, 20, 8, 0.86)';
+    x.beginPath(); if (x.roundRect) x.roundRect(6, 8, 308, 40, 12); else x.fillRect(6, 8, 308, 40); x.fill();
+    x.strokeStyle = '#ffd868'; x.lineWidth = 2.5; x.stroke();
+    x.fillStyle = '#ffe9a8'; x.font = 'bold 19px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(String(text).slice(0, 30), 160, 29);
+    const tex = new T.CanvasTexture(c);
+    const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    sp.scale.set(3.4, 0.6, 1);
+    sp.userData.__tlHv = true; sp.userData.__tlBadge = true;
+    sp.position.y = (parts.label ? parts.label.position.y : 3.4) + 0.62;
+    g.add(sp);
+    sp.userData.__tlText = text;
+    return sp;
+  }
+
+  function applyGroup(T, g) {
+    const parts = buildingParts(g);
+    if (!parts) return;
+    let foot = g.children.find(c => c.userData.__tlFoot);
+    if (!foot) foot = makeFootprint(T, g, parts);
+
+    // House / Clan Hall sign badge (name + price or owner)
+    const b = g.userData.__tlBldg || (g.userData.__tlBldg = findBuilding(g));
+    const h = b ? houseFor(b) : null;
+    let badge = g.children.find(c => c.userData.__tlBadge);
+    if (h) {
+      const txt = buildingLabel(b);
+      if (!badge) badge = makeBadge(T, g, parts, txt);
+      else if (badge.userData.__tlText !== txt) { g.remove(badge); badge = makeBadge(T, g, parts, txt); }
+    }
+
+    if (showExteriors) {
+      // mod18's HD pass hides the original wall, roof and door every frame; bring the solid building back.
+      parts.wall.visible = true;
+      parts.roof.visible = true;
+      if (parts.door) parts.door.visible = true;
+      if (parts.label) { parts.label.visible = true; if (parts.label.userData.__tlHvY != null) parts.label.position.y = parts.label.userData.__tlHvY; }
+      foot.visible = false;
+      if (badge) badge.visible = true;
+    } else {
+      parts.wall.visible = false;
+      parts.roof.visible = false;
+      if (parts.door) parts.door.visible = false;
+      for (const k of parts.hd) k.visible = false;
+      foot.visible = true;
+      if (parts.label) {
+        parts.label.visible = true;
+        if (parts.label.userData.__tlHvY == null) parts.label.userData.__tlHvY = parts.label.position.y;
+        parts.label.position.y = 1.15;
+      }
+      if (badge) { badge.visible = true; badge.position.y = 1.75; }
+    }
+    if (showExteriors && badge && parts.label) badge.position.y = parts.label.position.y + 0.62;
+  }
+
+  function applyAll() {
+    const T = window.THREE, scene = window.__tl3dScene;
+    if (!T || !scene) return;
+    const groups = [];
+    scene.traverse(o => { if (o.isGroup && o.children && o.children.length) groups.push(o); });
+    for (const g of groups) { try { applyGroup(T, g); } catch (e) { if (!window.__tlHvErr) window.__tlHvErr = String(e && e.stack || e); } }
+  }
+
+  function loop() {
+    requestAnimationFrame(loop);
+    hook2D();
+    try { applyAll(); } catch (e) { if (!window.__tlHvErr) window.__tlHvErr = String(e); }
+  }
+  requestAnimationFrame(loop);
+
+  // ---------- Settings → Visual Effects toggle ----------
+  function ensureToggle() {
+    const heads = [...document.querySelectorAll('h4')].filter(h => /Visual Effects/i.test(h.textContent || ''));
+    for (const h4 of heads) {
+      const panel = h4.parentElement;
+      if (!panel || panel.querySelector('#tlShowExteriorsRow')) continue;
+      const row = document.createElement('div');
+      row.id = 'tlShowExteriorsRow';
+      row.style.cssText = 'margin:6px 0 10px;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.25);border-radius:8px';
+      row.innerHTML = '<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer"><span>🏠 <b>Show House &amp; Building Exteriors</b></span><input type="checkbox" id="tlShowExteriorsChk" style="width:20px;height:20px;accent-color:#d7b45b"' + (showExteriors ? ' checked' : '') + '></label>' +
+        '<div style="font-size:11px;opacity:.78;margin-top:4px;line-height:1.35">Uncheck to hide building walls &amp; roofs into clean ground footprints so you can see players, loot, and ground tiles around buildings while keeping all doors usable.</div>';
+      // place after the Visual Effects controls (after HUD opacity row if present, else after heading block)
+      const op = panel.querySelector(':scope > .tlHudOpacityRow');
+      if (op) op.insertAdjacentElement('afterend', row); else h4.insertAdjacentElement('afterend', row);
+      row.querySelector('#tlShowExteriorsChk').addEventListener('change', (e) => {
+        showExteriors = !!e.target.checked;
+        save();
+        applyAll();
+      });
+    }
+    document.querySelectorAll('#tlShowExteriorsChk').forEach(c => { if (c.checked !== showExteriors) c.checked = showExteriors; });
+  }
+  setInterval(ensureToggle, 600);
+
+  window.TL_HOUSE_VISUALS = {
+    get showExteriors() { return showExteriors; },
+    setShowExteriors(v) { showExteriors = !!v; save(); applyAll(); ensureToggle(); },
+    applyAll
+  };
+})();
+
+</script>
+<script>
+/* mod30-hud-widgets-manager.js — tony juice 420 — Movable, Minimizable & Closable HUD Widgets + Settings "HUD Layout & Widgets" reopen panel */
+(() => {
+  'use strict';
+  const LS = 'tlHudWidgetsV1';
+  let st = {};
+  try { const s = JSON.parse(localStorage.getItem(LS) || '{}'); if (s && typeof s === 'object') st = s; } catch (_) {}
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(st)); } catch (_) {} };
+  const ws = (id) => (st[id] = st[id] || {});
+
+  const css = document.createElement('style');
+  css.id = 'tlMod30Css';
+  css.textContent = [
+    '.tl-hw-hidden{display:none!important}',
+    '#tlStarterGuide .tlBottomCloseBar,#tlSkillItemBar .tlBottomCloseBar,#hud .tl .tlBottomCloseBar,#joinbar .tlBottomCloseBar,#tlQuickHealBtn .tlBottomCloseBar{display:none!important}',
+    '.tl-hw-grip{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:18px;padding:0 2px;margin:0 2px;border-radius:5px;border:1px solid rgba(215,180,91,.35);background:rgba(12,14,20,.55);color:rgba(255,233,168,.85);font:800 11px Inter,system-ui,sans-serif;line-height:1;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;flex:0 0 auto}',
+    '.tl-hw-grip:active{cursor:grabbing;background:rgba(215,180,91,.25)}',
+    '.tl-hw-btn{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 3px;margin:0 1px;border-radius:5px;border:1px solid rgba(215,180,91,.4);background:rgba(12,14,20,.6);color:#fff;font:800 12px Inter,system-ui,sans-serif;line-height:1;cursor:pointer;flex:0 0 auto;touch-action:manipulation}',
+    '.tl-hw-tools{display:inline-flex;align-items:center;gap:1px;pointer-events:auto}',
+    '#tlQuickHealBtn{position:fixed}',
+    '#tlQuickHealBtn .tl-hw-grip{min-width:13px;height:16px;font-size:10px;opacity:.8}',
+    '#tlQuickHealBtn .tl-hw-btn{min-width:16px;height:16px;font-size:11px;opacity:.85}',
+    '#hud .tl{pointer-events:auto}',
+    '#hud .tl > .tl-hw-bar{display:flex;align-items:center;justify-content:flex-end;gap:2px;align-self:flex-start}',
+    '#hud .tl.tl-hw-min > :not(.tl-hw-bar){display:none!important}',
+    '#hud .tl.tl-hw-min > #joinbar{display:none!important}',
+    '#joinbar.tl-hw-min > *:not(.tl-hw-tools){display:none!important}',
+    '#joinbar .tl-hw-tools{margin-left:2px}',
+    '#tlStarterGuide.tl-hw-min .sg-list{display:none!important}',
+    '#tlStarterGuide .tl-hw-tools{margin-left:auto}',
+    '#tlSkillItemBar.tl-hw-min .sib-viewport,#tlSkillItemBar.tl-hw-min > .tlBottomCloseBar{display:none!important}',
+    '#tlSkillItemBar .sib-head .tl-hw-grip{height:16px}',
+    '.tl-hw-moved{transform:none!important}',
+    '#tlSkillItemBar.tl-hw-moved,#tlQuickHealBtn.tl-hw-moved,#joinbar.tl-hw-moved,#tlStarterGuide.tl-hw-moved{bottom:auto!important;right:auto!important}',
+    '#tlHudWidgetsSection{margin:8px 0 10px;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(201,162,74,.3);border-radius:8px}',
+    '#tlHudWidgetsSection label{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:3px 0;font-size:12.5px;cursor:pointer}',
+    '#tlHudWidgetsSection input[type=checkbox]{width:18px;height:18px;accent-color:#d7b45b}',
+    '#tlHudWidgetsReset{margin-top:6px;padding:6px 10px;border-radius:7px;border:1px solid #d7b45b;background:rgba(215,180,91,.18);color:#ffd868;font-weight:700;font-size:12px;cursor:pointer}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  const vp = () => ({ w: window.innerWidth, h: window.innerHeight });
+  function clampPos(el, L, T) {
+    const r = el.getBoundingClientRect();
+    const v = vp();
+    const w = r.width || 40, h = r.height || 24;
+    return { left: Math.round(Math.min(Math.max(0, L), Math.max(0, v.w - w))), top: Math.round(Math.min(Math.max(0, T), Math.max(0, v.h - h))) };
+  }
+  function place(el, L, T) {
+    const p = clampPos(el, L, T);
+    el.style.setProperty('position', 'fixed', 'important');
+    el.style.setProperty('left', p.left + 'px', 'important');
+    el.style.setProperty('top', p.top + 'px', 'important');
+    el.style.setProperty('right', 'auto', 'important');
+    el.style.setProperty('bottom', 'auto', 'important');
+    el.classList.add('tl-hw-moved');
+    return p;
+  }
+  function clearPlace(el) {
+    for (const k of ['position', 'left', 'top', 'right', 'bottom']) el.style.removeProperty(k);
+    el.classList.remove('tl-hw-moved');
+  }
+
+  const WIDGETS = [
+    { id: 'player', label: 'Player Card', el: () => document.querySelector('#hud .tl'), min: true },
+    { id: 'map', label: 'Pop-out Map', el: () => document.getElementById('tlHudMiniWrap'), external: true },
+    { id: 'heal', label: 'Heal [Q] Button', el: () => document.getElementById('tlQuickHealBtn'), min: false },
+    { id: 'guide', label: 'Starter Guide', el: () => document.getElementById('tlStarterGuide'), min: true },
+    { id: 'pvp', label: 'PvP / PZ Status', el: () => document.getElementById('joinbar'), min: true },
+    { id: 'skills', label: 'Skills & Items Bar', el: () => document.getElementById('tlSkillItemBar'), min: true }
+  ];
+  const byId = (id) => WIDGETS.find(w => w.id === id);
+
+  function popApi() { return window.TL_HUD22 && window.TL_HUD22.popMap; }
+  function isShown(id) {
+    if (id === 'map') { const a = popApi(); return a ? !!a.get().open : true; }
+    return !ws(id).hidden;
+  }
+  function setShown(id, on) {
+    if (id === 'map') { const a = popApi(); if (a) { on ? a.open() : a.close(); } syncSettings(); return; }
+    ws(id).hidden = !on; save();
+    if (id === 'guide' && on) reopenGuide();
+    applyWidget(id);
+    syncSettings();
+  }
+
+  // Starter guide: remember dismissal so Settings can bring it back
+  let guideForced = false;
+  function reopenGuide() {
+    guideForced = true;
+    try {
+      const raw = JSON.parse(localStorage.getItem('tl_worldfx_v5_1') || 'null');
+      if (raw && raw.questDismissed) { raw.questDismissed = false; localStorage.setItem('tl_worldfx_v5_1', JSON.stringify(raw)); }
+    } catch (_) {}
+  }
+
+  function applyWidget(id) {
+    const w = byId(id); if (!w || w.external) return;
+    const el = w.el(); if (!el) return;
+    const s = ws(id);
+    el.classList.toggle('tl-hw-hidden', !!s.hidden);
+    if (w.min) el.classList.toggle('tl-hw-min', !!s.min);
+    if (Number.isFinite(s.left) && Number.isFinite(s.top)) {
+      if (el.getClientRects().length) {
+        const p = clampPos(el, s.left, s.top);
+        if (el.style.getPropertyValue('left') !== p.left + 'px' || el.style.getPropertyValue('top') !== p.top + 'px' || el.style.getPropertyPriority('bottom') !== 'important' || el.style.getPropertyValue('bottom') !== 'auto' || !el.classList.contains('tl-hw-moved')) place(el, s.left, s.top);
+      }
+    }
+    const mb = el.querySelector(':scope > .tl-hw-bar .tl-hw-minbtn, .tl-hw-minbtn[data-hw="' + id + '"]');
+    if (mb) mb.textContent = s.min ? '+' : '–';
+  }
+
+  function mkBtn(cls, txt, title) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = cls; b.textContent = txt; b.title = title; b.setAttribute('aria-label', title);
+    return b;
+  }
+
+  // Drag via grip (delegated from the stable widget element, so re-rendered grips keep working).
+  // Uses mouse/touch events on window so it works for both real pointers and synthetic input.
+  function wireDelegatedDrag(id) {
+    const el = byId(id).el();
+    if (!el || el.__tlHwDrag) return;
+    el.__tlHwDrag = true;
+    el.addEventListener('pointerdown', (e) => {
+      const grip = e.target && e.target.closest ? e.target.closest('.tl-hw-grip') : null;
+      if (!grip || !el.contains(grip)) return;
+      // only grips belonging to this widget (player card contains the pvp grip)
+      const owner = grip.closest('[data-hw-tools]');
+      if (id === 'player' && owner && owner.dataset.hwTools !== 'player') return;
+      if (id === 'pvp' && owner && owner.dataset.hwTools !== 'pvp') return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const r = el.getBoundingClientRect();
+      const d = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, moved: false };
+      const move = (ev) => {
+        if (!d.moved && Math.hypot(ev.clientX - d.sx, ev.clientY - d.sy) < 3) return;
+        d.moved = true;
+        const p = place(el, ev.clientX - d.dx, ev.clientY - d.dy);
+        ws(id).left = p.left; ws(id).top = p.top;
+        if (ev.cancelable) ev.preventDefault();
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move, true);
+        window.removeEventListener('pointerup', up, true);
+        window.removeEventListener('pointercancel', up, true);
+        if (d.moved) save();
+      };
+      window.addEventListener('pointermove', move, true);
+      window.addEventListener('pointerup', up, true);
+      window.addEventListener('pointercancel', up, true);
+      e.preventDefault();
+      e.stopPropagation();
+    });
+  }
+
+  function tools(id, opts) {
+    const box = document.createElement('span');
+    box.className = 'tl-hw-tools';
+    box.dataset.hwTools = id;
+    const grip = mkBtn('tl-hw-grip', '⋮⋮', 'Drag to move');
+    box.appendChild(grip);
+    if (opts.min) {
+      const m = mkBtn('tl-hw-btn tl-hw-minbtn', ws(id).min ? '+' : '–', 'Minimize / restore');
+      m.dataset.hw = id;
+      m.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); ws(id).min = !ws(id).min; save(); applyWidget(id); });
+      box.appendChild(m);
+    }
+    const x = mkBtn('tl-hw-btn tl-hw-close', '×', 'Hide (reopen in Settings → HUD Layout & Widgets)');
+    x.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setShown(id, false); });
+    box.appendChild(x);
+    return box;
+  }
+
+  function ensureControls() {
+    // Player card
+    const tl = document.querySelector('#hud .tl');
+    if (tl && !tl.querySelector(':scope > .tl-hw-bar')) {
+      const bar = document.createElement('div');
+      bar.className = 'tl-hw-bar';
+      bar.appendChild(tools('player', { min: true }));
+      tl.insertBefore(bar, tl.firstChild);
+    }
+    // Heal button
+    const heal = document.getElementById('tlQuickHealBtn');
+    if (heal && !heal.querySelector('.tl-hw-grip')) {
+      const t = tools('heal', { min: false });
+      heal.insertBefore(t.firstChild, heal.firstChild); // grip at start
+      heal.appendChild(t.querySelector('.tl-hw-close'));
+      // prevent grip/close taps from healing
+      heal.addEventListener('click', (e) => { if (e.target.closest('.tl-hw-grip')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+    }
+    // PvP / PZ status (joinbar)
+    const jb = document.getElementById('joinbar');
+    if (jb && !jb.querySelector('[data-hw-tools="pvp"]')) jb.appendChild(tools('pvp', { min: true }));
+    // Starter guide
+    const g = document.getElementById('tlStarterGuide');
+    if (g) {
+      const head = g.querySelector('.sg-h');
+      if (head && !head.querySelector('[data-hw-tools="guide"]')) {
+        const t = tools('guide', { min: true });
+        // use existing collapse as minimize: our min button toggles collapsed via header click
+        const m = t.querySelector('.tl-hw-minbtn');
+        if (m) m.addEventListener('click', () => {}, true);
+        head.appendChild(t);
+      }
+      const dis = g.querySelector('#tlSgDismiss');
+      if (dis && !dis.__tlHw) {
+        dis.__tlHw = true;
+        dis.addEventListener('click', () => { ws('guide').hidden = true; guideForced = false; save(); setTimeout(syncSettings, 50); }, true);
+      }
+    }
+    // Skills & items bar
+    const sb = document.getElementById('tlSkillItemBar');
+    if (sb) {
+      const head = sb.querySelector('.sib-head');
+      if (head && !head.querySelector('[data-hw-tools="skills"]')) head.insertBefore(tools('skills', { min: true }), head.firstChild);
+    }
+    for (const w of WIDGETS) { applyWidget(w.id); if (!w.external) wireDelegatedDrag(w.id); }
+    maintainGuide();
+    // The sticky '✕ Close' footer is for dialog windows only; our × buttons made HUD widgets look like dialogs.
+    for (const sel of ['#tlStarterGuide', '#tlSkillItemBar', '#hud .tl', '#joinbar', '#tlQuickHealBtn']) {
+      const host = document.querySelector(sel);
+      if (host) host.querySelectorAll('.tlBottomCloseBar').forEach(b => b.remove());
+    }
+  }
+
+  function maintainGuide() {
+    const g = document.getElementById('tlStarterGuide');
+    if (!g) return;
+    const s = ws('guide');
+    if (s.hidden) { g.classList.add('tl-hw-hidden'); return; }
+    g.classList.remove('tl-hw-hidden');
+    const running = typeof S !== 'undefined' && S && S.running;
+    if (guideForced && running && !g.classList.contains('show')) {
+      if (!g.querySelector('.sg-h')) {
+        g.innerHTML = '<div class="sg-h" id="tlSgToggle"><span>🧭 Starter Guide</span></div><div class="sg-list"><div>Open Menu → Quests to track your starter steps.</div></div>';
+      }
+      g.classList.add('show');
+      const head = g.querySelector('.sg-h');
+      if (head && !head.querySelector('[data-hw-tools="guide"]')) head.appendChild(tools('guide', { min: true }));
+    }
+    if (s.min) g.classList.add('tl-hw-min'); else g.classList.remove('tl-hw-min');
+    // guide module repositions itself under the player card every render; keep user's spot
+    if (Number.isFinite(s.left) && Number.isFinite(s.top) && g.getClientRects().length) {
+      const p = clampPos(g, s.left, s.top);
+      if (g.style.getPropertyValue('top') !== p.top + 'px' || g.style.getPropertyValue('left') !== p.left + 'px') place(g, s.left, s.top);
+    }
+  }
+
+  // Guide minimize button should collapse list; our class tl-hw-min handles it.
+
+  function resetAll() {
+    const guideWasHidden = !!ws('guide').hidden;
+    st = {}; save();
+    guideForced = false;
+    for (const w of WIDGETS) {
+      if (w.external) continue;
+      const el = w.el(); if (!el) continue;
+      el.classList.remove('tl-hw-hidden', 'tl-hw-min');
+      clearPlace(el);
+    }
+    const a = popApi();
+    if (a) {
+      try { localStorage.setItem('tlPopMapV5', JSON.stringify({ left: null, top: null, size: 'M', open: true })); } catch (_) {}
+      a.open();
+      // position reset needs reload of internal state; emulate by clearing inline pos then relayout if stored null
+      const wrap = document.getElementById('tlHudMiniWrap');
+      if (wrap) { wrap.style.removeProperty('left'); wrap.style.removeProperty('top'); }
+    }
+    if (guideWasHidden) reopenGuide();
+    ensureControls();
+    syncSettings();
+  }
+
+  // Settings section
+  function ensureSettings() {
+    const heads = [...document.querySelectorAll('h3')].filter(h => h.textContent.trim() === 'Settings');
+    for (const h3 of heads) {
+      const panel = h3.parentElement;
+      if (!panel || panel.querySelector('#tlHudWidgetsSection')) continue;
+      const sec = document.createElement('div');
+      sec.id = 'tlHudWidgetsSection';
+      sec.innerHTML = '<b style="color:#ffe9a8">🧩 HUD Layout &amp; Widgets</b>' +
+        '<div style="font-size:11px;opacity:.75;margin:2px 0 4px">Drag any widget by its ⋮⋮ grip. Use – to minimize and × to hide. Turn a widget back on here.</div>' +
+        WIDGETS.map(w => '<label><span>' + w.label + '</span><input type="checkbox" data-hw-toggle="' + w.id + '"' + (isShown(w.id) ? ' checked' : '') + '></label>').join('') +
+        '<button type="button" id="tlHudWidgetsReset">↺ Show All &amp; Reset Positions</button>';
+      const anchor = panel.querySelector('#tlShowExteriorsRow');
+      if (anchor) anchor.insertAdjacentElement('afterend', sec); else h3.insertAdjacentElement('afterend', sec);
+      sec.querySelectorAll('[data-hw-toggle]').forEach(c => c.addEventListener('change', () => setShown(c.dataset.hwToggle, c.checked)));
+      sec.querySelector('#tlHudWidgetsReset').addEventListener('click', (e) => { e.preventDefault(); resetAll(); });
+    }
+    syncSettings();
+  }
+  function syncSettings() {
+    document.querySelectorAll('[data-hw-toggle]').forEach(c => { const on = isShown(c.dataset.hwToggle); if (c.checked !== on) c.checked = on; });
+  }
+
+  setInterval(() => { try { ensureControls(); ensureSettings(); } catch (e) { if (!window.__tlHwErr) window.__tlHwErr = String(e && e.stack || e); } }, 350);
+  // Heal button rewrites its innerHTML when the potion count changes; re-add grip/close immediately
+  const healObs = new MutationObserver(() => { try { ensureControls(); } catch (_) {} });
+  const startObs = () => { const h = document.getElementById('tlQuickHealBtn'); if (h) healObs.observe(h, { childList: true }); else setTimeout(startObs, 500); };
+  startObs();
+  window.addEventListener('resize', () => { for (const w of WIDGETS) applyWidget(w.id); });
+
+  window.TL_HUD_WIDGETS = { state: () => JSON.parse(JSON.stringify(st)), setShown, resetAll, widgets: WIDGETS.map(w => w.id) };
 })();
 
 </script>
