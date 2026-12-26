@@ -10,6 +10,13 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Friday, December 25, 2026 — 11:48 PM EST
+### ✋ Interact on the Actions bar
+- **Interact on both bars:** a new **✋ Interact** button sits on its own row directly under Chop Tree, Mine Ore, Fish, Forage, Auto, and Look on the **✨ Actions** page. The original Interact button on the Skills page stays where it was, so Interact works from both bars.
+- **Same action:** the new button calls the same Interact handler as the Skills-page button, so it uses the nearest object the same way (Totem, Fountain, Fish, Tree, Ore, Herb, doors, loot, and so on). It also copies that button's live label and highlight when something is in range.
+- **Fits cleanly:** the button spans the width of the Actions page under the six action buttons, so every button stays full size and easy to tap on desktop (1280×800) and iPhone (390×844 portrait and 844×390 landscape). No labels are clipped.
+- Checked in headless Chrome: no script errors; tapping Interact on the Actions bar and on the Skills bar both triggered the nearby interaction; Look still turns on and off with no network requests.
+
 ## Friday, December 25, 2026 — 11:26 PM EST
 ### Actions tab & 👁️ Look highlight
 - **Gather tab renamed to Actions:** the skill-bar tab that held Chop Tree, Mine Ore, Fish, Forage, and Auto is now **✨ Actions**. The same name is used in Customize Skill Bar and in the HUD widget list (Skills / Items / Actions Bar). Chop, Mine, Fish, Forage, Auto, and the nearby-resource pill work the same as before.

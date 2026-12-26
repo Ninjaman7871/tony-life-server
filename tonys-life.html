@@ -6846,6 +6846,8 @@ setInterval(() => {
 
 
 
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -38028,6 +38030,13 @@ setInterval(() => {
     s.textContent = [
       '#tlSkillItemBar #tlSibGather.gather-page.sib-page{grid-template-columns:repeat(6,1fr)!important}',
       '#tlSkillItemBar #tl48LookBtn{order:99}',
+      '#tlSkillItemBar #tl48InteractBtn{order:100;grid-column:1/-1;flex-direction:row;gap:6px;min-height:30px!important;border-color:rgba(122,192,224,.6)!important}',
+      '#tlSkillItemBar #tl48InteractBtn .sib-ic{font-size:15px}',
+      '#tlSkillItemBar #tl48InteractBtn .sib-nm{margin-top:0;font-size:11px}',
+      '#tlSkillItemBar #tl48InteractBtn.ready{border-color:rgba(255,233,168,.95)!important;box-shadow:0 0 8px rgba(255,216,120,.45)}',
+      '#tlSkillItemBar #tl48InteractBtn.ready .sib-nm{color:#fff2b8}',
+      '@media (max-width:640px){#tlSkillItemBar #tl48InteractBtn{min-height:30px!important}#tlSkillItemBar #tl48InteractBtn .sib-nm{font-size:10.5px!important}}',
+      '@media (max-height:480px) and (orientation:landscape){#tlSkillItemBar #tl48InteractBtn{min-height:26px!important}}',
       '#tl48LookBtn .sib-ic{filter:drop-shadow(0 0 3px rgba(140,210,255,.6))}',
       '#tl48LookBtn.on{border-color:#7fd4ff!important;box-shadow:0 0 10px rgba(90,200,255,.75),0 0 0 1px rgba(127,212,255,.8) inset!important;background:linear-gradient(180deg,rgba(22,62,92,.96),rgba(10,30,48,.97))!important}',
       '#tl48LookBtn.on .sib-nm{color:#c8f0ff!important}',
@@ -38066,6 +38075,35 @@ setInterval(() => {
     }
     if (b.parentNode !== page) page.appendChild(b);
     b.classList.toggle('on', L.on);
+    ensureInteract(page);
+  }
+
+  // Interact on the Actions page: calls the exact same handler as the Skills-page Interact button (mod37).
+  function ensureInteract(page) {
+    let ib = document.getElementById('tl48InteractBtn');
+    if (!ib) {
+      ib = document.createElement('button');
+      ib.type = 'button';
+      ib.className = 'sib-btn tl37-interact tl48-interact';
+      ib.id = 'tl48InteractBtn';
+      ib.title = 'Interact with the nearest object (Totem, Fountain, Fish, Tree, Ore, Herb…)';
+      ib.setAttribute('aria-label', 'Interact');
+      ib.innerHTML = '<span class="sib-ic">✋</span><span class="sib-nm">Interact</span>';
+      ib.addEventListener('click', (e) => {
+        e.stopPropagation();
+        try { if (window.TL_UI37 && typeof TL_UI37.doInteract === 'function') TL_UI37.doInteract(); } catch (err) { window.__tl48Err = String(err); }
+      });
+    }
+    if (ib.parentNode !== page) page.appendChild(ib);
+    // Mirror the original button's live label and ready highlight.
+    const orig = document.getElementById('tlSibInteractBtn');
+    if (orig) {
+      const oic = orig.querySelector('.sib-ic'), onm = orig.querySelector('.sib-nm');
+      const ic = ib.querySelector('.sib-ic'), nm = ib.querySelector('.sib-nm');
+      if (oic && ic && ic.textContent !== oic.textContent) ic.textContent = oic.textContent;
+      if (onm && nm) { const t = onm.textContent === 'Interact' ? 'Interact' : onm.textContent; if (nm.textContent !== t) nm.textContent = t; }
+      ib.classList.toggle('ready', orig.classList.contains('ready'));
+    }
   }
 
   // ---------------- Scan nearby interactive objects ----------------

@@ -61,6 +61,7 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 - **Woodcutting, Mining, Fishing, and Foraging/Harvesting**, with hunting.
 - **Easy Actions tab** (formerly Gather) for one-tap gathering, a nearby-resource indicator, forgiving taps, and Auto-Gather.
 - **👁️ Look** button on the Actions page: highlights up to 14 interactive objects within 12 tiles with a ring and a name tag (for example "Oak Tree · Chop"). It runs only on your device, fades after 7 seconds or when tapped again, and sends nothing to the server.
+- **✋ Interact on the Actions page:** a full-width Interact button under the Actions buttons does the same thing as the Interact button on the Skills page, so Interact works from both bars.
 - **400+ items** (402 in the current game), all audited with names, descriptions, values, rarity, and sources.
 - **Item Inspector** and searchable in-game **Item Encyclopedia / Cyclopedia** showing where items drop and what they craft into.
 - Multi-use quantity slider for consumables.
