@@ -1207,10 +1207,23 @@ wss.on("connection", (ws, req) => {
 
     if (m.k === "hello") {
       const wanted = text(m.name, 24) || ("Wanderer" + Math.floor(100 + Math.random() * 900));
-      for (const existing of room) {
-        if (existing !== ws && existing.playerName && existing.playerName.toLowerCase() === wanted.toLowerCase()) {
-          try { existing.close(1000, "Reconnected from another session."); } catch (_) {}
+      // tony juice 420 — multiplayer presence fix: identify each connection separately.
+      // The same character name on two different devices (e.g. one account opened on two phones)
+      // must stay online together and see each other. Only a reconnect from the SAME device
+      // replaces the older connection. Older clients that send no device id keep the old
+      // same-name replacement so a stale ghost of that client is still cleaned up.
+      const did = text(m.did, 64).replace(/[^A-Za-z0-9_-]/g, "");
+      ws.did = did || null;
+      if (!ws.pid) ws.pid = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      for (const existing of Array.from(room)) {
+        if (existing === ws || !existing.playerName) continue;
+        const sameDevice = !!(did && existing.did && existing.did === did);
+        const legacySameName = !did && !existing.did && existing.playerName.toLowerCase() === wanted.toLowerCase();
+        if (sameDevice || legacySameName) {
+          existing.replaced = true;
           room.delete(existing);
+          broadcast(room, existing, { k: "bye", name: existing.playerName, pid: existing.pid || null, did: existing.did || null });
+          try { existing.close(1000, "Reconnected from another session."); } catch (_) {}
         }
       }
       ws.playerName = wanted;
@@ -1223,11 +1236,12 @@ wss.on("connection", (ws, req) => {
       };
       room.add(ws);
 
-      sendJson(ws, { k: "realm", host: "server", room: roomCode, players: room.size, v: 5 });
-      broadcast(room, ws, { k: "hello", name: wanted, ...ws.pos });
+      sendJson(ws, { k: "realm", host: "server", room: roomCode, players: room.size, v: 5, pid: ws.pid, did: ws.did });
+      broadcast(room, ws, { k: "hello", name: wanted, pid: ws.pid, did: ws.did, ...ws.pos });
       for (const other of room) {
-        if (other !== ws && other.playerName && other.pos) sendJson(ws, { k: "pos", name: other.playerName, ...other.pos });
+        if (other !== ws && other.playerName && other.pos) sendJson(ws, { k: "pos", name: other.playerName, pid: other.pid || null, did: other.did || null, ...other.pos });
       }
+      broadcastAll(room, { k: "online_count", players: room.size });
       pruneBags(bags);
       for (const b of bags.values()) sendJson(ws, { k: "bag", bag: b });
       sendJson(ws, { k: "world_sync", world });
@@ -1245,7 +1259,7 @@ wss.on("connection", (ws, req) => {
         skull: text(m.skull, 12) || "none",
         frags: Math.max(0, Math.min(999, Number(m.frags) || 0))
       };
-      return broadcast(room, ws, { k: "pos", name: ws.playerName, ...ws.pos });
+      return broadcast(room, ws, { k: "pos", name: ws.playerName, pid: ws.pid || null, did: ws.did || null, ...ws.pos });
     }
 
     if (m.k === "chat") {
@@ -1497,7 +1511,8 @@ wss.on("connection", (ws, req) => {
     if (m.k === "bye") {
       if (ws.playerName && world.chessTables) { const low = ws.playerName.toLowerCase(); for (const [tk, tbl] of Object.entries(world.chessTables)) { if (tbl && ((tbl.white && tbl.white.toLowerCase() === low) || (tbl.black && tbl.black.toLowerCase() === low))) { const opp = tbl.white && tbl.white.toLowerCase() === low ? tbl.black : tbl.white; delete world.chessTables[tk]; for (const c of room) sendJson(c, { k: "chess", op: "chess_leave", tableKey: tk, pubId: tbl.pubId, tableId: tbl.tableId, by: ws.playerName, wasPlaying: tbl.status === "playing", opponent: opp || null }); } } }
       room.delete(ws);
-      broadcast(room, ws, { k: "bye", name: ws.playerName });
+      broadcast(room, ws, { k: "bye", name: ws.playerName, pid: ws.pid || null, did: ws.did || null });
+      broadcastAll(room, { k: "online_count", players: room.size });
       ws.playerName = null;
       return;
     }
@@ -1542,7 +1557,10 @@ wss.on("connection", (ws, req) => {
   ws.on("close", () => {
     if (ws.playerName && world.chessTables) { const low = ws.playerName.toLowerCase(); for (const [tk, tbl] of Object.entries(world.chessTables)) { if (tbl && ((tbl.white && tbl.white.toLowerCase() === low) || (tbl.black && tbl.black.toLowerCase() === low))) { const opp = tbl.white && tbl.white.toLowerCase() === low ? tbl.black : tbl.white; delete world.chessTables[tk]; for (const c of room) sendJson(c, { k: "chess", op: "chess_leave", tableKey: tk, pubId: tbl.pubId, tableId: tbl.tableId, by: ws.playerName, wasPlaying: tbl.status === "playing", opponent: opp || null }); } } }
     room.delete(ws);
-    if (ws.playerName) broadcast(room, ws, { k: "bye", name: ws.playerName });
+    if (ws.playerName && !ws.replaced) {
+      broadcast(room, ws, { k: "bye", name: ws.playerName, pid: ws.pid || null, did: ws.did || null });
+      broadcastAll(room, { k: "online_count", players: room.size });
+    }
     if (room.size === 0) rooms.delete(roomCode);
   });
 });

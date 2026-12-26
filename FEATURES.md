@@ -123,6 +123,8 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 
 ## 9. Accounts, Multiplayer & Security
 - **Single Player** (make a character and enter the realm) and **Join Realm** multiplayer on one shared server. Players join by web address, with no realm code.
+- **See other online players:** everyone who uses **Join Realm** shares one realm. Other players appear as characters with name tags and as blue dots on the minimap, and their movement updates in real time. The same character name can be online on two different devices (for example two phones) and both players see each other; only a reconnect from the same device replaces its older connection.
+- **Online status pill:** on phones, a small pill under the player card shows **Online · N online**, **Connecting…**, or **Solo · not online**. Desktop shows the same status and player count in the player card.
 - **PostgreSQL accounts** with email and password, forgot/reset password, and cloud character saves on interactions and every hour.
 - **Cross-device Sign In & Create Account:** sign in with either your email or your username (capitalization does not matter); stray spaces and invisible characters from phone keyboards are removed; Return / Go submits the form; Show / Hide password button; auto-capitalization and auto-correct are off on account fields; the account window stays usable above the iPhone keyboard and in landscape; slow server wake-ups are retried with a status message; Private Browsing with blocked storage still works for the visit.
 - **2-layer anti-cheat:** client-side save checksums and runtime watchdog, plus server-side strike and speed-hack detection.

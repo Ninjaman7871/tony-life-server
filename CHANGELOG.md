@@ -10,6 +10,14 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Saturday, December 26, 2026 — 2:04 AM EST
+### 🌐 Online Players Can See Each Other (Same Character on Two Devices)
+- **Fixed:** when the same character name was online on two devices (for example one account opened on two phones), the realm server treated the second login as a reconnect and disconnected the first. The disconnected phone reconnected automatically and disconnected the other one, so the two phones kept kicking each other off and neither ever saw the other player. Both phones still said "Online", which made it look like online play was broken.
+- **Server:** each connection now has its own player id, and each browser sends a stable device id. A reconnect from the **same** device still replaces its older connection (no ghosts), but the same character name on a **different** device now stays online beside it. Position, join, and leave messages carry the player id, so two players with the same name are tracked separately.
+- **Client:** other players are matched by player id instead of by name, so a player with the same name as you is no longer ignored. The 3D view also keeps a separate model for each online player, and if another player is standing on the exact same tile as you, they are drawn slightly to the side so both characters and name tags are visible.
+- **Online status:** phones start with the compact player card, which hid the old online/solo line. A small status pill now shows under the player card on phones: **Online · N online**, **Connecting…**, or **Solo · not online** (Single Player). On desktop the existing status line shows the same accurate count, which now updates when players join or leave.
+- Note: **Single Player** never connects to the realm. To see other players, both devices must use **Join Realm**.
+
 ## Saturday, December 26, 2026 — 1:25 AM EST
 ### ⚖️ Town Market Board, 🌀 Unlockable Town Waystones, ⭐ Supporter Perks & Launch Polish
 - **⚖️ Town Market Board (Player Trading):**

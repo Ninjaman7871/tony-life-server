@@ -6860,6 +6860,8 @@ setInterval(() => {
 
 
 
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -13361,16 +13363,20 @@ setInterval(() => {
     if (typeof S !== 'undefined' && Array.isArray(S.others)) {
       for (const o of S.others) {
         if (!o || !o.name || Math.abs(o.x - px) > R || Math.abs(o.y - py) > R) continue;
-        seenO.add(o.name);
-        let mesh = state3d.otherPool.get(o.name);
+        const oKey = o.pid || o.name;
+        seenO.add(oKey);
+        let mesh = state3d.otherPool.get(oKey);
         if (!mesh) {
           mesh = makeHeroMesh(THREE, { armorColor: 0x2f855a, cloakColor: 0x2b6cb0 });
           const sp = makeTextSprite(THREE, o.name);
           sp.position.y = 1.8; mesh.add(sp);
           state3d.overworldGroup.add(mesh);
-          state3d.otherPool.set(o.name, mesh);
+          state3d.otherPool.set(oKey, mesh);
         }
-        mesh.position.set(o.x, 0, o.y);
+        // Same tile as you (both just spawned): step the other player slightly aside so both are visible.
+        let ox = o.x, oy = o.y;
+        try { if (Math.hypot(o.x - P.x, o.y - P.y) < 0.45) { ox = o.x + 0.75; oy = o.y + 0.15; } } catch (_) {}
+        mesh.position.set(ox, 0, oy);
       }
     }
     for (const [id, g] of state3d.otherPool) {
@@ -40041,6 +40047,158 @@ setInterval(() => {
     getSupporterPrefs: () => Object.assign({}, suppPrefs),
     setSupporterPrefs: (p) => { if (p && typeof p === 'object') { if ('badge' in p) suppPrefs.badge = !!p.badge; if ('aura' in p) suppPrefs.aura = !!p.aura; saveSuppPrefs(); } }
   };
+})();
+
+</script>
+<script>
+/* tony juice 420 — Module 51: Online presence fix (same character on two devices can see each other) + always-visible online status */
+(() => {
+  'use strict';
+
+  // ---- Per-device id (stable for this browser, different on each phone) ----
+  const DID_KEY = 'tl_device_id_v51';
+  function makeId() {
+    return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+  }
+  let DID = null;
+  try { DID = localStorage.getItem(DID_KEY); } catch (_) {}
+  if (!DID || !/^[A-Za-z0-9_-]{4,64}$/.test(DID)) {
+    DID = makeId();
+    try { localStorage.setItem(DID_KEY, DID); } catch (_) {}
+  }
+  window.TL_DEVICE_ID = DID;
+
+  if (typeof Net === 'undefined' || !Net.prototype) return;
+
+  function isSelf(net, m) {
+    if (m.pid && net.pid) return m.pid === net.pid;
+    if (m.did) return m.did === DID;
+    try { return m.name === P.name; } catch (_) { return false; }
+  }
+  function sameOther(o, m) {
+    if (m.pid) return o.pid === m.pid;
+    if (o.pid) return false;
+    return o.name === m.name;
+  }
+
+  // Attach the device id to hello / pos packets.
+  const prevSend = Net.prototype.send;
+  Net.prototype.send = function (msg) {
+    try {
+      if (msg && (msg.k === 'hello' || msg.k === 'pos') && !msg.did) msg = Object.assign({}, msg, { did: DID });
+    } catch (_) {}
+    return prevSend.call(this, msg);
+  };
+
+  const prevRecv = Net.prototype.recv;
+  Net.prototype.recv = function (m) {
+    if (!m || !m.k) return prevRecv.call(this, m);
+    if (m.k === 'realm') {
+      if (m.pid) this.pid = m.pid;
+      const r = prevRecv.call(this, m);
+      if (m.players) this.realmCount = m.players;
+      refreshPill();
+      return r;
+    }
+    if (m.k === 'online_count') {
+      this.realmCount = Math.max(0, Number(m.players) || 0);
+      refreshPill();
+      return;
+    }
+    if ((m.k === 'hello' || m.k === 'pos') && (m.pid || m.did)) {
+      if (isSelf(this, m)) return;
+      if (!Array.isArray(S.others)) S.others = [];
+      let o = S.others.find(x => x && sameOther(x, m));
+      // Drop a legacy entry (no pid) with the same name once the identified one arrives.
+      if (!o && m.pid) {
+        const legacy = S.others.find(x => x && !x.pid && x.name === m.name);
+        if (legacy) o = legacy;
+      }
+      if (!o) {
+        o = { name: m.name, x: m.x, y: m.y, level: m.level || 1, kind: m.kind || 'adventurer', t: 0, last: 0 };
+        S.others.push(o);
+        try { chatLine('System', m.name + ' joined the realm.'); } catch (_) {}
+      }
+      o.pid = m.pid || o.pid || null;
+      o.did = m.did || o.did || null;
+      o.name = m.name || o.name;
+      o.x = m.x; o.y = m.y; o.level = m.level || o.level;
+      if (m.skull) { o.skull = m.skull; o.frags = m.frags || 0; }
+      o.last = performance.now();
+      if (m.k === 'hello') {
+        try { this.send({ k: 'pos', name: P.name, x: P.x, y: P.y, level: P.level, kind: 'adventurer' }); } catch (_) {}
+      }
+      refreshPill();
+      return;
+    }
+    if (m.k === 'bye' && (m.pid || m.did)) {
+      if (Array.isArray(S.others)) {
+        const before = S.others.length;
+        S.others = S.others.filter(x => {
+          if (!x) return false;
+          if (m.pid && x.pid) return x.pid !== m.pid;
+          if (m.did && x.did) return x.did !== m.did;
+          return x.name !== m.name;
+        });
+        if (S.others.length !== before) { try { chatLine('System', m.name + ' left the realm.'); } catch (_) {} }
+      }
+      refreshPill();
+      return;
+    }
+    const r = prevRecv.call(this, m);
+    if (m.k === 'hello' || m.k === 'pos' || m.k === 'bye') refreshPill();
+    return r;
+  };
+
+  // ---- Always-visible online status pill (phones hide the old join bar in compact HUD) ----
+  const css = document.createElement('style');
+  css.id = 'tl51OnlineCss';
+  css.textContent = [
+    '#tlOnlinePill{position:fixed;z-index:60;left:8px;top:calc(env(safe-area-inset-top, 0px) + 118px);display:none;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font:700 11px/1.2 Inter,system-ui,sans-serif;color:#f4e7c3;background:rgba(12,14,20,.78);border:1px solid rgba(255,233,168,.35);pointer-events:none;text-shadow:0 1px 2px #000;white-space:nowrap}',
+    '#tlOnlinePill.on{display:flex}',
+    '#tlOnlinePill i{width:8px;height:8px;border-radius:50%;background:#6fcf6f;box-shadow:0 0 6px #6fcf6f;display:inline-block}',
+    '#tlOnlinePill.wait i{background:#e0b84a;box-shadow:0 0 6px #e0b84a}',
+    '#tlOnlinePill.off i{background:#d9534f;box-shadow:none}',
+    '#tlOnlinePill.solo i{background:#9aa3b2;box-shadow:none}',
+    '@media (max-width:760px){#tlOnlinePill{top:calc(env(safe-area-inset-top, 0px) + 104px);font-size:11px}}'
+  ].join('\n');
+  document.head.appendChild(css);
+  const pill = document.createElement('div');
+  pill.id = 'tlOnlinePill';
+  pill.setAttribute('aria-live', 'polite');
+  pill.innerHTML = '<i></i><span id="tlOnlinePillTxt">Solo</span>';
+  document.body.appendChild(pill);
+
+  function refreshPill() {
+    try {
+      const running = typeof S !== 'undefined' && S && S.running;
+      const jb = document.getElementById('joinbar');
+      const jbShown = !!(jb && jb.classList.contains('on') && getComputedStyle(jb).display !== 'none' && jb.getBoundingClientRect().height > 0);
+      pill.classList.toggle('on', !!running && !jbShown);
+      if (!running) return;
+      const net = S.net;
+      const txt = pill.querySelector('#tlOnlinePillTxt');
+      pill.classList.remove('wait', 'off', 'solo');
+      if (!net || net.mode === 'single') {
+        pill.classList.add('solo');
+        txt.textContent = 'Solo · not online';
+        return;
+      }
+      const open = net.ws && net.ws.readyState === 1 && net.ready;
+      if (!open) {
+        pill.classList.add(net.status === 'fail' ? 'off' : 'wait');
+        txt.textContent = net.status === 'fail' ? 'Offline · retrying' : 'Connecting…';
+        return;
+      }
+      const seen = 1 + ((S.others && S.others.length) || 0);
+      const n = Math.max(seen, Number(net.realmCount) || 0);
+      txt.textContent = 'Online · ' + n + ' online';
+      const nt = document.getElementById('nettxt');
+      if (nt && /^Online/.test(nt.textContent || '')) nt.textContent = 'Online · ' + n + ' online';
+    } catch (_) {}
+  }
+  setInterval(refreshPill, 700);
+  window.TL_ONLINE_PILL = { refresh: refreshPill, deviceId: DID };
 })();
 
 </script>
