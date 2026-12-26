@@ -6818,6 +6818,12 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -21323,6 +21329,11 @@ setInterval(() => {
   // Smooth pulsing overlay canvas right on top of #tlHudMini
   let miniOverlay = null;
   function updateMiniRaidOverlay() {
+    if (window.__tlStableMinimap) {
+      const ov = document.getElementById('tlHudMiniRaid');
+      if (ov && ov.style.display !== 'none') ov.style.display = 'none';
+      return;
+    }
     const wrap = document.getElementById('tlHudMiniWrap');
     if (!wrap || wrap.style.display === 'none') return;
     if (!miniOverlay) {
@@ -22086,7 +22097,8 @@ setInterval(() => {
     const wrap = ensurePopDom();
     if (!wrap) return;
     const px = popMapPx();
-    wrap.style.setProperty('--tl-popmap-size', px + 'px');
+    // mod37 owns the minimap size (including drag-resize). Do not overwrite it every frame.
+    if (!window.__tlMod37) wrap.style.setProperty('--tl-popmap-size', px + 'px');
     const sb = wrap.querySelector('#tlPopMapSize');
     if (sb && sb.textContent !== pop.size) { sb.textContent = pop.size; sb.title = 'Map size: ' + ({ S: 'Small', M: 'Medium', L: 'Large' })[pop.size] + ' — tap to change'; }
     wrap.classList.toggle('tl-popmap-closed', !pop.open);
@@ -22169,6 +22181,7 @@ setInterval(() => {
   // Redraw the live minimap at the pop-out's chosen size (base drawer uses a fixed 116px)
   const POP_COLS = { 0: '#12283c', 1: '#1d4a5e', 2: '#3c5c38', 3: '#264a2c', 4: '#5f5e5a', 5: '#aec3cf', 6: '#b0985e', 7: '#22442a', 8: '#6e6230', 9: '#22212a', 10: '#2b3252', 11: '#7a6a44', 12: '#6a5c40', 13: '#34442e', 14: '#6e2e1e', 15: '#5d4785', 16: '#1e1628', 17: '#c4b582', 18: '#a69244', 19: '#59564f' };
   function redrawPopMap() {
+    if (window.__tlStableMinimap) return; // mod45 is the single minimap renderer
     const wrap = popWrap();
     const c = document.getElementById('tlHudMini');
     if (!wrap || !c || !wrap.classList.contains('tl-popmap')) return;
@@ -30905,6 +30918,7 @@ setInterval(() => {
     drawMarkersOn(c);
   }
   function wireHudMini() {
+    if (window.__tlStableMinimap) return; // mod45 draws custom markers on the HUD minimap
     const c = document.getElementById('tlHudMini');
     if (!c) return;
     const size = c.clientWidth || 116;
@@ -33190,6 +33204,7 @@ setInterval(() => {
     if (c.width !== bw || c.height !== bh) { c.width = bw; c.height = bh; }
   }
   function drawMini() {
+    if (window.__tlStableMinimap) return; // mod45 is the single minimap renderer
     const wrap = document.getElementById('tlHudMiniWrap');
     const c = document.getElementById('tlHudMini');
     if (!wrap || !c || !wrap.classList.contains('tl-popmap')) return;
@@ -36789,6 +36804,488 @@ setInterval(() => {
     setFor(kind, key, cfg) { load(); return setCfg(kind, key, Object.assign({}, cfgFor(kind, key), cfg)); },
     open() { try { if (window.TL_COSMETICS) window.TL_COSMETICS.open(); } catch (_) {} boot(); showPanel(true); },
     showPanel
+  };
+})();
+
+</script>
+<script>
+/* tony juice 420 — Module 45: Stable interactive minimap (single renderer) */
+(function () {
+  'use strict';
+  if (window.__tlStableMinimap) return;
+  window.__tlStableMinimap = true;
+
+  const COLS = { 0: '#12283c', 1: '#1d4a5e', 2: '#3c5c38', 3: '#264a2c', 4: '#5f5e5a', 5: '#aec3cf', 6: '#b0985e', 7: '#22442a', 8: '#6e6230', 9: '#22212a', 10: '#2b3252', 11: '#7a6a44', 12: '#6a5c40', 13: '#34442e', 14: '#6e2e1e', 15: '#5d4785', 16: '#1e1628', 17: '#c4b582', 18: '#a69244', 19: '#59564f' };
+  const ZOOMS = [1, 1.5, 2, 3, 4, 6];
+  const BIOME_NAMES = { 0: 'Deep Water', 1: 'Water', 2: 'Plains', 3: 'Forest', 4: 'Mountains', 5: 'Snow', 6: 'Desert', 7: 'Jungle', 8: 'Farmland', 9: 'Bog', 10: 'Badlands', 11: 'Ruins', 12: 'Road', 13: 'Savanna', 14: 'Highlands', 15: 'Crystal', 16: 'Shadowlands', 17: 'Beach', 18: 'Savanna', 19: 'Stone' };
+
+  const stats = { draws: 0, skipped: 0, resizes: 0, idleDraws: 0, reasons: [] };
+  let terrain = null, terrainRef = null, terrainSettle = '';
+  let zoomIdx = 0;
+  let panX = null, panY = null; // null = follow player
+  let hover = null;
+  let lastSig = '';
+  let lastFace = -Math.PI / 2;
+  let prevPX = null, prevPY = null;
+  let markerSig = '';
+  let markerAt = 0;
+  let pulseAt = 0;
+  let wired = null;
+  let drag = null;
+  let controls = null;
+  let readout = null;
+
+  const css = document.createElement('style');
+  css.id = 'tlMod45MiniCss';
+  css.textContent = [
+    '/* tony juice 420 — stable minimap fills its window with no side gaps */',
+    '#tlHudMiniWrap.tl-popmap #tlPopMapBody{padding:0!important;width:100%!important;box-sizing:border-box!important;line-height:0}',
+    '#tlHudMiniWrap.tl-popmap #tlPopMapBody > canvas#tlHudMini{width:100%!important;height:var(--tl-popmap-size,176px)!important;max-width:none!important;display:block;cursor:grab;touch-action:none}',
+    '#tlHudMiniWrap.tl-popmap #tlPopMapBody > canvas#tlHudMini.tl45-panning{cursor:grabbing}',
+    '#tlHudMiniRaid{display:none!important}',
+    '#tl45MiniTools{position:absolute;right:4px;top:4px;z-index:5;display:flex;flex-direction:column;gap:3px;pointer-events:auto}',
+    '#tl45MiniTools button{width:22px;height:22px;padding:0;border-radius:6px;border:1px solid rgba(255,233,168,.55);background:rgba(10,14,22,.72);color:#ffe9a8;font:800 13px Inter,system-ui,sans-serif;line-height:1;cursor:pointer;touch-action:manipulation}',
+    '#tl45MiniTools button.tl45-away{border-color:#68e0ff;color:#68e0ff;box-shadow:0 0 0 1px rgba(104,224,255,.45)}',
+    '#tl45Readout{position:absolute;left:4px;bottom:3px;z-index:5;max-width:calc(100% - 34px);padding:1px 6px;border-radius:6px;background:rgba(8,10,16,.62);color:#f3ead2;font:700 10px Inter,system-ui,sans-serif;line-height:1.35;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '@media (max-width:760px){#tl45MiniTools button{width:20px;height:20px;font-size:12px}#tl45Readout{font-size:9px}}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  function running() {
+    return typeof S !== 'undefined' && S && S.running && typeof W !== 'undefined' && W && W.biome && typeof P !== 'undefined' && P;
+  }
+  function wrapEl() { return document.getElementById('tlHudMiniWrap'); }
+  function canvasEl() { return document.getElementById('tlHudMini'); }
+
+  function bakeTerrain() {
+    if (terrain && terrainRef === W.biome && terrain.width === W.w && terrain.height === W.h && terrainSettle === settleKey()) return terrain;
+    const off = document.createElement('canvas');
+    off.width = W.w; off.height = W.h;
+    const og = off.getContext('2d');
+    const img = og.createImageData(W.w, W.h);
+    const d = img.data;
+    const rgb = {};
+    for (const [k, hex] of Object.entries(COLS)) {
+      const n = parseInt(hex.slice(1), 16);
+      rgb[k] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    const def = [51, 51, 51];
+    for (let i = 0; i < W.w * W.h; i++) {
+      const c = rgb[W.biome[i]] || def;
+      const o = i << 2;
+      d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+    }
+    og.putImageData(img, 0, 0);
+    for (const s of W.settlements || []) {
+      const rad = s.type === 'town' ? 7 : 4;
+      og.fillStyle = s.type === 'town' ? 'rgba(215,180,91,.28)' : 'rgba(232,226,211,.22)';
+      og.beginPath(); og.arc(s.x + 0.5, s.y + 0.5, rad, 0, Math.PI * 2); og.fill();
+    }
+    terrain = off;
+    terrainRef = W.biome;
+    terrainSettle = settleKey();
+    return off;
+  }
+  function settleKey() {
+    return (W.settlements || []).map(s => s.id + ':' + s.x + ':' + s.y).join('|');
+  }
+
+  function fitCanvas(c, cw, ch, dpr) {
+    const bw = Math.max(1, Math.round(cw * dpr));
+    const bh = Math.max(1, Math.round(ch * dpr));
+    if (c.width !== bw || c.height !== bh) {
+      c.width = bw;
+      c.height = bh;
+      stats.resizes++;
+      return true;
+    }
+    return false;
+  }
+
+  function viewOf(cw, ch) {
+    const zoom = ZOOMS[zoomIdx];
+    const scale = Math.max(cw / W.w, ch / W.h) * zoom;
+    const vw = cw / scale, vh = ch / scale;
+    let cx = panX == null ? P.x : panX;
+    let cy = panY == null ? P.y : panY;
+    if (vw < W.w) cx = Math.min(W.w - vw / 2, Math.max(vw / 2, cx));
+    else cx = W.w / 2;
+    if (vh < W.h) cy = Math.min(W.h - vh / 2, Math.max(vh / 2, cy));
+    else cy = W.h / 2;
+    return { zoom, scale, cx, cy, vw, vh };
+  }
+  function worldToScreen(v, cw, ch, x, y) {
+    return [cw / 2 + (x - v.cx) * v.scale, ch / 2 + (y - v.cy) * v.scale];
+  }
+  function screenToWorld(v, cw, ch, sx, sy) {
+    return [v.cx + (sx - cw / 2) / v.scale, v.cy + (sy - ch / 2) / v.scale];
+  }
+
+  function facing() {
+    if (prevPX == null) { prevPX = P.x; prevPY = P.y; return lastFace; }
+    const dx = P.x - prevPX, dy = P.y - prevPY;
+    if (Math.hypot(dx, dy) > 0.02) lastFace = Math.atan2(dy, dx);
+    prevPX = P.x; prevPY = P.y;
+    return lastFace;
+  }
+
+  function collectDynamic() {
+    const bits = [];
+    try {
+      if (window.TL_SOCIAL && TL_SOCIAL.collectMapMarkers) {
+        const { markers, bags } = TL_SOCIAL.collectMapMarkers();
+        for (const m of markers || []) bits.push('m' + m.kind + ':' + Math.round(m.x) + ':' + Math.round(m.y));
+        for (const b of bags || []) bits.push('b' + (b.mine ? 1 : 0) + ':' + Math.round(b.x) + ':' + Math.round(b.y));
+      }
+    } catch (_) {}
+    try {
+      if (window.TL_MMO35 && TL_MMO35.markers) {
+        for (const mk of TL_MMO35.markers()) {
+          try { if (TL_MMO35.visibleToMe && !TL_MMO35.visibleToMe(mk)) continue; } catch (_) {}
+          bits.push('k' + mk.id + ':' + Math.round(mk.x) + ':' + Math.round(mk.y) + ':' + (mk.color || ''));
+        }
+      }
+    } catch (_) {}
+    // Nearby creatures wander constantly; they are painted on the next real redraw, not used to dirty an idle map.
+    try {
+      const others = (S.others || []);
+      for (const o of others) {
+        if (!o || o.x == null) continue;
+        if (Math.hypot(o.x - P.x, o.y - P.y) > 36) continue;
+        bits.push('p' + (o.name || '') + ':' + Math.round(o.x) + ':' + Math.round(o.y));
+      }
+    } catch (_) {}
+    try {
+      const raid = window.TL_RAIDS && TL_RAIDS.state && TL_RAIDS.state.activeRaid;
+      if (raid && raid.phase !== 'cleared' && raid.arena) bits.push('r' + raid.arena.x + ':' + raid.arena.y + ':' + raid.phase);
+    } catch (_) {}
+    return bits.join('|');
+  }
+
+  function nearestPlace(x, y) {
+    let best = null, bd = 1e9;
+    for (const s of W.settlements || []) {
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < bd) { bd = d; best = s; }
+    }
+    let biome = '';
+    try {
+      const ix = Math.max(0, Math.min(W.w - 1, Math.floor(x)));
+      const iy = Math.max(0, Math.min(W.h - 1, Math.floor(y)));
+      const b = W.biome[iy * W.w + ix];
+      biome = BIOME_NAMES[b] || '';
+    } catch (_) {}
+    if (best && bd <= 18) return best.name;
+    if (best && bd <= 42) return best.name + ' area';
+    return biome || (best ? best.name : 'Wilds');
+  }
+
+  function updateReadout(v, cw, ch) {
+    if (!readout) return;
+    let x = P.x, y = P.y;
+    if (hover) {
+      const wpt = screenToWorld(v, cw, ch, hover.x, hover.y);
+      x = wpt[0]; y = wpt[1];
+    }
+    const label = nearestPlace(x, y) + ' · ' + Math.round(x) + ', ' + Math.round(y);
+    if (readout.textContent !== label) readout.textContent = label;
+  }
+
+  function ensureChrome() {
+    const wrap = wrapEl();
+    const body = document.getElementById('tlPopMapBody');
+    if (!wrap || !body || !wrap.classList.contains('tl-popmap')) return;
+    if (!body.querySelector('#tl45MiniTools')) {
+      controls = document.createElement('div');
+      controls.id = 'tl45MiniTools';
+      controls.innerHTML = '<button type="button" data-z="in" title="Zoom in" aria-label="Zoom in">+</button>' +
+        '<button type="button" data-z="out" title="Zoom out" aria-label="Zoom out">−</button>' +
+        '<button type="button" data-z="home" title="Recenter on you" aria-label="Recenter on you">⌖</button>';
+      body.appendChild(controls);
+      controls.addEventListener('pointerdown', e => e.stopPropagation());
+      controls.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        e.preventDefault(); e.stopPropagation();
+        if (b.dataset.z === 'in') setZoom(zoomIdx + 1);
+        else if (b.dataset.z === 'out') setZoom(zoomIdx - 1);
+        else recenter();
+      });
+    } else controls = body.querySelector('#tl45MiniTools');
+    if (!body.querySelector('#tl45Readout')) {
+      readout = document.createElement('div');
+      readout.id = 'tl45Readout';
+      body.appendChild(readout);
+    } else readout = body.querySelector('#tl45Readout');
+    const away = panX != null;
+    const home = controls && controls.querySelector('[data-z="home"]');
+    if (home) home.classList.toggle('tl45-away', away);
+  }
+
+  function setZoom(i) {
+    zoomIdx = Math.max(0, Math.min(ZOOMS.length - 1, i));
+    lastSig = '';
+    draw(true);
+  }
+  function recenter() {
+    panX = null; panY = null;
+    lastSig = '';
+    draw(true);
+  }
+
+  function draw(force) {
+    const wrap = wrapEl();
+    const c = canvasEl();
+    if (!wrap || !c || !wrap.classList.contains('tl-popmap')) return;
+    if (!running()) return;
+    if (wrap.classList.contains('tl-popmap-closed') || wrap.classList.contains('tl33-min')) return;
+    ensureChrome();
+    wire(c);
+    const cw = c.clientWidth, ch = c.clientHeight;
+    if (!cw || !ch) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const face = facing();
+    const now = performance.now();
+    if (now - markerAt > 400) {
+      const next = collectDynamic();
+      if (next !== markerSig) { markerSig = next; lastSig = ''; }
+      markerAt = now;
+    }
+    bakeTerrain();
+    const wp = window.TL_WAYPOINT;
+    const pulse = wp ? Math.floor(now / 340) : 0;
+    const v = viewOf(cw, ch);
+    const sig = [
+      Math.round(P.x * 20), Math.round(P.y * 20), Math.round(face * 20),
+      zoomIdx, panX == null ? 'f' : panX.toFixed(2), panY == null ? 'f' : panY.toFixed(2),
+      cw, ch, dpr, wp ? (wp.x + ',' + wp.y + ',' + pulse) : '',
+      markerSig, hover ? (Math.round(hover.x) + ',' + Math.round(hover.y)) : '',
+      terrainRef === W.biome ? 1 : 0
+    ].join('|');
+    const sizeChanged = fitCanvas(c, cw, ch, dpr);
+    if (!force && !sizeChanged && sig === lastSig) { stats.skipped++; updateReadout(v, cw, ch); return; }
+    if (stats.reasons.length < 30) stats.reasons.push({ prev: lastSig, next: sig, sizeChanged, force: !!force });
+    lastSig = sig;
+    stats.draws++;
+
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#0a0e18';
+    g.fillRect(0, 0, cw, ch);
+    const bg = bakeTerrain();
+    const sx = v.cx - v.vw / 2;
+    const sy = v.cy - v.vh / 2;
+    g.imageSmoothingEnabled = v.scale < 2.2;
+    g.drawImage(bg, sx, sy, v.vw, v.vh, 0, 0, cw, ch);
+
+    // settlements
+    const placed = [];
+    for (const s of W.settlements || []) {
+      const [x, y] = worldToScreen(v, cw, ch, s.x, s.y);
+      if (x < -12 || y < -12 || x > cw + 12 || y > ch + 12) continue;
+      g.fillStyle = s.type === 'town' ? '#f0d27a' : '#f4efe2';
+      g.beginPath(); g.arc(x, y, s.type === 'town' ? 3.4 : 2.3, 0, Math.PI * 2); g.fill();
+      const showLabel = s.type === 'town' || v.zoom >= 1.5 || cw < 220;
+      if (!showLabel && s.type !== 'town') continue;
+      if (s.type !== 'town' && v.zoom < 1.5) continue;
+      g.font = (s.type === 'town' ? '700 10px' : '600 9px') + ' Inter,system-ui,sans-serif';
+      const tw = g.measureText(s.name).width;
+      const lx = x + 5, ly = y - 4;
+      if (placed.some(p => Math.abs(p.x - lx) < (p.w + tw) / 2 + 4 && Math.abs(p.y - ly) < 11)) continue;
+      placed.push({ x: lx + tw / 2, y: ly, w: tw });
+      g.fillStyle = 'rgba(0,0,0,.72)';
+      g.fillText(s.name, lx + 1, ly + 1);
+      g.fillStyle = s.type === 'town' ? '#ffe9a8' : '#f4efe2';
+      g.fillText(s.name, lx, ly);
+    }
+
+    // pubs / fountain at closer zoom
+    if (v.zoom >= 2) {
+      try {
+        for (const b of W.buildings || []) {
+          if (!b || (b.type !== 'pub' && b.type !== 'fountain' && !(b.name && /fountain|well/i.test(b.name)))) continue;
+          const [x, y] = worldToScreen(v, cw, ch, b.x, b.y);
+          if (x < 0 || y < 0 || x > cw || y > ch) continue;
+          g.fillStyle = b.type === 'pub' ? '#e0a15a' : '#7ad7ff';
+          g.fillRect(x - 2, y - 2, 4, 4);
+        }
+      } catch (_) {}
+    }
+
+    // dynamic markers
+    try {
+      if (window.TL_SOCIAL && TL_SOCIAL.collectMapMarkers) {
+        const { markers, bags } = TL_SOCIAL.collectMapMarkers();
+        for (const b of bags || []) {
+          const [x, y] = worldToScreen(v, cw, ch, b.x, b.y);
+          g.fillStyle = b.mine ? '#ff4d6d' : '#ff9f43';
+          g.strokeStyle = '#fff'; g.lineWidth = 1.2;
+          g.beginPath(); g.rect(x - 3.5, y - 3.5, 7, 7); g.fill(); g.stroke();
+        }
+        for (const m of markers || []) {
+          const [x, y] = worldToScreen(v, cw, ch, m.x, m.y);
+          g.fillStyle = m.inGrp ? '#45e87a' : '#f0b429';
+          g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill();
+        }
+      }
+    } catch (_) {}
+    try {
+      if (window.TL_MMO35 && TL_MMO35.markers) {
+        for (const mk of TL_MMO35.markers()) {
+          try { if (TL_MMO35.visibleToMe && !TL_MMO35.visibleToMe(mk)) continue; } catch (_) {}
+          const [x, y] = worldToScreen(v, cw, ch, mk.x, mk.y);
+          const col = { gold: '#f0b429', red: '#ff4d5e', blue: '#4aa3ff', green: '#45e87a', purple: '#c56cf0', white: '#ffffff' }[mk.color] || (typeof mk.color === 'string' && mk.color[0] === '#' ? mk.color : '#ff66ff');
+          g.fillStyle = col; g.strokeStyle = '#0b0b10'; g.lineWidth = 1;
+          g.beginPath(); g.moveTo(x, y + 5); g.lineTo(x - 3.4, y - 1.4); g.arc(x, y - 1.4, 3.4, Math.PI, 0); g.closePath(); g.fill(); g.stroke();
+        }
+      }
+    } catch (_) {}
+    try {
+      const mobs = W.mobs || [];
+      g.fillStyle = 'rgba(255,92,92,.9)';
+      let n = 0;
+      for (let i = 0; i < mobs.length && n < 40; i++) {
+        const m = mobs[i];
+        if (!m || m.hp <= 0) continue;
+        if (Math.hypot(m.x - P.x, m.y - P.y) > 28) continue;
+        const [x, y] = worldToScreen(v, cw, ch, m.x, m.y);
+        if (x < -2 || y < -2 || x > cw + 2 || y > ch + 2) continue;
+        g.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
+        n++;
+      }
+    } catch (_) {}
+    try {
+      for (const o of (S.others || [])) {
+        if (!o || o.x == null) continue;
+        const [x, y] = worldToScreen(v, cw, ch, o.x, o.y);
+        g.fillStyle = '#9ad0ff';
+        g.beginPath(); g.arc(x, y, 2.6, 0, Math.PI * 2); g.fill();
+      }
+    } catch (_) {}
+    try {
+      const raid = window.TL_RAIDS && TL_RAIDS.state && TL_RAIDS.state.activeRaid;
+      if (raid && raid.phase !== 'cleared' && raid.arena) {
+        const [x, y] = worldToScreen(v, cw, ch, raid.arena.x, raid.arena.y);
+        const pulseR = 5 + ((Math.sin(now * 0.006) + 1) / 2) * 3;
+        g.strokeStyle = 'rgba(255,80,90,.9)'; g.lineWidth = 1.6;
+        g.beginPath(); g.arc(x, y, pulseR, 0, Math.PI * 2); g.stroke();
+      }
+    } catch (_) {}
+
+    if (wp) {
+      const [x, y] = worldToScreen(v, cw, ch, wp.x, wp.y);
+      const pr = 5 + ((Math.sin(now * 0.008) + 1) / 2) * 2.5;
+      g.strokeStyle = '#ff66ff'; g.lineWidth = 2;
+      g.beginPath(); g.arc(x, y, pr, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = '#ff99ff';
+      g.beginPath(); g.arc(x, y, 2, 0, Math.PI * 2); g.fill();
+    }
+
+    // player arrow
+    const [px, py] = worldToScreen(v, cw, ch, P.x, P.y);
+    g.save();
+    g.translate(px, py);
+    g.rotate(face + Math.PI / 2);
+    g.beginPath();
+    g.moveTo(0, -6);
+    g.lineTo(4.2, 5);
+    g.lineTo(0, 2.6);
+    g.lineTo(-4.2, 5);
+    g.closePath();
+    g.fillStyle = '#68e0ff';
+    g.strokeStyle = '#ffffff';
+    g.lineWidth = 1.1;
+    g.fill(); g.stroke();
+    g.restore();
+
+    updateReadout(v, cw, ch);
+  }
+
+  function localPoint(c, ev) {
+    const r = c.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) * (c.clientWidth / (r.width || 1)), y: (ev.clientY - r.top) * (c.clientHeight / (r.height || 1)) };
+  }
+
+  function wire(c) {
+    if (wired === c) return;
+    wired = c;
+    c.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      setZoom(zoomIdx + (e.deltaY < 0 ? 1 : -1));
+    }, { passive: false });
+    c.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const p = localPoint(c, e);
+      drag = { id: e.pointerId, x: p.x, y: p.y, sx: p.x, sy: p.y, moved: false, panX: panX, panY: panY };
+      try { c.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    c.addEventListener('pointermove', (e) => {
+      const p = localPoint(c, e);
+      hover = p;
+      if (!drag || e.pointerId !== drag.id) { return; }
+      const dx = p.x - drag.sx, dy = p.y - drag.sy;
+      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+      drag.moved = true;
+      c.classList.add('tl45-panning');
+      const cw = c.clientWidth, ch = c.clientHeight;
+      const v = viewOf(cw, ch);
+      const baseX = drag.panX == null ? P.x : drag.panX;
+      const baseY = drag.panY == null ? P.y : drag.panY;
+      panX = baseX - (p.x - drag.sx) / v.scale;
+      panY = baseY - (p.y - drag.sy) / v.scale;
+      lastSig = '';
+      draw(true);
+      e.preventDefault();
+    });
+    const endDrag = (e) => {
+      if (!drag || (e && e.pointerId !== drag.id)) return;
+      const wasDrag = drag.moved;
+      const p = e ? localPoint(c, e) : { x: drag.x, y: drag.y };
+      drag = null;
+      c.classList.remove('tl45-panning');
+      if (wasDrag) return;
+      // short click: waypoint
+      const cw = c.clientWidth, ch = c.clientHeight;
+      const v = viewOf(cw, ch);
+      const [wx, wy] = screenToWorld(v, cw, ch, p.x, p.y);
+      const tx = Math.max(1, Math.min(W.w - 2, wx));
+      const ty = Math.max(1, Math.min(W.h - 2, wy));
+      if (window.TL_WAYPOINT && Math.hypot(window.TL_WAYPOINT.x - tx, window.TL_WAYPOINT.y - ty) < 4) {
+        if (window.clearMapWaypoint) window.clearMapWaypoint();
+      } else if (window.setMapWaypoint) {
+        window.setMapWaypoint(tx, ty, 'Waypoint');
+      }
+      lastSig = '';
+      draw(true);
+    };
+    c.addEventListener('pointerup', endDrag);
+    c.addEventListener('pointercancel', () => { drag = null; c.classList.remove('tl45-panning'); });
+    c.addEventListener('pointerleave', () => { hover = null; lastSig = ''; });
+    c.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (window.clearMapWaypoint) window.clearMapWaypoint();
+      lastSig = '';
+      draw(true);
+    });
+    // The old HUD minimap click opened the world map. Keep that on the title-bar button only.
+    c.addEventListener('click', (e) => { e.stopPropagation(); }, true);
+  }
+
+  function loop() {
+    try { draw(false); } catch (e) { window.__tl45Err = String(e && e.stack || e); }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  window.TL_MINIMAP45 = {
+    stats: () => Object.assign({}, stats),
+    resetStats: () => { stats.draws = 0; stats.skipped = 0; stats.resizes = 0; stats.reasons = []; },
+    zoom: () => ZOOMS[zoomIdx],
+    setZoomIndex: (i) => setZoom(i),
+    recenter,
+    panned: () => panX != null,
+    pan: () => ({ x: panX, y: panY }),
+    err: () => window.__tl45Err || null
   };
 })();
 

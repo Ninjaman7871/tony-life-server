@@ -81,6 +81,7 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 - **Character and clan nicknames.**
 - **Color-coded map markers** for group, clan, and death bags, plus shared markers that can be shared with clan or friends and removed.
 - Minimap and full world map.
+- **Stable interactive minimap:** one renderer, pre-baked terrain, and no idle redraw while standing still. Mouse wheel or **+** / **−** zooms from 1× to 6×, drag pans, **⌖** recenters on the player, a short click/tap sets a waypoint, and a small label shows the place and coordinates (for example `Eden · 73, 78`).
 - Live multiplayer sync of social features through the shared realm server.
 
 ## 7. Customization, Cosmetics & Insignias

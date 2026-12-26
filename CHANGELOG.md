@@ -10,6 +10,15 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Friday, December 25, 2026 — 9:49 PM EST
+### Stable interactive minimap
+- **Stopped the minimap reload/flicker:** the pop-out map was being painted by several loops at once. The older pop-out drawer redrew the whole terrain every animation frame as a square on the left side, while the later fill drawer stretched the world across the rectangle every 250 ms, so the two projections fought and left a seam. Custom map markers were also painted on top with the square projection. The pop-out layout also reset the map size every frame, fighting the drag-resize size, which made the map jump between sizes.
+- **One renderer:** a single stable minimap now owns the HUD map canvas. The competing redraws are skipped. Terrain is baked once into an offscreen 360×360 image and only rebuilt if the world itself changes.
+- **Calm while standing still:** the canvas backing size changes only when the integer pixel size changes. If the player, zoom, pan, window size, and waypoint have not changed, the map is not redrawn.
+- **Interactive controls, in the style of classic RPG minimaps:** mouse-wheel zoom and compact **+** / **−** buttons (1× to 6×), drag to pan, a **⌖** recenter button that highlights when the view is away from the player, a short click/tap to set a waypoint (click the waypoint again or right-click to clear it), and a small readout such as `Eden · 73, 78`.
+- **Full-window fill:** the map canvas fills the map window with 0 px side gaps, including after edge-drag resizing.
+- Verified in headless Chromium on desktop (1280×800) and Android portrait (390×844) with zero console errors.
+
 ## Friday, December 25, 2026 — 7:35 AM EST
 ### Per-tab chat Clear button, audio/wall audit & deep lag fixes
 - **Per-tab Chat Clear:** Added a compact **🧹 Clear** button to every chat window header (desktop and Android). Clicking it empties only the currently active tab (**All**, **Realm**, **Group**, **Invites**, **Server Events**, **Raids & World**, **Game Log**, or standalone Clan/Office/DM windows) — clearing its DOM, backing buffer, and unread badge so it stays empty when switching tabs without wiping any other tab.
