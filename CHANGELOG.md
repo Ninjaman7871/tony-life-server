@@ -10,6 +10,17 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Saturday, December 26, 2026 — 12:24 AM EST
+### ❓ Help button & searchable glossary
+- **❓ Help on the toolbar:** a new **❓ Help** button sits at the end of the bottom toolbar, after ⚙️ Settings. It fits with the other toolbar buttons on desktop (1280×800), iPhone portrait (390×844), and iPhone landscape (844×390), with no clipped labels or overlap.
+- **Searchable Help window:** tapping Help opens **❓ Help & Glossary**, a dark RPG-styled window with a search bar at the top, a clear **×** inside the search bar, category pills (**All**, **Buttons & Controls**, **Creatures & Monsters**, **Items & Resources**, **Crafting & Recipes**, **Quests & Progression**, **Towns & Activities**), a result count such as "Showing 18 of 860 entries", and scrollable entry cards with a title, category badge, explanation, and details.
+- **860 entries from the live game:** buttons and controls (toolbar, skill bar, Actions page, keyboard and touch controls), all 136 creatures plus world bosses, hunting grounds and loot pets, all 402 items with stats, sources, drops and uses, the four tree types and the decorative wildflower clusters, all 50 crafting recipes with exact ingredient combinations and skill levels, spells, School and Class Master skills, the Starter Guide quests, Daily Goals, achievements, mounts, Clans, housing, dungeons, raids, weather, PvP and skulls, taming, and progression guides, plus every town and village, buildings, pubs, the Aubboom Wishing Fountain, shrines, raid arenas, totems, biomes, and the pub games Blackjack, Texas Hold'em, and 2-Player Chess.
+- **Search:** filters instantly as you type across titles, categories, descriptions, ingredients, drops, uses, and keywords. Search text is 16 px on phones so iOS Safari does not zoom in.
+- **Closing:** close with the **×** button, the Esc key, or by tapping outside the window. The window scrolls smoothly on desktop and iPhone and follows the visible screen when the phone keyboard opens.
+- **Clans wording:** Help always says Clans. A legacy building name is shown as "Necromancer's Crypt Clan".
+- **No server load:** Help runs only on your device and sends nothing to the server. The glossary is built the first time Help is opened, and nothing runs while it is closed.
+- Checked in headless Chrome on desktop, iPhone portrait, and iPhone landscape: no script errors; Help opened with 860 entries; searches for Look, craft, chess, Ridge Rat, Iron Sword, clan, and fountain filtered correctly; category pills filtered correctly; ×, Esc, and outside tap closed the window; no legacy clan wording and no network requests from Help.
+
 ## Friday, December 25, 2026 — 11:48 PM EST
 ### ✋ Interact on the Actions bar
 - **Interact on both bars:** a new **✋ Interact** button sits on its own row directly under Chop Tree, Mine Ore, Fish, Forage, Auto, and Look on the **✨ Actions** page. The original Interact button on the Skills page stays where it was, so Interact works from both bars.

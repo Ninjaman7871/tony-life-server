@@ -107,6 +107,7 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 - **Minimap** that fills its whole window, including after drag-resizing.
 - **Skills & Items bar** above the bottom toolbar, with **Interact**, **Customize**, quick-use items, and **Aegis Heal**.
 - **Easy Actions tab** (formerly Gather).
+- **❓ Help glossary:** a **❓ Help** button at the end of the bottom toolbar opens a searchable Help & Glossary window with 860 entries covering buttons and controls, creatures and monsters, items and resources, crafting recipes with exact combinations, quests and progression, and towns and activities (including Blackjack, Texas Hold'em, 2-player Chess, and the Aubboom Wishing Fountain). It has category pills, a result count, and closes with ×, Esc, or an outside tap. It runs only on your device.
 - **6-hub bottom toolbar:** 🎒 Bag · ⚔️ Adventures · 🛡️ Social · 🏪 Economy · 🗺️ Map · ⚙️ Settings, plus the **🎥 Camera** menu (camera controls and Window / Minimize / Full-Screen).
 - **Chat tabs** for 📜 All, Realm, Group, Invites, 📡 Server Events, 🐉 Raids & World, and ⚔️ Game Log. Alerts go to these tabs instead of popping up over the game, and every chat window includes a **🧹 Clear** button to clear the active tab independently.
 - **Overhead HP and Mana/Aether bars** with show/hide and opacity options.

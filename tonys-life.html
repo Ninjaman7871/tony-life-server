@@ -6848,6 +6848,16 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -22328,7 +22338,7 @@ setInterval(() => {
     for (const s of settingsBoxes()) { if (isShown(s)) out.push(s); }
     // Any other fixed dialog that carries a close control (future windows)
     for (const d of document.body.children) {
-      if (out.includes(d) || d.id === 'tlHudMiniWrap' || d.id === 'boot' || d.id === 'hud' || /^tl35/.test(d.id || '') || d.id === 'tlHudDrawer' || d.id === 'tlHudPill' || d.id === 'tlSkillItemBar' || d.id === 'tl46RestorePill' || d.id === 'tl39CamPop' || d.id === 'tl38Pop') continue;
+      if (out.includes(d) || d.id === 'tlHudMiniWrap' || d.id === 'boot' || d.id === 'hud' || /^tl35/.test(d.id || '') || d.id === 'tlHudDrawer' || d.id === 'tlHudPill' || d.id === 'tlSkillItemBar' || d.id === 'tl46RestorePill' || d.id === 'tl39CamPop' || d.id === 'tl38Pop' || d.id === 'tl49Wrap') continue;
       const cs = getComputedStyle(d);
       if (cs.position !== 'fixed' || !isShown(d)) continue;
       const r = d.getBoundingClientRect();
@@ -38324,6 +38334,668 @@ setInterval(() => {
     toggle, start, stop: () => stop(false), scan,
     state: () => ({ on: L.on, count: L.items.length, radius: RADIUS, cap: MAX_TAGS, scans: L.scans, tags: L.items.map(i => i.name + ' · ' + i.act + ' (' + i.d.toFixed(1) + ')') }),
     setRadius: r => { /* fixed for performance */ }
+  };
+})();
+
+</script>
+<script>
+/* mod49-help-glossary.js — tony juice 420 — Toolbar ❓ Help button + searchable Help glossary window.
+   100% client-side: zero server requests. The glossary index is built lazily the first time Help is opened,
+   and nothing runs while the window is closed (no intervals, no animation frames). */
+(() => {
+  'use strict';
+  if (window.TL_HELP49) return;
+
+  const CATS = ['Buttons & Controls', 'Creatures & Monsters', 'Items & Resources', 'Crafting & Recipes', 'Quests & Progression', 'Towns & Activities'];
+  const CAT_ICON = { 'Buttons & Controls': '🎮', 'Creatures & Monsters': '👹', 'Items & Resources': '🎒', 'Crafting & Recipes': '⚒️', 'Quests & Progression': '🧭', 'Towns & Activities': '🏘️' };
+
+  const css = document.createElement('style');
+  css.id = 'tl49Css';
+  css.textContent = [
+    '/* 8 hub buttons (adds Help) must still fit edge-to-edge on phones */',
+    '@media (max-width:480px){#actionbar{gap:2px!important;padding-left:2px!important;padding-right:2px!important}#actionbar > .tl38-hub{padding:6px 0!important}#actionbar > .tl38-hub .tl-dl{font-size:9px!important;letter-spacing:-.02em}#actionbar > .tl38-hub .tl-di{font-size:16px!important}}',
+    '@media (max-width:360px){#actionbar > .tl38-hub .tl-dl{font-size:8px!important}}',
+    '#tl49HelpBtn .tl-di{filter:none}',
+    '#tl49Wrap{position:fixed;inset:0;z-index:10090;display:none;align-items:center;justify-content:center;background:rgba(4,6,12,.66);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);padding:calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));box-sizing:border-box}',
+    '#tl49Wrap.open{display:flex}',
+    '#tl49Card{display:flex;flex-direction:column;width:min(860px,100%);height:min(760px,100%);max-height:100%;background:linear-gradient(180deg,#171c2b,#0d111b);border:1.5px solid #d7b45b;border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.85);color:#f1e8d2;font:500 13.5px Inter,system-ui,-apple-system,sans-serif;overflow:hidden;box-sizing:border-box}',
+    '#tl49Card .h49-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border-bottom:1px solid rgba(215,180,91,.3);background:rgba(215,180,91,.08);flex:0 0 auto}',
+    '#tl49Card .h49-head h3{margin:0;color:#ffd868;font-size:17px;font-weight:800;letter-spacing:.01em}',
+    '#tl49Card .h49-head .sub{display:block;color:#c9b98f;font-size:11.5px;font-weight:600;margin-top:1px}',
+    '#tl49Close{flex:0 0 auto;width:38px;height:38px;border-radius:10px;border:1px solid rgba(215,180,91,.5);background:rgba(255,255,255,.05);color:#ffe9a8;font-size:20px;line-height:1;cursor:pointer;touch-action:manipulation}',
+    '#tl49Close:hover{border-color:#ffd86b;background:rgba(215,180,91,.2)}',
+    '#tl49Card .h49-search{position:relative;padding:10px 14px 6px;flex:0 0 auto}',
+    '#tl49Search{width:100%;box-sizing:border-box;height:42px;padding:8px 42px 8px 38px;border-radius:11px;border:1.5px solid rgba(215,180,91,.45);background:rgba(6,8,14,.85);color:#fff6df;font:600 15px Inter,system-ui,sans-serif;outline:none}',
+    '#tl49Search:focus{border-color:#ffd86b;box-shadow:0 0 0 3px rgba(255,216,107,.15)}',
+    '#tl49Search::placeholder{color:#9c927a;font-weight:500}',
+    '#tl49Card .h49-search .mag{position:absolute;left:26px;top:50%;transform:translateY(-42%);font-size:16px;pointer-events:none;opacity:.85}',
+    '#tl49Clear{position:absolute;right:20px;top:50%;transform:translateY(-42%);width:32px;height:32px;border:0;border-radius:50%;background:rgba(255,255,255,.08);color:#ffe9a8;font-size:18px;line-height:1;cursor:pointer;display:none;touch-action:manipulation}',
+    '#tl49Clear.show{display:block}',
+    '#tl49Pills{display:flex;flex-wrap:wrap;gap:6px;padding:4px 14px 8px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;flex:0 0 auto}',
+    '#tl49Pills::-webkit-scrollbar{display:none}',
+    '#tl49Pills button{flex:0 0 auto;min-height:32px;padding:5px 11px;border-radius:999px;border:1px solid rgba(215,180,91,.35);background:rgba(255,255,255,.04);color:#ddd2b6;font:700 12px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap;touch-action:manipulation}',
+    '#tl49Pills button.on{background:rgba(215,180,91,.26);border-color:#ffd868;color:#ffe9a8}',
+    '#tl49Pills button .n{opacity:.7;font-weight:600;margin-left:4px}',
+    '#tl49Count{padding:0 16px 6px;color:#bfb391;font-size:12px;font-weight:600;flex:0 0 auto}',
+    '#tl49List{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;contain:paint;clip-path:inset(0);-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:2px 14px 14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;align-content:start}',
+    '#tl49List .h49-card{background:rgba(255,255,255,.04);border:1px solid rgba(215,180,91,.22);border-radius:11px;padding:9px 11px;min-width:0}',
+    '#tl49List .h49-card .t{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}',
+    '#tl49List .h49-card .t b{color:#ffe9a8;font-size:14px;font-weight:800;line-height:1.25;overflow-wrap:anywhere}',
+    '#tl49List .h49-card .badge{flex:0 0 auto;font-size:10px;font-weight:700;color:#cfe6ff;border:1px solid rgba(120,180,255,.35);background:rgba(80,130,220,.14);border-radius:999px;padding:1px 7px;white-space:nowrap}',
+    '#tl49List .h49-card p{margin:5px 0 0;color:#e6dcc4;font-size:12.5px;line-height:1.42;overflow-wrap:anywhere}',
+    '#tl49List .h49-card ul{margin:5px 0 0;padding:0;list-style:none}',
+    '#tl49List .h49-card li{color:#c9d6ea;font-size:12px;line-height:1.4;padding:1px 0;overflow-wrap:anywhere}',
+    '#tl49List .h49-card li b{color:#9fd8ee;font-weight:700}',
+    '#tl49List .h49-empty{grid-column:1/-1;text-align:center;color:#bfb391;padding:30px 10px;font-size:13.5px}',
+    '#tl49Foot{flex:0 0 auto;position:relative;z-index:2;background:#0d111b;padding:6px 14px;border-top:1px solid rgba(215,180,91,.2);color:#9f9478;font-size:10.5px;text-align:center}',
+    '@media (pointer: coarse){#tl49Search{font-size:16px!important}}',
+    '@media (max-width:640px){#tl49Foot{display:none}#tl49Pills{flex-wrap:nowrap}#tl49Wrap{padding:calc(6px + env(safe-area-inset-top)) calc(6px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left))}#tl49Card{border-radius:13px}#tl49Search{font-size:16px!important}#tl49List{display:flex;flex-direction:column;grid-template-columns:1fr;padding:2px 10px 12px}#tl49Card .h49-search{padding:8px 10px 5px}#tl49Card .h49-search .mag{left:22px}#tl49Clear{right:16px}#tl49Pills{padding:4px 10px 7px}#tl49Count{padding:0 12px 5px}#tl49Card .h49-head{padding:9px 10px}}',
+    '@media (max-height:480px) and (orientation:landscape){#tl49Search{font-size:16px!important}#tl49Card .h49-head{padding:6px 12px}#tl49Card .h49-head .sub{display:none}#tl49Card .h49-search{padding:6px 12px 4px}#tl49Search{height:36px}#tl49List{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}#tl49Foot{display:none}}'
+  ].join('\n');
+  (document.head || document.documentElement).appendChild(css);
+
+  // ---------------- text helpers ----------------
+  function txt(v) {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'object') {
+      if (Array.isArray(v)) return v.map(txt).filter(Boolean).join(', ');
+      const pick = v.n || v.name || v.label || v.title || v.text || v.desc;
+      return pick !== undefined && pick !== v ? txt(pick) : '';
+    }
+    let s = String(v);
+    if (s === '[object Object]' || s === 'undefined' || s === 'null' || s === 'NaN') return '';
+    s = s.replace(/<[^>]*>/g, ' ');
+    // Standing rule: always "Clans", never the legacy word, in Help.
+    s = s.replace(/guilds/gi, (m) => (m[0] === 'G' ? 'Clans' : 'clans')).replace(/guild/gi, (m) => (m[0] === 'G' ? 'Clan' : 'clan'));
+    return s.replace(/\s+/g, ' ').trim();
+  }
+  const norm = (s) => txt(s).toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const pct = (r) => { const n = Number(r); if (!isFinite(n)) return ''; return Math.round(n * 100) + '%'; };
+  const cap = (s) => { s = txt(s); return s ? s[0].toUpperCase() + s.slice(1) : ''; };
+  function itemName(id) {
+    try {
+      if (typeof ITEM_GROUPS !== 'undefined' && ITEM_GROUPS[id]) return 'Any Wood (' + ITEM_GROUPS[id].map(itemName).join(', ') + ')';
+      if (typeof ITEMS !== 'undefined' && ITEMS[id]) return txt(ITEMS[id].n || id);
+    } catch (_) {}
+    return txt(String(id).replace(/_/g, ' '));
+  }
+  const biomeName = (b) => { try { return txt(BIOME_NAME[b] || ''); } catch (_) { return ''; } };
+  const G = (n) => { try { return window[n]; } catch (_) { return undefined; } };
+
+  // ---------------- index ----------------
+  let INDEX = null;
+  const seen = new Map();
+  function add(cat, title, desc, details, keywords, opts) {
+    title = txt(title);
+    if (!title) return;
+    const key = cat + '|' + norm(title);
+    const det = (details || []).map(txt).filter(Boolean);
+    if (seen.has(key)) {
+      const e = seen.get(key);
+      for (const d of det) if (!e.details.includes(d)) e.details.push(d);
+      if (!e.desc && desc) e.desc = txt(desc);
+      e.kw += ' ' + txt(keywords || '');
+      return;
+    }
+    const e = { cat, title, desc: txt(desc), details: det, kw: txt(keywords || ''), icon: (opts && opts.icon) || '' };
+    seen.set(key, e);
+    INDEX.push(e);
+  }
+
+  const BEH = { passive: 'Passive — does not attack unless provoked.', aggressive: 'Aggressive — attacks players on sight.', skirmisher: 'Skirmisher — darts in and out of melee range.', caster: 'Caster — attacks from a distance with magic.', ranged: 'Ranged — attacks from a distance.', boss: 'Boss — a powerful elite with strong attacks and valuable loot.' };
+
+  function buildItems() {
+    if (typeof ITEMS === 'undefined') return;
+    // reverse maps from live data
+    const droppedBy = {}, craftedBy = {}, usedIn = {}, gatheredAt = {};
+    try {
+      for (const [k, m] of Object.entries(MOBS)) {
+        for (const d of (m.drops || [])) {
+          const id = Array.isArray(d) ? d[0] : (d && (d.id || d.item));
+          if (!id) continue;
+          (droppedBy[id] = droppedBy[id] || []).push(txt(m.n || k) + (Array.isArray(d) && d[1] != null ? ' (' + pct(d[1]) + ')' : ''));
+        }
+      }
+    } catch (_) {}
+    try {
+      const wb = G('TL_MMO') && TL_MMO.WORLD_BOSSES;
+      for (const b of (wb || [])) if (b.drop) (droppedBy[b.drop] = droppedBy[b.drop] || []).push(txt(b.name) + ' (World Boss)');
+    } catch (_) {}
+    try {
+      for (const r of RECIPES) {
+        const on = itemName(r.out);
+        (craftedBy[r.out] = craftedBy[r.out] || []).push(on);
+        for (const k of Object.keys(r.req || {})) {
+          const ids = (typeof ITEM_GROUPS !== 'undefined' && ITEM_GROUPS[k]) ? ITEM_GROUPS[k] : [k];
+          for (const id of ids) (usedIn[id] = usedIn[id] || []).push(on);
+        }
+      }
+    } catch (_) {}
+    try {
+      for (const [b, arr] of Object.entries(NODE_TYPES)) for (const n of arr) (gatheredAt[n[0]] = gatheredAt[n[0]] || []).push(biomeName(b));
+    } catch (_) {}
+    const fishSet = new Set(), huntSet = new Set();
+    try { for (const f of (TL_WORLD.fish || [])) fishSet.add(typeof f === 'string' ? f : (f.id || f.item)); } catch (_) {}
+    try { for (const f of (TL_WORLD.hunt || [])) huntSet.add(typeof f === 'string' ? f : (f.id || f.item)); } catch (_) {}
+    const treeLogs = {};
+    try { for (const [k, v] of Object.entries(TREE_LOG)) treeLogs[v] = cap(k) + ' Tree'; } catch (_) {}
+
+    const TYPE = { mat: 'Material', consume: 'Consumable', weapon: 'Weapon', armor: 'Armor', spell: 'Spell item', tool: 'Tool', pack: 'Container', shield: 'Shield', accessory: 'Accessory', dye: 'Dye', gem: 'Gem', capture: 'Capture item', use: 'Usable item' };
+    const USE_HINT = {
+      mat: 'Crafting material — use it in recipes (Bag → Crafting) or sell it at a shop.',
+      consume: 'Consumable — use it from your Bag or an Items-bar quick slot.',
+      weapon: 'Weapon — equip it from your Bag to fight with it.',
+      armor: 'Armor — equip it from your Bag for protection.',
+      shield: 'Shield — equip it for extra defense and blocking.',
+      accessory: 'Accessory — equip it for its bonus.',
+      tool: 'Tool — needed for gathering or utility actions.',
+      dye: 'Dye — apply it at the Cosmetic Totem or from the dye menu to recolor gear.',
+      gem: 'Gem — socket it into gear (Economy → Honing & Gems) for a bonus.',
+      capture: 'Capture item — use it on a weakened creature to try to tame it.',
+      spell: 'Spell item — teaches or casts a spell.',
+      use: 'Usable item — assign it to an Items-bar quick slot or use it from your Bag.'
+    };
+
+    for (const [id, it] of Object.entries(ITEMS)) {
+      if (!it || typeof it !== 'object') continue;
+      const name = txt(it.n || id);
+      const catLabel = txt(it.category) || TYPE[it.t] || 'Item';
+      const lines = [];
+      let desc = txt(it.s);
+      const d2 = txt(it.desc);
+      if (!desc) desc = d2;
+      else if (d2 && d2 !== desc && !/^A \w+ [\w \/]+ found across the realms/.test(d2)) desc += ' ' + d2;
+      if (!desc) desc = USE_HINT[it.t] || 'An item in Tony\'s Life.';
+      const stats = [];
+      if (it.atk) stats.push('+' + it.atk + ' ATK');
+      if (it.def) stats.push('+' + it.def + ' DEF');
+      if (it.mp && it.t !== 'consume') stats.push('+' + it.mp + ' Aether');
+      if (it.range) stats.push('Range ' + it.range);
+      if (it.use && typeof it.use === 'object') { if (it.use.hp) stats.push('Restores ' + it.use.hp + ' HP'); if (it.use.mp) stats.push('Restores ' + it.use.mp + ' Aether'); }
+      if (it.heal) stats.push('Heals ' + it.heal);
+      const meta = [catLabel];
+      if (it.rarity || it.rar) meta.push(cap(it.rarity || it.rar));
+      if (it.v != null) meta.push('Value ' + it.v + 'g');
+      lines.push(meta.join(' · ') + (stats.length ? ' · ' + stats.join(', ') : ''));
+      if (USE_HINT[it.t] && !desc.includes(USE_HINT[it.t])) lines.push(USE_HINT[it.t]);
+      const src = [];
+      if (treeLogs[id]) src.push('Chop ' + treeLogs[id] + 's');
+      if (gatheredAt[id]) src.push('Gather in ' + [...new Set(gatheredAt[id].filter(Boolean))].join(', '));
+      if (fishSet.has(id)) src.push('Fishing');
+      if (huntSet.has(id)) src.push('Hunting');
+      const db = [...new Set([...(droppedBy[id] || []), ...((it.droppedBy || []).map(x => txt(x)))])];
+      if (db.length) src.push('Dropped by ' + db.slice(0, 6).join(', ') + (db.length > 6 ? ' +' + (db.length - 6) + ' more' : ''));
+      if (craftedBy[id]) src.push('Crafted');
+      if (src.length) lines.push('Where to get: ' + src.join(' · '));
+      if (usedIn[id] && usedIn[id].length) { const u = [...new Set(usedIn[id])]; lines.push('Used to craft: ' + u.slice(0, 8).join(', ') + (u.length > 8 ? ' +' + (u.length - 8) + ' more' : '')); }
+      add('Items & Resources', name, desc, lines, [id.replace(/_/g, ' '), catLabel, it.t, TYPE[it.t]].join(' '));
+    }
+
+    // Trees
+    try {
+      for (const [k, v] of Object.entries(TREE_LOG)) {
+        add('Items & Resources', cap(k) + ' Tree', 'A tree you can chop for wood. Use 🪓 Chop Tree on the ✨ Actions page, or stand next to it and tap ✋ Interact.', ['Gives: ' + itemName(v), 'Needs a Woodcutter\'s Axe in your Bag if the game asks for one.'], 'tree wood woodcutting chop logs');
+      }
+    } catch (_) {}
+    add('Items & Resources', 'Wildflower Clusters (white, pink, yellow or purple dots)', 'Small three-dot flower clusters scattered on the ground as decoration. When one sits beside a tree it can look like it is on the tree. They are scenery only and cannot be gathered.', [], 'flowers dots white dots scenery decoration');
+  }
+
+  function buildRecipes() {
+    if (typeof RECIPES === 'undefined') return;
+    for (const r of RECIPES) {
+      if (!r || !r.out) continue;
+      const out = itemName(r.out);
+      const ing = Object.entries(r.req || {}).map(([k, v]) => v + '× ' + itemName(k));
+      const sk = cap(r.sk || 'crafting');
+      const combo = ing.join(' + ') + ' → ' + (r.qty || 1) + '× ' + out;
+      let it = null; try { it = ITEMS[r.out]; } catch (_) {}
+      const what = it ? txt(it.s || '') : '';
+      add('Crafting & Recipes', 'Craft: ' + out, 'Recipe: ' + combo + '. Requires ' + sk + ' level ' + (r.lv || 1) + '. Open 🎒 Bag → ⚒️ Crafting and tap the recipe when you have the materials.', [what ? 'Makes: ' + what : '', it && it.atk ? 'Weapon: +' + it.atk + ' ATK' : '', it && it.def ? 'Armor: +' + it.def + ' DEF' : ''].filter(Boolean), 'recipe craft crafting combination ' + sk + ' ' + ing.join(' '));
+    }
+    add('Crafting & Recipes', 'How Crafting Works', 'Open 🎒 Bag → ⚒️ Crafting to see every recipe. Each recipe lists its ingredients and the Crafting or Smithing level it needs. Gather materials with the ✨ Actions page (Chop, Mine, Fish, Forage), craft basics like Planks, Rope, Ingots and Glass first, then weapons, armor, potions, dyes and capture items.', ['Crafting and Smithing levels rise a little each time you craft.', 'Some recipes accept any wood: Oak, Pine, Birch or Palm Logs.'], 'craft recipes combinations ingredients');
+  }
+
+  function buildCreatures() {
+    if (typeof MOBS !== 'undefined') {
+      for (const [k, m] of Object.entries(MOBS)) {
+        if (!m || typeof m !== 'object') continue;
+        const lines = [];
+        const st = [];
+        if (m.lv != null) st.push('Level ' + m.lv);
+        if (m.hp != null) st.push(m.hp + ' HP');
+        if (m.atk != null) st.push(m.atk + ' ATK');
+        if (m.xp != null) st.push(m.xp + ' XP');
+        if (Array.isArray(m.gold)) st.push(m.gold[0] + '–' + m.gold[1] + ' gold');
+        if (st.length) lines.push(st.join(' · '));
+        const bio = [...new Set((m.biomes || []).map(biomeName).filter(Boolean))];
+        if (bio.length) lines.push('Found in: ' + bio.join(', '));
+        const drops = (m.drops || []).map(d => { if (Array.isArray(d)) { const q = d[2] != null && d[3] != null && d[3] !== d[2] ? d[2] + '–' + d[3] : (d[2] != null ? String(d[2]) : ''); return itemName(d[0]) + (d[1] != null ? ' ' + pct(d[1]) : '') + (q && q !== '1' ? ' (×' + q + ')' : ''); } return txt(d); }).filter(Boolean);
+        if (drops.length) lines.push('Drops: ' + drops.join(', '));
+        const beh = BEH[m.beh] || (m.passive ? BEH.passive : '');
+        const desc = (m.beh === 'boss' ? 'A biome boss creature. ' : 'A wild creature. ') + (beh || 'Fight it with Attack, Auto-Attack, or skills.') + ' Wild creatures spawn at least 12 tiles outside towns and villages, and stop attacking once you are inside a Protection Zone.';
+        add('Creatures & Monsters', m.n || k, desc, lines, k.replace(/_/g, ' ') + ' monster creature ' + (m.beh || '') + ' ' + bio.join(' '));
+      }
+    }
+    try {
+      for (const b of (TL_MMO.WORLD_BOSSES || [])) {
+        const lines = [];
+        const st = [];
+        if (b.hp) st.push(b.hp + ' HP'); if (b.atk) st.push(b.atk + ' ATK'); if (b.def) st.push(b.def + ' DEF'); if (b.xp) st.push(b.xp + ' XP'); if (b.gold) st.push(b.gold + ' gold');
+        if (st.length) lines.push(st.join(' · '));
+        if (b.biomeHint) lines.push('Area: ' + txt(b.biomeHint));
+        if (b.drop) lines.push('Drops: ' + itemName(b.drop));
+        lines.push('Watch for telegraphed attacks that show where the boss is about to strike.');
+        add('Creatures & Monsters', b.name, 'A World Boss. World bosses appear during boss raids announced in the 🐉 Raids & World chat tab. Team up with friends or your Clan to defeat it.', lines, 'world boss raid');
+      }
+    } catch (_) {}
+    try {
+      for (const t of (TL_RAIDS.TERRITORIES || [])) add('Creatures & Monsters', 'Hunting Ground: ' + t.name, 'A monster territory for ' + txt(t.tier) + '. Pick hunting grounds close to your level and move to harder areas as you grow.', ['Biomes: ' + (t.biomes || []).map(biomeName).filter(Boolean).join(', ')], 'territory hunting area level');
+    } catch (_) {}
+    try {
+      for (const p of (TL_MMO.PETS || [])) add('Creatures & Monsters', 'Loot Pet: ' + p.name, txt(p.desc) + ' Buy and summon loot pets from Adventures → 🐎 Mounts & Pets.', [p.cost ? 'Cost: ' + p.cost + ' gold' : '', p.lootRange ? 'Loot range: ' + p.lootRange + ' tiles' : ''].filter(Boolean), 'pet loot companion');
+    } catch (_) {}
+    try {
+      for (const [k, c] of Object.entries(TL_TAME.CLASSES || {})) add('Quests & Progression', 'Summoner Class: ' + c.n, txt(c.desc) + ' Choose a summoner class at a Class Master building to improve taming and summons.', [], 'taming summon class ' + k);
+    } catch (_) {}
+  }
+
+  function buildTowns() {
+    try {
+      for (const s of SETTLEMENTS) {
+        add('Towns & Activities', s.name + ' (' + cap(s.type) + ')', txt(s.desc) + ' ' + (s.type === 'town' ? 'A town' : 'A village') + ' with shops, services and a local currency. Most of the town is open to PvP, but Banks, Temples, Courthouses, owned houses and pubs are Protection Zones.', ['Local currency: ' + txt(s.cur), (G('TL_PUBS') && TL_PUBS.storeNames && TL_PUBS.storeNames[s.id]) ? 'Store: ' + txt(TL_PUBS.storeNames[s.id]) : '', 'Map location: ' + s.x + ', ' + s.y].filter(Boolean), 'town village settlement ' + s.type);
+      }
+    } catch (_) {}
+    const BDESC = {
+      bank: 'Deposit and withdraw gold and items safely. Banks are Protection Zones.',
+      townhall: 'Town records, offices and settlement business.',
+      courthouse: 'Court hearings, expungement petitions, bail and royal pardons for skulls. A Protection Zone.',
+      jail: 'Where arrested players are held.',
+      shop: 'Buy and sell goods with the Merchant.',
+      trainer: 'The Hall of Arts, where skills are trained.',
+      inn: 'Rest at the inn with the Innkeeper.',
+      forge: 'Smithing services from the Master Smith.',
+      store: 'A storefront shop run in the settlement.',
+      house: 'A house. Buyable houses can be owned, and owned houses are Protection Zones.',
+      dock: 'Skyship Dock, run by the Dockmaster.',
+      pub: 'A medieval pub with a barkeep and game tables: Blackjack, Texas Hold\'em and 2-player Chess. Pubs are Protection Zones.',
+      cm_druid: 'Class Master building of Archdruid Rowan. Study the picture lessons and pass the exam to unlock Druid class skills.',
+      cm_necro: 'Class Master building of Lich-Lord Malakor. Study the picture lessons and pass the exam to unlock Necromancer class skills.',
+      cm_beast: 'Class Master building of Huntress Kaelen. Study the picture lessons and pass the exam to unlock Beastmaster class skills.',
+      cm_arcane: 'Class Master building of Archmage Seraphina. Study the picture lessons and pass the exam to unlock Arcane Summoner class skills.'
+    };
+    try {
+      for (const [k, n] of Object.entries(BNAME)) add('Towns & Activities', n, BDESC[k] || 'A building in the settlements. Walk to its door and use ✋ Interact or press E to enter.', ['Enter: walk to the door and tap ✋ Interact (or press E).'], 'building ' + k);
+    } catch (_) {}
+    try {
+      for (const d of (TL_ZONES.dungeons || [])) add('Towns & Activities', 'Dungeon: ' + d.name, 'A multi-floor underground dungeon (' + txt(d.theme) + ' theme). Find its entrance in the wild, enter with ✋ Interact, and use ⬇ Floor to go deeper or 🚪 Exit to Overworld to leave. Dungeons hold tougher creatures, chests and loot.', ['Entrance near: ' + d.x + ', ' + d.y], 'dungeon cave underground');
+    } catch (_) {}
+    try {
+      for (const p of (TL_PUBS.pubs || [])) add('Towns & Activities', p.name, 'The medieval pub in ' + txt(p.townName) + ', tended by ' + txt(p.barkeep) + '. "' + txt(p.motto) + '" Enter and walk to a table, then tap ✋ Interact to play Blackjack, Texas Hold\'em or Chess. The pub is a Protection Zone.', [], 'pub tavern bar games');
+    } catch (_) {}
+    try {
+      const f = TL_AUBBOOM.getFountain();
+      add('Towns & Activities', (f && f.name) || 'Aubboom Wishing Fountain', 'The Aubboom Wishing Fountain stands in Aubboom Plaza in Eden, a tribute to Aubboom, co-owner of Tony\'s Life. Stand beside it and tap ✋ Interact to make a wish and receive the Aubboom Blessing: +15% XP and +15% Loot Luck for 30 minutes.', f ? ['Location: Eden, ' + f.x + ', ' + f.y] : [], 'fountain wish aubboom blessing plaza');
+    } catch (_) {}
+    try {
+      const lm = TL_EXPANSION.getLandmarks();
+      if (lm.slayerMaster) add('Towns & Activities', lm.slayerMaster.name, 'Talk to the Slayer Master (✋ Interact) to take Slayer Contracts: hunt a set number of a creature for rewards and Slayer points, which buy Slayer perks.', [], 'slayer contracts master');
+      if (lm.riftPortal) add('Towns & Activities', lm.riftPortal.name, 'Enter the Endless Rift here. Each floor is harder than the last and has a random modifier. Clear floors for XP and loot.', [], 'rift portal endless');
+      for (const sh of (lm.shrines || [])) add('Towns & Activities', sh.name, 'A capturable wilderness shrine. Clans capture it by holding it, and the Clan that holds it gains ' + txt(sh.bonus) + '.', ['Bonus: ' + txt(sh.bonus), 'Location: ' + sh.x + ', ' + sh.y], 'shrine clan capture wilderness');
+    } catch (_) {}
+    try {
+      for (const a of (TL_RAIDS.RAID_ARENAS || [])) add('Towns & Activities', 'Raid Arena: ' + a.name, 'A raid spawn point in the ' + txt(a.biome) + '. Boss raids and horde raids start here after a countdown announced in chat.', ['Location: ' + a.x + ', ' + a.y], 'raid arena boss');
+    } catch (_) {}
+    const TOTEM = { vote: ['Voting Totem', 'Vote in settlement matters such as council decisions.'], clan: ['Clan Totem', 'Open Clan options: create or join a Clan, see Clan info and the Clan hall.'], name: ['Name Totem', 'Change your character name for a fee. Reserved owner and co-owner names are protected.'], options: ['Options Totem', 'Settlement options and settings.'], cosmetic: ['Cosmetic Totem', 'Customize the look of your character, employees and summons: sprites, themes, colors, opacity, and the 🛡️ Insignia & Crest tab with 100 wearable insignias.'] };
+    try {
+      const kinds = [...new Set((W.totems || []).map(t => t.kind))];
+      for (const k of kinds) { const t = TOTEM[k] || [cap(k) + ' Totem', 'A town totem. Stand beside it and tap ✋ Interact to use it.']; add('Towns & Activities', t[0], t[1] + ' Stand beside it and tap ✋ Interact.', [], 'totem ' + k); }
+    } catch (_) {}
+    try { for (const b of BIOME_NAME) if (b) add('Towns & Activities', 'Biome: ' + b, 'One of the biomes of the 360×360 world. Each biome has its own terrain, resources and creatures.', [], 'biome region area'); } catch (_) {}
+  }
+
+  function buildProgression() {
+    // Skills & spells
+    try { for (const s of TL_SKILLS.skills) add('Quests & Progression', 'Skill: ' + s.n, txt(s.activeDesc) + ' Learn it at the 🎓 School with picture-based studies, then pass the exam to unlock it.', ['Passive: ' + txt(s.passive), 'Active cost: ' + s.cost + ' · Cooldown ' + s.cd + 's'], 'school skill study exam'); } catch (_) {}
+    try { for (const s of TL_CLASSMASTER.SKILLS) add('Quests & Progression', 'Class Skill: ' + s.n, txt(s.desc) + ' A ' + cap(s.cls) + ' class skill (tier ' + s.tier + ') unlocked by studying with the Class Master and passing the exam.', [], 'class master skill ' + s.cls); } catch (_) {}
+    try { for (const [k, s] of Object.entries(SPELLS)) add('Quests & Progression', 'Spell: ' + s.n, txt(s.s), ['Aether cost: ' + s.cost, s.dmg ? 'Damage: ' + s.dmg : '', s.heal ? 'Heals: ' + s.heal : '', s.el ? 'Element: ' + cap(s.el) : ''].filter(Boolean), 'spell magic ' + k); } catch (_) {}
+    try { for (const [k, v] of Object.entries(P.skills || {})) add('Quests & Progression', 'Life Skill: ' + cap(k), 'A gathering or crafting skill that rises as you ' + ({ mining: 'mine ore', foraging: 'forage herbs and plants', fishing: 'catch fish', hunting: 'hunt game', crafting: 'craft items', smithing: 'smith metal items' }[k] || 'practice it') + '. Higher levels unlock better results and recipes.', [], 'skill level ' + k); } catch (_) {}
+    // Starter guide quest chain (mod27)
+    const STARTER = [
+      ['Defeat your first monster', 'Find a low-level creature outside town and defeat it with Attack or Auto-Attack.', 50, 40],
+      ['Use an Active Skill or Quick Item', 'Use a skill on the ⚡ Skills page (such as Dash) or a quick item on the 🎒 Items page.', 60, 50],
+      ['Visit the Cosmetic Totem', 'Find the Cosmetic Totem in town and use ✋ Interact to open customization.', 75, 60],
+      ['Accept a Slayer Contract or Tame', 'Take a Slayer Contract from the Slayer Master, or capture a weakened creature with a capture item.', 100, 80],
+      ['Enter a Dungeon or Endless Rift', 'Enter any dungeon entrance or the Endless Rift Portal.', 150, 120]
+    ];
+    STARTER.forEach((s, i) => add('Quests & Progression', 'Starter Guide ' + (i + 1) + ': ' + s[0], s[1] + ' Completing it rewards ' + s[2] + ' gold and ' + s[3] + ' XP. Follow the Starter Guide widget, or reopen it from the 🧩 HUD drawer.', [], 'quest starter guide beginner'));
+    const DAILY = [['Chop 10 trees', 250, 120], ['Mine 10 ore', 300, 140], ['Catch 5 fish', 220, 110], ['Forage 5 herbs or pelts', 180, 90], ['Defeat 10 monsters', 350, 180], ['Clear 1 Rift floor', 500, 250]];
+    for (const d of DAILY) add('Quests & Progression', 'Daily Goal: ' + d[0], 'One of the Daily Mini-Goals. Three are picked each day; finish one and claim ' + d[1] + ' gold and ' + d[2] + ' XP. Open Adventures → 📅 Daily Goals. Logging in on consecutive days builds a login streak.', [], 'daily goal quest streak');
+    try { for (const a of TL_ACHIEVE.list) add('Quests & Progression', 'Achievement: ' + a.name, txt(a.desc), ['Goal: ' + a.goal, 'Reward: ' + a.gold + ' gold, ' + a.xp + ' XP'], 'achievement'); } catch (_) {}
+    try {
+      for (const m of (TL_MMO.MOUNTS || [])) add('Quests & Progression', 'Mount: ' + m.name, txt(m.desc) + ' Buy and ride mounts from Adventures → 🐎 Mounts & Pets, and toggle riding with the 🐎 Mount button.', [m.cost ? 'Cost: ' + m.cost + ' gold' : '', m.spdMult ? 'Speed: ×' + m.spdMult : ''].filter(Boolean), 'mount ride horse');
+    } catch (_) {}
+    try { for (const c of (TL_INSIGNIAS.categories || [])) add('Quests & Progression', 'Insignias: ' + txt(c.label).replace(/^[^\w]+/, ''), 'A category of wearable insignias and family crests. Choose one in the Cosmetic Totem → 🛡️ Insignia & Crest tab, pick a frame, colors and placement (Chest Tabard, Cloak / Back, or Floating Shoulder), then Apply & Save.', [], 'insignia crest cosmetic'); } catch (_) {}
+
+    const CUR = [
+      ['Getting Started', 'Create a character in Single Player or Join Realm. Follow the Starter Guide, gather with the ✨ Actions page, sell goods at shops, and fight low-level creatures near towns. Tap ❓ Help any time and search for anything you see.', 'beginner start new player progress'],
+      ['Progression Guide', 'Early: chop, mine, fish and forage, craft basic tools, Planks, Ingots and food, and hunt Level 1–5 creatures in the Starter Meadows. Next: craft better weapons and armor, learn skills at the School, take Slayer Contracts, and try dungeons. Later: Class Masters, taming and summons, Endless Rifts, world boss raids, mounts, houses, and Clans.', 'progress level up guide path'],
+      ['Clans', 'Clans are groups of up to 25 players with Clan tags. Create or join a Clan at the Clan Totem or from 🛡️ Social → 🛡️ Clans. Clans share a Clan Vault, Clan Chat and can declare Clan Wars, and can capture wilderness shrines for bonuses. Creating a Clan costs 500 gold.', 'clan clans social group vault war'],
+      ['Clan Vault, Clan Chat & Clan Wars', 'Clan members share a Clan Vault for items, talk in Clan Chat, and can declare Clan Wars on other Clans. Clan leaders and higher ranks manage invites, kicks, promotions and the coffers.', 'clan vault chat war'],
+      ['Houses & Real Estate', 'Buy houses from 🏪 Economy → 🏠 Houses & Real Estate. Owned houses are Protection Zones. Houses have bills every 24 hours with a 12-hour grace period before foreclosure, and the council can vote on evictions.', 'house estate housing property rent bill foreclosure'],
+      ['Clan Halls', 'Clans can own a Clan hall, a shared Clan building managed like other property.', 'clan hall'],
+      ['Dungeons', 'Dungeons are multi-floor underground areas with tougher creatures, chests and loot. Enter at a dungeon entrance with ✋ Interact, go deeper with ⬇ Floor, and leave with 🚪 Exit to Overworld. Bring food, potions, a Torch and Lockpicks.', 'dungeon floors underground'],
+      ['World Bosses, Boss Raids & Horde Raids', 'Raids start with a countdown at raid arenas and are announced in the 🐉 Raids & World chat tab. Automatic server events happen only 1–3 times per 24 hours. Defeat the vanguard wave and then the boss; bosses telegraph their attacks on the ground before striking.', 'raid boss horde event'],
+      ['Weather & Day/Night', 'The world has a day/night cycle and weather: clear, rain, storm, snow and fog. Weather changes at random every 8–16 hours. Use a Torch at night to see farther.', 'weather rain fog snow storm night day blood moon'],
+      ['Protection Zones & PvP', 'Open PvP is on in most of the world. Protection Zones (Banks/Depots, Temples, Courthouses, owned houses and pubs) disable PvP, and monsters stop damaging you there. New players from Level 1–10 have a Novice PvP Shield, which can be turned off.', 'pvp pz protection zone novice shield'],
+      ['Skulls & Court', 'Unjustified PvP kills give a White, Red or Black skull. Red skulls decay after 3 days and Black skulls after 7 days. Red- and black-skull players drop their belongings on death as loot bags. Use the Courthouse for hearings, expungement, bail or a royal pardon.', 'skull red black white court justice'],
+      ['Death Loot Bags', 'When a player drops belongings on death, a loot bag appears that everyone can see and pick up. Your death location is marked on the map.', 'death loot bag'],
+      ['Duels & Trading', 'Use 🛡️ Social → 🏟️ Duel Arena for No-Skull duels, and 🛡️ Social → 🔄 Trade for direct player trading.', 'duel trade'],
+      ['Slayer Contracts & Bestiary', 'Take contracts from the Slayer Master to hunt specific creatures for rewards and Slayer points. Spend points on perks such as Beastmaster\'s Fury, Treasure Hunter, Quickened Reflexes and Slayer\'s Crest. The Bestiary tracks creatures you have faced.', 'slayer bestiary contracts'],
+      ['Endless Rifts', 'Enter at the Endless Rift Portal. Floors scale up in difficulty and each has a modifier such as Blood Moon, Frenzied Mobs, Treasure Trove or Arcane Surge.', 'rift endless'],
+      ['Taming & Summons', 'Weaken a creature, then use a capture item: Taming Snare, Soul Crystal or Druid\'s Binding Orb. Captured creatures can be summoned to fight for you from 🎒 Bag → 🐾 Summons. Capture limits depend on your Summoning skill and summoner class.', 'tame capture summon pet'],
+      ['School & Class Masters', 'Learn skills at the 🎓 School through picture-based studies and exams. Class Master buildings teach Druid, Necromancer, Beastmaster and Arcane Summoner class skills the same way.', 'school class master exam'],
+      ['Mounts & Loot Pets', 'Buy mounts to move faster and loot pets to pick up nearby gold and drops automatically (Adventures → 🐎 Mounts & Pets).', 'mount pet'],
+      ['Honing, Gems & Dyes', 'Improve gear with +1 to +10 honing and gem sockets (🏪 Economy → 💎 Honing & Gems). Craft dyes to recolor armor, cloaks, weapons and shields.', 'honing gems socket dye'],
+      ['Auction House, Shops & Currencies', 'Buy and sell with other players at 🏪 Economy → 🏛️ Global Auction. Settlements have named stores and their own local currencies that can be exchanged.', 'auction shop market currency economy'],
+      ['Employees & Jobs', 'Hire employees to work jobs such as Hunter, Farmer, Miner, Woodcutter, Forager and Fisher, gathering goods for you.', 'employees jobs workers'],
+      ['Friends, Groups & Map Markers', 'Add friends and form a Group / Party from 🛡️ Social → 🤝 Friends & Group. Place color-coded map markers and share them with your Clan or friends.', 'friends group party markers social'],
+      ['Accounts & Cloud Saves', 'Sign in or create an account with your email or username to keep cloud character saves across devices. Saves also happen on interactions and every hour.', 'account login sign in save cloud'],
+      ['Aubboom Blessing & Starlight Aura', 'Make a wish at the Aubboom Wishing Fountain in Aubboom Plaza, Eden, for the Aubboom Blessing (+15% XP and +15% Loot Luck for 30 minutes). The Aubboom Starlight Aura is a cosmetic tribute to Aubboom, co-owner of Tony\'s Life.', 'aubboom blessing aura fountain']
+    ];
+    for (const c of CUR) add('Quests & Progression', c[0], c[1], [], c[2]);
+
+    const ACT = [
+      ['Blackjack', 'Pub card game against the dealer with gold bets. Get closer to 21 than the dealer without going over. Actions: Hit, Stand, Double Down and Split. A natural blackjack pays 3:2. Walk to the Blackjack Table in any pub and tap ✋ Interact.', 'pub cards 21 dealer bet'],
+      ['Texas Hold\'em', 'Pub poker against 3 pub regulars. Each player gets 2 hole cards and shares 5 community cards; make the best 5-card hand. Blinds, raises and all-in are supported, and Cash Out turns your chips back into gold. Walk to the Texas Hold\'em Table in a pub and tap ✋ Interact.', 'pub poker cards holdem bet'],
+      ['2-Player Chess', 'Two chess tables per pub. The first player interacts, sets a gold wager and plays White; a second player interacts and accepts Black, and both boards stay in sync online. Tap a piece, then tap a square to move; legal moves are highlighted. Full rules: castling, en passant, promotion, check and checkmate. The winner receives 2× the wager. Solo Tavern AI and 2-Player Local modes are also available.', 'pub chess board game wager'],
+      ['Fishing', 'Stand near water and tap 🎣 Fish on the ✨ Actions page, or use Interact. Catch fish such as River Minnow, Silver Trout and Golden Carp to cook, sell or use in recipes. Your Fishing skill improves as you fish.', 'fish water rod'],
+      ['Hunting', 'Hunt game and set traps from Adventures → 🎣 Fishing & Hunting. Hunting yields Prime Venison, Thick Pelt, Stag Antlers, Wolf Fangs and Bones used in recipes.', 'hunt trap game'],
+      ['Woodcutting', 'Tap 🪓 Chop Tree on the ✨ Actions page to walk to the nearest tree and chop it for logs (Oak, Pine, Birch, Palm).', 'chop tree wood'],
+      ['Mining', 'Tap ⛏️ Mine Ore on the ✨ Actions page to walk to the nearest rock and mine ore, stone, crystals or shards.', 'mine ore pickaxe'],
+      ['Foraging', 'Tap 🌿 Forage on the ✨ Actions page to gather the nearest herbs, wheat, turnips, mushrooms or vines.', 'forage herb harvest'],
+      ['Herb Gardening', 'Plant herb crops and harvest them when grown for extra herbs.', 'garden plant herb crop']
+    ];
+    for (const a of ACT) add('Towns & Activities', a[0], a[1], [], a[2]);
+  }
+
+  function buildButtons() {
+    const B = [
+      ['❓ Help (toolbar)', 'Opens this Help window: a searchable glossary of every button, creature, item, recipe, quest, town and activity in Tony\'s Life. Type in the search bar or tap a category, and close with ×, Esc, or by tapping outside.', 'help glossary search'],
+      ['🎒 Bag (toolbar)', 'Opens your inventory. The small ▾ caret opens Bag & Inventory options: Inventory / Bag, Equipment / Character, Gear Loadouts, Crafting, Skills / Arts and Summons.', 'bag inventory toolbar'],
+      ['⚔️ Adventures (toolbar)', 'Opens adventure options: Quests, Daily Goals, Slayer Contracts, Bestiary, Endless Rifts, Bounty Board, World Bosses / Raids, Attack, Auto-Attack, Mounts & Pets, Fishing & Hunting, School, Class Masters, Combat & Ledger and Encyclopedia.', 'adventures toolbar quests'],
+      ['🛡️ Social (toolbar)', 'Opens social options: Clans, Friends & Group, Trade, Duel Arena, Chat and Court & Skulls.', 'social toolbar clan friends'],
+      ['🏪 Economy (toolbar)', 'Opens economy options: Shops / Store, Global Auction, Houses & Real Estate, Bank / Depot, Employees, Honing & Gems, Realm Ledger and Council & Evictions.', 'economy toolbar shop bank'],
+      ['🗺️ Map (toolbar)', 'Opens the full world map.', 'map toolbar world map'],
+      ['🎥 Camera (toolbar)', 'Opens camera controls: Rotate Left, Tilt / Angle, Rotate Right, Zoom Out, Reset Camera, Zoom In, and display modes Window, Minimize and Full-Screen.', 'camera toolbar zoom rotate'],
+      ['⚙️ Settings (toolbar)', 'Opens Settings with 5 tabs: 🎮 Gameplay, ✨ Visual Effects, 🧩 HUD Layout, 🎵 Audio & Music and 👤 Account. The ▾ caret opens Saves, Save Now and Game Menu.', 'settings toolbar options'],
+      ['⋮⋮ Drag handle (toolbar)', 'Drag to move the bottom toolbar. The – button minimizes it and × hides it (reopen from Settings → HUD Layout & Widgets).', 'move minimize hide toolbar'],
+      ['⚡ Skills (skill bar tab)', 'Shows the Skills page of the bar above the toolbar: 💚 Heal, ✋ Interact, and active skills Dash, Whirlwind, Arcane Nova, Aegis Heal and Frenzy.', 'skills bar tab'],
+      ['🎒 Items (skill bar tab)', 'Shows the Items page: quick-use items such as potions, Lockpick, Torch, Town Recall Scroll and Bandages. Tap ⚙ to assign quick-use items.', 'items bar quick use tab'],
+      ['✨ Actions (skill bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look and ✋ Interact.', 'actions gather bar tab'],
+      ['⚙️ Customize Skill Bar', 'Choose which buttons appear on the Skills, Items and Actions pages and their order.', 'customize skill bar'],
+      ['💚 Heal [Q]', 'Quick-Heal: uses your best healing potion or food. Hotkey Q.', 'heal quick heal potion'],
+      ['✋ Interact', 'Uses the nearest interactive object: enters buildings, talks to NPCs and totems, makes a wish at the Aubboom Wishing Fountain, fishes, chops, mines, forages, opens loot or plays a pub table. It is on both the Skills page and the Actions page, and its label changes to show what is in range (for example Chop or Enter).', 'interact use enter'],
+      ['💨 Dash', 'Active skill (key 1): burst dash 3.5 tiles toward your facing or target with brief dodge immunity.', 'dash skill dodge'],
+      ['🌪️ Whirlwind', 'Active skill (key 2): 360° spin striking all nearby enemies within 3.2 tiles.', 'whirlwind skill aoe'],
+      ['🔥 Arcane Nova', 'Active skill (key 3): launches an explosive arcane fireball toward the target or facing.', 'arcane nova fireball skill'],
+      ['🛡️ Aegis Heal', 'Active skill (key 4): restores 30% Max HP and grants a protective golden shield for 8s.', 'aegis heal skill shield'],
+      ['⚡ Frenzy', 'Active skill (key 5): buffs active summons and employees (+45% damage, +35% speed) for 10s.', 'frenzy skill summons'],
+      ['🪓 Chop Tree', 'Walks to the nearest tree and chops it for logs.', 'chop tree woodcutting actions'],
+      ['⛏️ Mine Ore', 'Walks to the nearest rock and mines ore, stone or crystals.', 'mine ore mining actions'],
+      ['🎣 Fish', 'Walks to the nearest fishing spot and fishes.', 'fish fishing actions'],
+      ['🌿 Forage', 'Walks to the nearest plant and gathers herbs, crops or vines.', 'forage gathering actions'],
+      ['🔁 Auto', 'Auto-Gather: repeats your last gathering action on the next nearest resource until you stop it.', 'auto gather continuous'],
+      ['👁️ Look', 'Highlights up to the 14 closest interactive objects within 12 tiles with a cyan ring and a name tag showing what it is and what you can do (for example "Birch Tree · Chop"). Fades after 7 seconds or when tapped again. Runs on your device only.', 'look highlight tags nearby interactive'],
+      ['🎽 Loadouts', 'Save and switch gear loadouts.', 'loadouts gear'],
+      ['🗡️ Attack', 'Attacks with your equipped weapon. Hotkey Space on PC.', 'attack fight space'],
+      ['⚔️ Auto-Attack', 'Turns on automatic attacking. Auto-Attack Pro adds Follow Creatures, Distance Auto-Attack with a 2–10 tile range slider, and a 🔔 alarm for low HP, PvP or bosses.', 'auto attack follow alarm'],
+      ['✨ Skills (menu)', 'Opens the Skills / Arts window.', 'skills arts'],
+      ['🐾 Summons', 'Opens your captured creatures and summons.', 'summons taming'],
+      ['🧭 Quests', 'Shows your quests and the Starter Guide.', 'quests'],
+      ['📅 Daily Goals', 'Shows today\'s Daily Mini-Goals and login streak.', 'daily goals streak'],
+      ['📚 Encyclopedia', 'Opens the searchable Item Encyclopedia / Cyclopedia with item stats, sources and recipes.', 'encyclopedia cyclopedia items'],
+      ['💬 Chat', 'Opens chat with tabs: 📜 All, Realm, Group, Invites, 📡 Server Events, 🐉 Raids & World and ⚔️ Game Log. 🧹 Clear clears the active tab.', 'chat tabs clear'],
+      ['🧩 HUD', 'HUD drawer to show, hide or reset windows and widgets, including Clean View (Hide All) and Restore All.', 'hud widgets drawer layout'],
+      ['Pop-out Map', 'Small map on screen. Mouse wheel or + / − zooms 1× to 6×, drag pans, ⌖ recenters on you, and a short click or tap sets a waypoint. The label shows the place and coordinates.', 'minimap pop out map zoom waypoint'],
+      ['🐎 Mount', 'Mount or dismount your mount.', 'mount ride'],
+      ['🎒 Loot Bag', 'Opens a nearby loot bag to take its contents.', 'loot bag'],
+      ['Player Card', 'Shows your health, Aether, level and gold. Tap ▲ to collapse it to a compact view.', 'player card vitals hud'],
+      ['Window / Minimize / Full-Screen', 'Display modes in the 🎥 Camera menu. On iPhone, Full-Screen gives an immersive view; tap Exit Full-Screen to restore the HUD.', 'window minimize fullscreen display'],
+      ['☰ Saves / Game Menu', 'Save slots, characters and the Game Menu, including ❓ Help / Controls with the keyboard guide and 📜 Rules & Terms.', 'saves menu characters rules'],
+      ['📜 Rules & Terms', 'Shows the game rules and terms.', 'rules terms'],
+      ['🔑 Sign In / ✨ Create Account', 'Sign in with your email or username, or create an account, to use cloud saves across devices.', 'sign in account register login'],
+      ['Keyboard: WASD / Arrows', 'Move your hero in 4 directions.', 'keyboard move controls'],
+      ['Keyboard: Click / Tap Ground', 'Walk to that location or interact.', 'mouse touch move'],
+      ['Keyboard: E', 'Enter a nearby building or dungeon.', 'keyboard enter'],
+      ['Keyboard: Q', 'Quick-Heal with best potion or food.', 'keyboard heal'],
+      ['Keyboard: B / I', 'Open Bag & Equipment.', 'keyboard bag'],
+      ['Keyboard: C', 'Open Character & Stats.', 'keyboard character'],
+      ['Keyboard: M', 'Open World Map.', 'keyboard map'],
+      ['Keyboard: L', 'Open Ledger & History.', 'keyboard ledger'],
+      ['Keyboard: Esc', 'Close the open menu or window (also closes Help).', 'keyboard escape close'],
+      ['Two-finger Pinch', 'Pinch to zoom the camera in or out on touch screens.', 'pinch zoom touch'],
+      ['⬇ Floor / 🚪 Exit to Overworld', 'Dungeon buttons: go down to the next dungeon floor, or leave the dungeon or building interior.', 'dungeon floor exit'],
+      ['Overhead HP & Aether Bars', 'Bars above characters showing health and Aether. Show, hide or change opacity in Settings.', 'overhead bars health mana']
+    ];
+    for (const b of B) add('Buttons & Controls', b[0], b[1], [], b[2]);
+  }
+
+  function buildIndex() {
+    if (INDEX) return INDEX;
+    INDEX = []; seen.clear();
+    const steps = [buildButtons, buildCreatures, buildItems, buildRecipes, buildProgression, buildTowns];
+    for (const fn of steps) { try { fn(); } catch (e) { window.__tl49Err = String(e && e.stack || e); } }
+    for (const e of INDEX) {
+      e.hay = norm(e.title + ' ' + e.cat + ' ' + e.desc + ' ' + e.details.join(' ') + ' ' + e.kw);
+      e.nt = norm(e.title);
+    }
+    return INDEX;
+  }
+
+  // ---------------- UI ----------------
+  let wrap = null, listEl = null, countEl = null, searchEl = null, clearBtn = null, pillsEl = null;
+  let curCat = 'All', query = '', built = false, renderT = 0, lastFocus = null;
+  const MAX_RENDER = 5000;
+
+  function buildUI() {
+    if (wrap) return;
+    wrap = document.createElement('div');
+    wrap.id = 'tl49Wrap';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-label', 'Help glossary');
+    wrap.innerHTML =
+      '<div id="tl49Card">' +
+        '<div class="h49-head"><div><h3>❓ Help &amp; Glossary</h3><span class="sub">Search buttons, creatures, items, recipes, quests, towns and activities</span></div><button type="button" id="tl49Close" aria-label="Close Help">×</button></div>' +
+        '<div class="h49-search"><span class="mag">🔎</span><input id="tl49Search" type="search" placeholder="Search Help… e.g. Look, chess, craft, wolf" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search Help"><button type="button" id="tl49Clear" aria-label="Clear search">×</button></div>' +
+        '<div id="tl49Pills" role="tablist"></div>' +
+        '<div id="tl49Count" aria-live="polite"></div>' +
+        '<div id="tl49List"></div>' +
+        '<div id="tl49Foot">Tony\'s Life · Owner: TonyJuice420 "A.V" · Co-Owner: Aubboom "A.V"</div>' +
+      '</div>';
+    document.body.appendChild(wrap);
+    listEl = wrap.querySelector('#tl49List');
+    countEl = wrap.querySelector('#tl49Count');
+    searchEl = wrap.querySelector('#tl49Search');
+    clearBtn = wrap.querySelector('#tl49Clear');
+    pillsEl = wrap.querySelector('#tl49Pills');
+
+    wrap.addEventListener('pointerdown', (e) => { if (e.target === wrap) wrap.__downOutside = true; else wrap.__downOutside = false; });
+    wrap.addEventListener('click', (e) => { if (e.target === wrap && wrap.__downOutside) close(); });
+    wrap.querySelector('#tl49Close').addEventListener('click', (e) => { e.stopPropagation(); close(); });
+    searchEl.addEventListener('input', () => { query = searchEl.value; clearBtn.classList.toggle('show', !!query); render(); });
+    searchEl.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { if (searchEl.value) { searchEl.value = ''; query = ''; clearBtn.classList.remove('show'); render(); } else close(); } });
+    searchEl.addEventListener('keyup', (e) => e.stopPropagation());
+    clearBtn.addEventListener('click', () => { searchEl.value = ''; query = ''; clearBtn.classList.remove('show'); render(); try { searchEl.focus({ preventScroll: true }); } catch (_) {} });
+    pillsEl.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-cat]');
+      if (!b) return;
+      curCat = b.dataset.cat;
+      render();
+    });
+    built = true;
+  }
+
+  function scheduleRender() {
+    if (renderT) clearTimeout(renderT);
+    renderT = setTimeout(() => { renderT = 0; render(); }, 40);
+  }
+
+  function matches(e, tokens) {
+    for (const t of tokens) if (!e.hay.includes(t)) return false;
+    return true;
+  }
+
+  function render() {
+    const idx = buildIndex();
+    const tokens = norm(query).split(' ').filter(Boolean);
+    const searched = tokens.length ? idx.filter(e => matches(e, tokens)) : idx;
+    const counts = { All: searched.length };
+    for (const c of CATS) counts[c] = 0;
+    for (const e of searched) counts[e.cat] = (counts[e.cat] || 0) + 1;
+    pillsEl.innerHTML = ['All'].concat(CATS).map(c => '<button type="button" role="tab" data-cat="' + c.replace(/"/g, '') + '" class="' + (c === curCat ? 'on' : '') + '" aria-selected="' + (c === curCat) + '">' + (c === 'All' ? '' : CAT_ICON[c] + ' ') + esc(c) + '<span class="n">' + (counts[c] || 0) + '</span></button>').join('');
+    let res = curCat === 'All' ? searched.slice() : searched.filter(e => e.cat === curCat);
+    if (tokens.length) {
+      const q = tokens.join(' ');
+      res.sort((a, b) => score(b, q, tokens) - score(a, q, tokens) || a.title.localeCompare(b.title));
+    }
+    countEl.textContent = 'Showing ' + res.length + ' of ' + idx.length + ' entries' + (curCat !== 'All' ? ' · ' + curCat : '') + (query.trim() ? ' · "' + query.trim() + '"' : '');
+    if (!res.length) {
+      listEl.innerHTML = '<div class="h49-empty">No Help entries match. Try a shorter word or tap <b>All</b>.</div>';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const e of res.slice(0, MAX_RENDER)) {
+      const card = document.createElement('div');
+      card.className = 'h49-card';
+      card.dataset.cat = e.cat;
+      const t = document.createElement('div'); t.className = 't';
+      const b = document.createElement('b'); b.textContent = (e.icon ? e.icon + ' ' : '') + e.title;
+      const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = e.cat;
+      t.appendChild(b); t.appendChild(badge); card.appendChild(t);
+      if (e.desc) { const p = document.createElement('p'); p.textContent = e.desc; card.appendChild(p); }
+      if (e.details.length) {
+        const ul = document.createElement('ul');
+        for (const d of e.details) { const li = document.createElement('li'); li.textContent = d; ul.appendChild(li); }
+        card.appendChild(ul);
+      }
+      frag.appendChild(card);
+    }
+    if (res.length > MAX_RENDER) {
+      const more = document.createElement('div'); more.className = 'h49-empty';
+      more.textContent = 'Showing the first ' + MAX_RENDER + ' matches. Type more letters or pick a category to narrow the list.';
+      frag.appendChild(more);
+    }
+    listEl.innerHTML = '';
+    listEl.appendChild(frag);
+    listEl.scrollTop = 0;
+  }
+  function score(e, q, tokens) {
+    if (e.nt === q) return 100;
+    if (e.nt.startsWith(q)) return 60;
+    if (e.nt.includes(q)) return 40;
+    let s = 0; for (const t of tokens) if (e.nt.includes(t)) s += 5;
+    return s;
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+  function fitViewport() {
+    if (!wrap || !wrap.classList.contains('open')) return;
+    const vv = window.visualViewport;
+    if (vv && vv.width && vv.height) {
+      wrap.style.top = Math.round(vv.offsetTop || 0) + 'px';
+      wrap.style.left = Math.round(vv.offsetLeft || 0) + 'px';
+      wrap.style.width = Math.round(vv.width) + 'px';
+      wrap.style.height = Math.round(vv.height) + 'px';
+      wrap.style.right = 'auto'; wrap.style.bottom = 'auto';
+    } else {
+      wrap.style.top = '0px'; wrap.style.left = '0px'; wrap.style.width = ''; wrap.style.height = '';
+    }
+  }
+  let vvBound = false;
+  function bindVV(on) {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    if (on && !vvBound) { vv.addEventListener('resize', fitViewport); vv.addEventListener('scroll', fitViewport); vvBound = true; }
+    if (!on && vvBound) { vv.removeEventListener('resize', fitViewport); vv.removeEventListener('scroll', fitViewport); vvBound = false; }
+  }
+
+  function onKey(e) {
+    if (e.key === 'Escape' && wrap && wrap.classList.contains('open')) { e.stopPropagation(); close(); }
+  }
+
+  function open() {
+    buildUI();
+    try { if (window.TL_UI38 && TL_UI38.closePop) TL_UI38.closePop(); } catch (_) {}
+    try { if (window.TL_CAM39 && TL_CAM39.close) TL_CAM39.close(); } catch (_) {}
+    lastFocus = document.activeElement;
+    buildIndex();
+    wrap.classList.add('open');
+    fitViewport();
+    bindVV(true);
+    render();
+    document.addEventListener('keydown', onKey, true);
+    const b = document.getElementById('tl49HelpBtn'); if (b) b.classList.add('on');
+    // Focus search on desktop only, so iPhone does not pop the keyboard open immediately.
+    try { if (window.matchMedia && window.matchMedia('(pointer: fine)').matches && window.innerWidth > 900) searchEl.focus({ preventScroll: true }); } catch (_) {}
+  }
+  function close() {
+    if (!wrap) return;
+    wrap.classList.remove('open');
+    bindVV(false);
+    document.removeEventListener('keydown', onKey, true);
+    const b = document.getElementById('tl49HelpBtn'); if (b) b.classList.remove('on');
+    try { if (searchEl && document.activeElement === searchEl) searchEl.blur(); } catch (_) {}
+  }
+  function toggle() { if (wrap && wrap.classList.contains('open')) close(); else open(); }
+
+  // ---------------- toolbar button ----------------
+  function ensureButton() {
+    const ab = document.getElementById('actionbar');
+    if (!ab) return;
+    let b = document.getElementById('tl49HelpBtn');
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.id = 'tl49HelpBtn';
+      b.className = 'tl38-hub';
+      b.title = 'Help — searchable glossary of everything in the game';
+      b.setAttribute('aria-label', 'Help');
+      b.innerHTML = '<span class="tl-di">❓</span><span class="tl-dl">Help</span>';
+      b.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+      ab.appendChild(b);
+    }
+    if (!b.classList.contains('tl38-hub')) b.classList.add('tl38-hub');
+    if (b.classList.contains('tl38-stash')) { b.classList.remove('tl38-stash'); b.removeAttribute('aria-hidden'); b.tabIndex = 0; }
+    // Keep Help at the end of the toolbar, after Settings.
+    const vis = Array.from(ab.children).filter(c => c !== b && (c.classList.contains('tl38-hub') || c.classList.contains('tl33-tools')));
+    const last = vis[vis.length - 1];
+    if (last && last.nextSibling !== b) ab.insertBefore(b, last.nextSibling);
+    else if (!last && ab.lastElementChild !== b) ab.appendChild(b);
+  }
+  // Other toolbar modules re-order on a timer; piggyback cheaply without our own loop.
+  let pending = false;
+  const mo = new MutationObserver(() => {
+    if (pending) return;
+    pending = true;
+    setTimeout(() => { pending = false; try { ensureButton(); } catch (_) {} }, 200);
+  });
+  function startWatch() {
+    const ab = document.getElementById('actionbar');
+    ensureButton();
+    if (ab) mo.observe(ab, { childList: true });
+    else setTimeout(startWatch, 500);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startWatch); else startWatch();
+  // A few delayed checks cover late toolbar rebuilds, then stop (no permanent timer).
+  [800, 2000, 4000, 8000].forEach(ms => setTimeout(() => { try { ensureButton(); } catch (_) {} }, ms));
+
+  window.TL_HELP49 = {
+    open, close, toggle,
+    entries: () => buildIndex().map(e => ({ cat: e.cat, title: e.title, desc: e.desc, details: e.details.slice() })),
+    counts: () => { const idx = buildIndex(); const c = { All: idx.length }; for (const k of CATS) c[k] = idx.filter(e => e.cat === k).length; return c; },
+    isOpen: () => !!(wrap && wrap.classList.contains('open')),
+    err: () => window.__tl49Err || null
   };
 })();
 
