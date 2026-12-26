@@ -59,7 +59,8 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 
 ## 5. Gathering, Crafting & Economy
 - **Woodcutting, Mining, Fishing, and Foraging/Harvesting**, with hunting.
-- **Easy Gather tab** for one-tap gathering, a nearby-resource indicator, forgiving taps, and Auto-Gather.
+- **Easy Actions tab** (formerly Gather) for one-tap gathering, a nearby-resource indicator, forgiving taps, and Auto-Gather.
+- **👁️ Look** button on the Actions page: highlights up to 14 interactive objects within 12 tiles with a ring and a name tag (for example "Oak Tree · Chop"). It runs only on your device, fades after 7 seconds or when tapped again, and sends nothing to the server.
 - **400+ items** (402 in the current game), all audited with names, descriptions, values, rarity, and sources.
 - **Item Inspector** and searchable in-game **Item Encyclopedia / Cyclopedia** showing where items drop and what they craft into.
 - Multi-use quantity slider for consumables.
@@ -104,7 +105,7 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 - **Windows and HUD widgets can be moved, minimized, and closed**, and reopened from the 🧩 HUD drawer or Settings. Display modes: Full-Screen, Windowed, Minimized.
 - **Minimap** that fills its whole window, including after drag-resizing.
 - **Skills & Items bar** above the bottom toolbar, with **Interact**, **Customize**, quick-use items, and **Aegis Heal**.
-- **Easy Gather tab.**
+- **Easy Actions tab** (formerly Gather).
 - **6-hub bottom toolbar:** 🎒 Bag · ⚔️ Adventures · 🛡️ Social · 🏪 Economy · 🗺️ Map · ⚙️ Settings, plus the **🎥 Camera** menu (camera controls and Window / Minimize / Full-Screen).
 - **Chat tabs** for 📜 All, Realm, Group, Invites, 📡 Server Events, 🐉 Raids & World, and ⚔️ Game Log. Alerts go to these tabs instead of popping up over the game, and every chat window includes a **🧹 Clear** button to clear the active tab independently.
 - **Overhead HP and Mana/Aether bars** with show/hide and opacity options.

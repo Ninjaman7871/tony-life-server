@@ -10,6 +10,16 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Friday, December 25, 2026 — 11:26 PM EST
+### Actions tab & 👁️ Look highlight
+- **Gather tab renamed to Actions:** the skill-bar tab that held Chop Tree, Mine Ore, Fish, Forage, and Auto is now **✨ Actions**. The same name is used in Customize Skill Bar and in the HUD widget list (Skills / Items / Actions Bar). Chop, Mine, Fish, Forage, Auto, and the nearby-resource pill work the same as before.
+- **👁️ Look button** added at the end of the Actions page, on desktop and iPhone. Tapping it highlights nearby interactive objects with a light cyan ring and a floating name tag that says what the object is and what you can do with it, for example "Birch Tree · Chop", "Wild Herb · Forage", "Loose Stone · Pick Up", "The Golden Tankard Pub · Enter Pub", "Aubboom Wishing Fountain · Wish", or "Exit Door · Leave".
+- **Close range only:** Look checks within 12 tiles of your character and shows at most the 14 closest objects. It rescans about every 0.4 seconds while it is on, and tags that would overlap are nudged upward. Tags and rings that sit under the HUD are hidden so they do not cover buttons.
+- **Turns off by itself:** Look fades out after 7 seconds, or right away if you tap Look again. If nothing interactive is close by, a small message says "Nothing interactive close by."
+- **No server load:** Look only reads the world already loaded on your device and draws simple page elements. It sends no requests to the server, and it does no work while it is off.
+- The three white dots sometimes seen on or beside a tree are decorative wildflowers (three small dots, sometimes white, sometimes pink, yellow, or purple). They are scenery only and cannot be gathered.
+- Checked in headless Chrome on desktop (1280×800) and iPhone (390×844): no script errors, the Actions tab and Look button are visible, Look turns on, toggles off, and expires, and no network requests were made while Look was on.
+
 ## Friday, December 25, 2026 — 10:56 PM EST
 ### Cross-device Sign In & Create Account fixes
 - **Sign in with email or username:** the Sign In box only accepted the account email, so typing the username (any capitalization) failed with "Invalid email or password." Sign in now accepts either the email or the username, ignoring capitalization. The field is labeled **Email or Username**.

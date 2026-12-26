@@ -6839,6 +6839,13 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -29035,7 +29042,7 @@ setInterval(() => {
     pill.className = 'sib-pill';
     pill.dataset.mode = 'gather';
     pill.id = 'tlSibGatherTab';
-    pill.textContent = '🪓 Gather';
+    pill.textContent = '✨ Actions'; pill.title = 'Actions — Chop, Mine, Fish, Forage, Auto and Look';
     const itemsPill = head.querySelector('.sib-pill[data-mode="items"]');
     if (itemsPill && itemsPill.nextSibling) head.insertBefore(pill, itemsPill.nextSibling); else head.appendChild(pill);
     pill.addEventListener('click', (e) => { e.stopPropagation(); setGatherMode('gather'); });
@@ -29377,7 +29384,7 @@ setInterval(() => {
     { id: 'map', label: '🗺️ Pop-out Minimap' },
     { id: 'guide', label: '🧭 Starter Guide' },
     { id: 'pvp', label: '⚔️ PvP / PZ Status' },
-    { id: 'skills', label: '⚡ Skills / Items / Gather Bar' }
+    { id: 'skills', label: '⚡ Skills / Items / Actions Bar' }
   ];
   const EXTRA = [
     { id: 'actionbar', label: '🧰 Bottom Action Toolbar', el: () => document.getElementById('actionbar'), pill: false },
@@ -31760,7 +31767,7 @@ setInterval(() => {
   const PAGES = [
     ['skills', '⚡ Skills', '#tlSibSkills'],
     ['items', '🎒 Items', '#tlSibItems'],
-    ['gather', '🪓 Gather', '#tlSibGather']
+    ['gather', '✨ Actions', '#tlSibGather']
   ];
   let barLayout = {};
   try { const s = JSON.parse(lsGet(LS_BAR) || 'null'); if (s && typeof s === 'object') barLayout = s; } catch (_) {}
@@ -37993,6 +38000,293 @@ setInterval(() => {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 
   window.TL_AUTH47 = { cleanText, cleanEmail, cleanIdent, enhance, fitModal };
+})();
+
+</script>
+<script>
+/* mod48-actions-look.js — tony juice 420 — Actions tab: 👁️ Look highlight + name tags for nearby interactive objects (client-side only) */
+(function () {
+  'use strict';
+  const RADIUS = 12;        // close distance in world tiles
+  const MAX_TAGS = 14;      // cap so Look never hurts FPS
+  const DURATION = 7000;    // auto-fade after 7 s
+  const RESCAN_MS = 400;    // throttled rescan while Look is on
+
+  const L = { on: false, until: 0, items: [], lastScan: 0, raf: 0, project: null, tags: [], scans: 0, netAtStart: 0 };
+  const P_ = () => (typeof P !== 'undefined' && P) ? P : null;
+  const running = () => { try { return typeof S !== 'undefined' && S && S.running && !!P_(); } catch (_) { return false; } };
+  const zone = () => { try { return (window.TL_ZONES && TL_ZONES.active) || null; } catch (_) { return null; } };
+  function toast(m, k) { try { if (typeof window.toast === 'function') window.toast(m, k); } catch (_) {} }
+  const cap = s => String(s || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  function itemName(id) { try { return (typeof ITEMS !== 'undefined' && ITEMS[id] && ITEMS[id].n) || cap(id); } catch (_) { return cap(id); } }
+
+  // ---------------- CSS ----------------
+  function css() {
+    if (document.getElementById('tl48Css')) return;
+    const s = document.createElement('style');
+    s.id = 'tl48Css';
+    s.textContent = [
+      '#tlSkillItemBar #tlSibGather.gather-page.sib-page{grid-template-columns:repeat(6,1fr)!important}',
+      '#tlSkillItemBar #tl48LookBtn{order:99}',
+      '#tl48LookBtn .sib-ic{filter:drop-shadow(0 0 3px rgba(140,210,255,.6))}',
+      '#tl48LookBtn.on{border-color:#7fd4ff!important;box-shadow:0 0 10px rgba(90,200,255,.75),0 0 0 1px rgba(127,212,255,.8) inset!important;background:linear-gradient(180deg,rgba(22,62,92,.96),rgba(10,30,48,.97))!important}',
+      '#tl48LookBtn.on .sib-nm{color:#c8f0ff!important}',
+      '#tl48LookLayer{position:fixed;inset:0;pointer-events:none;z-index:31;overflow:hidden;display:none}',
+      '#tl48LookLayer.show{display:block}',
+      '#tl48LookLayer.fade{opacity:0;transition:opacity .6s ease}',
+      '.tl48-ring{position:absolute;border-radius:50%;border:2px solid rgba(140,225,255,.95);box-shadow:0 0 10px rgba(90,200,255,.85),0 0 4px rgba(255,255,255,.6) inset;transform:translate(-50%,-50%);animation:tl48pulse 1.4s ease-in-out infinite}',
+      '@keyframes tl48pulse{0%,100%{opacity:.95}50%{opacity:.55}}',
+      '.tl48-tag{position:absolute;transform:translate(-50%,-100%);white-space:nowrap;padding:2px 8px;border-radius:999px;background:rgba(8,14,26,.86);border:1px solid rgba(140,225,255,.85);color:#eaf8ff;font:800 11px Inter,system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.6);text-shadow:0 1px 2px #000}',
+      '.tl48-tag b{color:#ffe9a8;font-weight:800}',
+      '.tl48-tag i{font-style:normal;color:#9fe0ff;font-weight:700}',
+      '.tl48-tag::after{content:"";position:absolute;left:50%;bottom:-5px;width:1.5px;height:5px;background:rgba(140,225,255,.85)}',
+      '@media (max-width:640px){.tl48-tag{font-size:10px;padding:1px 6px}#tlSkillItemBar #tlSibGather.gather-page .sib-btn{padding-left:0;padding-right:0}#tlSkillItemBar #tlSibGather.gather-page .sib-btn .sib-nm{font-size:8px;letter-spacing:-.2px}}',
+      '#tl48LookMsg{position:fixed;left:50%;transform:translateX(-50%);z-index:32;pointer-events:none;padding:5px 14px;border-radius:999px;background:rgba(8,14,26,.88);border:1px solid rgba(140,225,255,.8);color:#eaf8ff;font:800 12px Inter,system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.6);opacity:0;transition:opacity .25s ease;white-space:nowrap}',
+      '#tl48LookMsg.show{opacity:1}',
+      '@media (prefers-reduced-motion:reduce){.tl48-ring{animation:none}}'
+    ].join('\n');
+    document.head.appendChild(s);
+  }
+
+  // ---------------- Button ----------------
+  function ensureButton() {
+    const page = document.getElementById('tlSibGather');
+    if (!page) return;
+    css();
+    let b = document.getElementById('tl48LookBtn');
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sib-btn gb-look';
+      b.id = 'tl48LookBtn';
+      b.title = 'Look — highlight and name nearby interactive objects (runs on your device only)';
+      b.setAttribute('aria-label', 'Look');
+      b.innerHTML = '<span class="sib-ic">👁️</span><span class="sib-nm">Look</span>';
+      b.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+    }
+    if (b.parentNode !== page) page.appendChild(b);
+    b.classList.toggle('on', L.on);
+  }
+
+  // ---------------- Scan nearby interactive objects ----------------
+  function distToRect(px, py, x, y, w, d) {
+    const cx = Math.max(x, Math.min(px, x + w)), cy = Math.max(y, Math.min(py, y + d));
+    return Math.hypot(px - cx, py - cy);
+  }
+  const BUILD_ACT = { bank: 'Bank', shop: 'Shop', forge: 'Craft', store: 'Shop', inn: 'Rest', trainer: 'Train', townhall: 'Enter', courthouse: 'Enter', jail: 'Visit', dock: 'Travel', house: 'Enter', pub: 'Enter Pub' };
+
+  function scan() {
+    L.scans++;
+    const out = [];
+    const p = P_(); if (!p) return out;
+    const z = zone();
+    const add = (x, y, d, name, act, h, kind) => { if (d <= RADIUS && isFinite(x) && isFinite(y)) out.push({ x, y, d, name, act, h: h || 1.2, kind }); };
+
+    if (z) {
+      const px = Number(z.px), py = Number(z.py);
+      const D = (x, y) => Math.hypot(px - x, py - y);
+      if (z.exitDoor) add(z.exitDoor.x, z.exitDoor.y, D(z.exitDoor.x, z.exitDoor.y), 'Exit Door', 'Leave', 1.4, 'door');
+      if (z.stairsUp && (!z.exitDoor || Math.hypot(z.stairsUp.x - z.exitDoor.x, z.stairsUp.y - z.exitDoor.y) > 0.5)) add(z.stairsUp.x, z.stairsUp.y, D(z.stairsUp.x, z.stairsUp.y), z.stairsUp.label || 'Stairs Up', 'Climb', 0.6, 'door');
+      if (z.stairsDown) add(z.stairsDown.x, z.stairsDown.y, D(z.stairsDown.x, z.stairsDown.y), z.stairsDown.label || 'Stairs Down', 'Climb', 0.6, 'door');
+      for (const c of (z.chests || [])) if (c) add(c.x, c.y, D(c.x, c.y), c.label || c.name || 'Chest', c.opened ? 'Opened' : 'Open', 0.8, 'chest');
+      for (const f of (z.furniture || [])) {
+        if (!f) continue;
+        const k = f.kind || '';
+        if (k === 'torch') continue;
+        const act = f.kind && /blackjack|holdem|chess/.test(f.kind) ? 'Play' : k === 'chest' ? 'Open' : k === 'planter' ? 'Tend' : k === 'counter' ? 'Trade' : 'Use';
+        add(f.x, f.y, D(f.x, f.y), f.label || cap(k) || 'Furniture', act, 0.9, 'furniture');
+      }
+      for (const m of (z.mobs || [])) if (m && m.hp > 0) add(m.x, m.y, D(m.x, m.y), m.name || cap(m.kind) || 'Creature', 'Attack', 1.4, 'mob');
+      if (z.npcLabel && z.npc) add(z.npc.x, z.npc.y, D(z.npc.x, z.npc.y), z.npcLabel, 'Talk', 1.6, 'npc');
+    } else if (typeof W !== 'undefined' && W) {
+      const px = p.x, py = p.y;
+      const D = (x, y) => Math.hypot(px - x, py - y);
+      for (const tr of (W.trees || [])) {
+        if (!tr || tr.respawn > 0) continue;
+        const x = tr.x + .5, y = tr.y + .5;
+        add(x, y, D(x, y), cap(tr.kind || 'oak') + ' Tree', 'Chop', 2.2, 'tree');
+      }
+      const MINING = new Set(['iron_ore', 'copper_ore', 'stone', 'frost_crystal', 'sunstone', 'aether_shard', 'star_fragment']);
+      for (const n of (W.nodes || [])) {
+        if (!n || n.respawn > 0) continue;
+        const x = n.x + .5, y = n.y + .5;
+        const act = n.item === 'fish' ? 'Fish' : (n.loose ? 'Pick Up' : (n.tool === 'pickaxe' || MINING.has(n.item) ? 'Mine' : 'Forage'));
+        const nm = n.loose ? 'Loose Stone' : itemName(n.item) + (act === 'Mine' ? ' Vein' : act === 'Fish' ? ' Spot' : '');
+        add(x, y, D(x, y), nm, act, 0.7, 'node');
+      }
+      for (const m of (W.mobs || [])) {
+        if (!m || m.hp <= 0) continue;
+        let nm = m.name; try { if (!nm && typeof MOBS !== 'undefined' && MOBS[m.kind]) nm = MOBS[m.kind].n; } catch (_) {}
+        add(m.x, m.y, D(m.x, m.y), nm || cap(m.kind) || 'Creature', 'Attack', 1.4, 'mob');
+      }
+      for (const b of (W.buildings || [])) {
+        if (!b) continue;
+        const d = distToRect(px, py, b.x, b.y, b.w || 1, b.d || 1);
+        const door = b.door || { x: b.x + (b.w || 1) / 2, y: b.y + (b.d || 1) };
+        const nm = b.type === 'pub' ? (b.name || 'Medieval Pub') : (b.name || cap(b.type));
+        add(door.x + .5, door.y + .2, d, nm, BUILD_ACT[b.type] || 'Enter', 2.4, 'building');
+      }
+      for (const tm of (W.totems || [])) {
+        if (!tm) continue;
+        let nm = cap(tm.kind) + ' Totem';
+        try { if (typeof totemLabel === 'function') nm = totemLabel(tm); } catch (_) {}
+        add(tm.x + .5, tm.y + .5, D(tm.x + .5, tm.y + .5), nm, 'Use', 1.6, 'totem');
+      }
+      try { for (const st of ((typeof S !== 'undefined' && S.stalls) || [])) if (st) add(st.x, st.y, D(st.x, st.y), (st.owner ? st.owner + "'s " : '') + 'Sales Box', 'Trade', 1.0, 'stall'); } catch (_) {}
+      try { const f = window.TL_AUBBOOM && TL_AUBBOOM.getFountain && TL_AUBBOOM.getFountain(); if (f) add(f.x + .5, f.y + .5, D(f.x + .5, f.y + .5), f.name || 'Aubboom Wishing Fountain', 'Wish', 1.4, 'fountain'); } catch (_) {}
+      try { const ds = window.TL_ZONES && TL_ZONES.dungeons; if (Array.isArray(ds)) for (const d of ds) if (d) add(d.x + .5, d.y + .5, D(d.x + .5, d.y + .5), d.name || 'Dungeon', 'Enter Portal', 1.4, 'portal'); } catch (_) {}
+      try { for (const g of (p.bags || [])) if (g) add(g.x, g.y, D(g.x, g.y), 'Loot Bag', 'Pick Up', 0.6, 'bag'); } catch (_) {}
+      try {
+        const cs = window.TL_BLOOD && TL_BLOOD.getCorpses ? TL_BLOOD.getCorpses() : [];
+        for (const c of (cs || [])) if (c) add(c.x, c.y, D(c.x, c.y), (c.name ? c.name + ' ' : '') + (c.stage === 'skeleton' ? 'Skeleton' : 'Remains'), 'Harvest', 0.5, 'corpse');
+      } catch (_) {}
+      try { for (const o of ((typeof S !== 'undefined' && S.others) || [])) if (o) add(o.x, o.y, D(o.x, o.y), o.name || 'Player', 'Player', 1.8, 'player'); } catch (_) {}
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out.slice(0, MAX_TAGS);
+  }
+
+  // ---------------- Layer ----------------
+  let layer = null;
+  function ensureLayer() {
+    if (layer && layer.isConnected) return layer;
+    layer = document.createElement('div');
+    layer.id = 'tl48LookLayer';
+    layer.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(layer);
+    return layer;
+  }
+  function syncDom() {
+    const ly = ensureLayer();
+    while (L.tags.length > L.items.length) { const t = L.tags.pop(); t.ring.remove(); t.tag.remove(); }
+    while (L.tags.length < L.items.length) {
+      const ring = document.createElement('div'); ring.className = 'tl48-ring';
+      const tag = document.createElement('div'); tag.className = 'tl48-tag';
+      ly.appendChild(ring); ly.appendChild(tag);
+      L.tags.push({ ring, tag, text: '' });
+    }
+    L.items.forEach((it, i) => {
+      const t = L.tags[i];
+      const txt = it.name + '|' + it.act;
+      if (t.text !== txt) { t.text = txt; t.tag.innerHTML = ''; const b = document.createElement('b'); b.textContent = String(it.name).replace(/Guild/g, 'Clan').replace(/guild/g, 'clan'); const s = document.createElement('i'); s.textContent = ' · ' + it.act; t.tag.appendChild(b); t.tag.appendChild(s); }
+    });
+  }
+
+  function projectPt(x, y, h) {
+    if (typeof L.project === 'function') { try { const q = L.project(x, y, h); if (q) return q; } catch (_) {} }
+    try { if (typeof worldToScreen === 'function') { const q = worldToScreen(x, y, h / 0.5); return [q[0], q[1], true]; } } catch (_) {}
+    return null;
+  }
+
+  function overHud(x, y) {
+    for (const el of document.querySelectorAll('#tlSkillItemBar,#hud,#minimap,[id*="Hub"],[id*="hub"],[id*="oadout"],[id*="Dock"],[id*="dock"],#actionbar,#tl35SibLoadout')) {
+      if (!el.getClientRects().length) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) continue;
+      if (r.width > window.innerWidth * 0.98 && r.height > window.innerHeight * 0.98) continue;
+      if (x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6) return true;
+    }
+    return false;
+  }
+
+  function frame() {
+    L.raf = 0;
+    if (!L.on) return;
+    const now = performance.now();
+    if (!running()) { stop(false); return; }
+    if (now >= L.until) { stop(true); return; }
+    if (now - L.lastScan >= RESCAN_MS) { L.items = scan(); L.lastScan = now; syncDom(); }
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const placed = [];
+    const fade = Math.max(0, Math.min(1, (L.until - now) / 600));
+    layer.style.opacity = String(fade);
+    L.items.forEach((it, i) => {
+      const t = L.tags[i]; if (!t) return;
+      const base = projectPt(it.x, it.y, 0);
+      const top = projectPt(it.x, it.y, it.h);
+      if (!base || base[2] === false || base[0] < -40 || base[0] > vw + 40 || base[1] < -40 || base[1] > vh + 40) { t.ring.style.display = 'none'; t.tag.style.display = 'none'; return; }
+      t.ring.style.display = ''; t.tag.style.display = '';
+      if (overHud(base[0], base[1])) { t.ring.style.display = 'none'; t.tag.style.display = 'none'; return; }
+      const rw = it.kind === 'building' ? 46 : 34;
+      t.ring.style.left = base[0].toFixed(1) + 'px';
+      t.ring.style.top = base[1].toFixed(1) + 'px';
+      t.ring.style.width = rw + 'px';
+      t.ring.style.height = Math.round(rw * 0.45) + 'px';
+      const tw = t.tag.offsetWidth || 80, th = t.tag.offsetHeight || 18;
+      let tx = Math.max(tw / 2 + 2, Math.min(vw - tw / 2 - 2, top ? top[0] : base[0]));
+      let ty = (top ? top[1] : base[1]) - 6;
+      // overlap nudging: lift tags that collide with already placed ones
+      for (let pass = 0; pass < 6; pass++) {
+        let hit = false;
+        for (const q of placed) {
+          if (Math.abs(q.x - tx) < (q.w + tw) / 2 + 3 && Math.abs((q.y - q.h / 2) - (ty - th / 2)) < (q.h + th) / 2 + 2) { ty = q.y - q.h - 3; hit = true; }
+        }
+        if (!hit) break;
+      }
+      ty = Math.max(th + 2, ty);
+      placed.push({ x: tx, y: ty, w: tw, h: th });
+      t.tag.style.left = tx.toFixed(1) + 'px';
+      t.tag.style.top = ty.toFixed(1) + 'px';
+    });
+    L.raf = requestAnimationFrame(frame);
+  }
+
+  let msgEl = null, msgTimer = 0;
+  function feedback(text) {
+    if (!msgEl || !msgEl.isConnected) { msgEl = document.createElement('div'); msgEl.id = 'tl48LookMsg'; document.body.appendChild(msgEl); }
+    msgEl.textContent = text;
+    const sb = document.getElementById('tlSkillItemBar');
+    const sr = sb && sb.getClientRects().length ? sb.getBoundingClientRect() : null;
+    msgEl.style.top = Math.round((sr ? sr.top : window.innerHeight - 140) - 40) + 'px';
+    msgEl.classList.add('show');
+    clearTimeout(msgTimer);
+    msgTimer = setTimeout(() => msgEl.classList.remove('show'), 2200);
+  }
+
+  function start() {
+    L.items = scan();
+    L.lastScan = performance.now();
+    if (!L.items.length) { feedback('👁️ Nothing interactive close by.'); L.on = false; ensureButton(); return; }
+    L.on = true;
+    L.until = performance.now() + DURATION;
+    ensureLayer();
+    layer.classList.remove('fade');
+    layer.style.opacity = '1';
+    layer.classList.add('show');
+    syncDom();
+    ensureButton();
+    if (!L.raf) L.raf = requestAnimationFrame(frame);
+  }
+  function stop(faded) {
+    L.on = false;
+    if (L.raf) { cancelAnimationFrame(L.raf); L.raf = 0; }
+    if (layer) { layer.classList.remove('show'); layer.style.opacity = ''; }
+    L.items = [];
+    syncDom();
+    ensureButton();
+  }
+  function toggle() {
+    if (!running()) return;
+    if (L.on) { stop(false); return; }
+    start();
+  }
+
+  // Capture the shared world→screen projection used by the VFX overlay (handles 3D camera, 2.5D zoom and interiors).
+  const prevExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, project, scaleFn) {
+    if (typeof project === 'function') L.project = project;
+    if (typeof prevExtra === 'function') prevExtra(c, project, scaleFn);
+  };
+
+  setInterval(() => { try { ensureButton(); } catch (e) { window.__tl48Err = String(e); } }, 500);
+
+  window.TL_LOOK48 = {
+    toggle, start, stop: () => stop(false), scan,
+    state: () => ({ on: L.on, count: L.items.length, radius: RADIUS, cap: MAX_TAGS, scans: L.scans, tags: L.items.map(i => i.name + ' · ' + i.act + ' (' + i.d.toFixed(1) + ')') }),
+    setRadius: r => { /* fixed for performance */ }
+  };
 })();
 
 </script>
