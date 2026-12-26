@@ -515,6 +515,94 @@ function toCsvCell(v) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// --- CHANGELOG & FEATURES PAGES (read-only) --- /* tony juice 420 */ /* TL_DOCS_ROUTES */
+const TL_DOCS = {
+  changelog: { file: path.join(__dirname, "CHANGELOG.md"), title: "Changelog", other: "features", otherTitle: "Features" },
+  features:  { file: path.join(__dirname, "FEATURES.md"),  title: "Features",  other: "changelog", otherTitle: "Changelog" }
+};
+function tlReadDoc(file, fallbackName) {
+  try {
+    if (fs.existsSync(file)) return { ok: true, text: fs.readFileSync(file, "utf8") };
+  } catch (_) {}
+  return { ok: false, text: "# " + fallbackName + "\n\n" + fallbackName + " is not available on the server yet. Please check back later.\n" };
+}
+function tlEscapeHtml(t) {
+  return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function tlInlineMd(t) {
+  let h = tlEscapeHtml(t);
+  const codes = [];
+  h = h.replace(/\x60([^\x60]+)\x60/g, (_, c) => { codes.push(c); return "\u0000" + (codes.length - 1) + "\u0000"; });
+  h = h.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  h = h.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+  h = h.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, href) => {
+    const safe = /^(https?:\/\/|\/|#|[A-Za-z0-9_.-]+$)/.test(href) ? href : "#";
+    return '<a href="' + safe + '">' + label + '</a>';
+  });
+  h = h.replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[Number(i)] + "</code>");
+  return h;
+}
+function tlMarkdownToHtml(md) {
+  const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let list = null; // 'ul' | 'ol'
+  let para = [];
+  let inCode = false, codeBuf = [];
+  const closeList = () => { if (list) { out.push("</" + list + ">"); list = null; } };
+  const flushPara = () => { if (para.length) { out.push("<p>" + tlInlineMd(para.join(" ")) + "</p>"); para = []; } };
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, "");
+    if (/^\s*\x60\x60\x60/.test(line)) {
+      if (inCode) { out.push("<pre><code>" + tlEscapeHtml(codeBuf.join("\n")) + "</code></pre>"); codeBuf = []; inCode = false; }
+      else { flushPara(); closeList(); inCode = true; }
+      continue;
+    }
+    if (inCode) { codeBuf.push(raw); continue; }
+    if (!line.trim()) { flushPara(); closeList(); continue; }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { flushPara(); closeList(); const n = h[1].length; const id = h[2].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); out.push("<h" + n + ' id="' + id + '">' + tlInlineMd(h[2]) + "</h" + n + ">"); continue; }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flushPara(); closeList(); out.push("<hr>"); continue; }
+    const ul = line.match(/^\s*[-*+]\s+(.*)$/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ul || ol) {
+      flushPara();
+      const kind = ul ? "ul" : "ol";
+      if (list !== kind) { closeList(); out.push("<" + kind + ">"); list = kind; }
+      out.push("<li>" + tlInlineMd((ul || ol)[1]) + "</li>");
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) { flushPara(); closeList(); out.push("<blockquote>" + tlInlineMd(line.replace(/^\s*>\s?/, "")) + "</blockquote>"); continue; }
+    if (list && /^\s{2,}/.test(raw)) { // continuation of a list item
+      const last = out.length - 1;
+      if (last >= 0 && out[last].endsWith("</li>")) { out[last] = out[last].slice(0, -5) + " " + tlInlineMd(line.trim()) + "</li>"; continue; }
+    }
+    closeList();
+    para.push(line.trim());
+  }
+  if (inCode) out.push("<pre><code>" + tlEscapeHtml(codeBuf.join("\n")) + "</code></pre>");
+  flushPara(); closeList();
+  return out.join("\n");
+}
+function tlDocPage(doc, md) {
+  return '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+    '<title>Tony\'s Life v5.0 — AUBBOOM · ' + doc.title + '</title>\n<style>\n' +
+    'body{margin:0;background:#0b0e17;color:#ece4cf;font:16px/1.6 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}\n' +
+    'header{position:sticky;top:0;background:rgba(12,16,28,.96);border-bottom:1px solid rgba(215,180,91,.35);padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}\n' +
+    'header .brand{font-weight:800;color:#f5d57a;letter-spacing:.02em}header nav{display:flex;gap:8px;flex-wrap:wrap}\n' +
+    'header a{color:#ffe9b0;text-decoration:none;border:1px solid rgba(215,180,91,.45);border-radius:8px;padding:4px 10px;font-size:14px;background:rgba(215,180,91,.08)}\n' +
+    'main{max-width:900px;margin:0 auto;padding:18px 16px 60px}\n' +
+    'h1{color:#f5d57a;font-size:28px;line-height:1.25;margin:.4em 0}h2{color:#ffd98a;border-bottom:1px solid rgba(215,180,91,.25);padding-bottom:4px;margin-top:1.6em}h3{color:#e9c878;margin-top:1.2em}\n' +
+    'a{color:#8fd0ff}strong{color:#fff3cf}code{background:#171d2e;border:1px solid #2a3350;border-radius:5px;padding:1px 5px;font-size:.9em;color:#ffd9a0}\n' +
+    'pre{background:#111626;border:1px solid #2a3350;border-radius:8px;padding:12px;overflow:auto}hr{border:0;border-top:1px solid rgba(215,180,91,.25);margin:22px 0}\n' +
+    'li{margin:3px 0}blockquote{border-left:3px solid #d7b45b;margin:10px 0;padding:4px 12px;color:#d8cfb6;background:rgba(215,180,91,.06)}\n' +
+    'footer{max-width:900px;margin:0 auto;padding:0 16px 30px;color:#9a9178;font-size:13px}\n' +
+    '@media (max-width:600px){body{font-size:15px}h1{font-size:23px}}\n</style></head><body>\n' +
+    '<header><span class="brand">Tony\'s Life v5.0 — AUBBOOM · ' + doc.title + '</span><nav>' +
+    '<a href="/">🎮 Play</a><a href="/' + doc.other + '">📜 ' + doc.otherTitle + '</a><a href="/' + doc.title.toUpperCase() + '.md">Raw .md</a></nav></header>\n' +
+    '<main>\n' + tlMarkdownToHtml(md) + '\n</main>\n' +
+    '<footer>Owner: TonyJuice420 "A.V" · Co-Owner: Aubboom "A.V"</footer></body></html>\n';
+}
+
 const server = http.createServer(async (req, res) => {
   setCors(res);
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
@@ -673,6 +761,24 @@ const server = http.createServer(async (req, res) => {
       const roomKey = parsedUrl.searchParams.get("room") || DEFAULT_ROOM;
       const { world } = getRoom(roomKey);
       return jsonResp(res, 200, { ok: true, room: roomKey, world });
+    }
+
+    // --- CHANGELOG & FEATURES (read-only) --- /* tony juice 420 */
+    if (req.method === "GET" || req.method === "HEAD") {
+      const rawDoc = urlPath === "/CHANGELOG.md" || urlPath === "/changelog.md" ? TL_DOCS.changelog
+        : (urlPath === "/FEATURES.md" || urlPath === "/features.md" ? TL_DOCS.features : null);
+      if (rawDoc) {
+        const d = tlReadDoc(rawDoc.file, rawDoc.title);
+        res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "no-cache" });
+        return res.end(req.method === "HEAD" ? undefined : d.text);
+      }
+      const pageDoc = (urlPath === "/changelog" || urlPath === "/changelog/") ? TL_DOCS.changelog
+        : ((urlPath === "/features" || urlPath === "/features/") ? TL_DOCS.features : null);
+      if (pageDoc) {
+        const d = tlReadDoc(pageDoc.file, pageDoc.title);
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+        return res.end(req.method === "HEAD" ? undefined : tlDocPage(pageDoc, d.text));
+      }
     }
 
     // --- SERVE CLIENT HTML ---
