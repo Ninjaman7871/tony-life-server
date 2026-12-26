@@ -10,6 +10,18 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Friday, December 25, 2026 — 10:56 PM EST
+### Cross-device Sign In & Create Account fixes
+- **Sign in with email or username:** the Sign In box only accepted the account email, so typing the username (any capitalization) failed with "Invalid email or password." Sign in now accepts either the email or the username, ignoring capitalization. The field is labeled **Email or Username**.
+- **Phone keyboard quirks:** iPhone and Android keyboards can capitalize the first letter and add spaces, and copy/paste can include invisible characters. Emails and usernames are cleaned on the phone and on the server (spaces, non-breaking spaces, zero-width and direction marks removed; email matched case-insensitively, including older accounts stored with capital letters). Passwords are left exactly as typed.
+- **Return / Go key:** pressing Return or the keyboard's Go key in the account window now submits Sign In, Create Account, Forgot Password, and Reset Password. Account fields turn off auto-capitalization, auto-correct, and spellcheck.
+- **Show password:** a Show / Hide button next to password fields helps catch typing mistakes on phones.
+- **Keyboard covering the button:** when the iPhone keyboard opened, the Sign In / Create Account button could sit under the keyboard, and a sticky **✕ Close** bar added to the account card covered the button on short screens (iPhone SE with the keyboard open, and landscape). The account window now follows the visible area above the keyboard, scrolls, keeps the button reachable, and the extra Close bar is hidden (the card already has its own ✕).
+- **Landscape:** the top of the account card could be cut off on short landscape screens; the card now starts at the top and scrolls.
+- **Slow server wake-up:** if the free Render server is waking up, the account window says so, waits longer, and retries once instead of immediately saying the server is unreachable.
+- **Private Browsing:** when the browser blocks saved storage (for example iOS Private Browsing), the game now uses temporary in-memory storage instead of throwing errors, so sign up, sign in, and Join Realm keep working for that visit.
+- Verified against a local copy of the server (no production accounts created) in headless Chrome on iPhone 16 (393×852), iPhone 16 Pro (402×874), iPhone SE (375×667), and desktop (1280×800), including spaced/capitalized input, username sign-in, Enter key, button taps, simulated Private Browsing, keyboard-height screens, and landscape. The iPhone HUD and minimap layout is unchanged.
+
 ## Friday, December 25, 2026 — 10:25 PM EST
 ### iPhone & iOS Safari fix pass
 - **Pop-out map on phones:** the map window was stretched to 316×158 on iPhones because the canvas width followed its own bitmap size inside the shrink-to-fit window, and it covered the player card and sat under the top-right HUD pill. On phones the map is now a compact square (about 160×158) docked at the top-right, just below the HUD pill, with 0 px overlap with the player card, the HUD pill, and (in landscape) the skill bar. Side gaps inside the map stay 0 px, and drag-to-resize, zoom, pan, recenter, and waypoints still work with no idle redraws.

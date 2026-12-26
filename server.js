@@ -157,7 +157,7 @@ const DB = {
   async findAccountByEmail(email) {
     const e = String(email || "").trim().toLowerCase();
     if (dbMode === "postgres") {
-      const r = await pgPool.query("SELECT * FROM accounts WHERE email = $1 LIMIT 1", [e]);
+      const r = await pgPool.query("SELECT * FROM accounts WHERE LOWER(email) = $1 LIMIT 1", [e]);
       return r.rows[0] || null;
     }
     return localDb.accounts.find(a => a.email === e) || null;
@@ -515,6 +515,19 @@ function toCsvCell(v) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// --- AUTH INPUT NORMALIZATION (cross-device sign in / sign up) --- /* tony juice 420 */ /* TL_AUTH47 */
+// Phones (iOS/Android keyboards, autofill, copy/paste) can add leading/trailing spaces,
+// non-breaking spaces, zero-width or direction marks, and capitalize the first letter.
+function cleanAuthText(v) {
+  return String(v == null ? "" : v)
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, "")
+    .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ")
+    .trim();
+}
+function cleanAuthEmail(v) {
+  return cleanAuthText(v).replace(/\s+/g, "").toLowerCase();
+}
+
 // --- CHANGELOG & FEATURES PAGES (read-only) --- /* tony juice 420 */ /* TL_DOCS_ROUTES */
 const TL_DOCS = {
   changelog: { file: path.join(__dirname, "CHANGELOG.md"), title: "Changelog", other: "features", otherTitle: "Features" },
@@ -625,8 +638,8 @@ const server = http.createServer(async (req, res) => {
     // --- AUTH: REGISTER ---
     if (urlPath === "/api/auth/register" && req.method === "POST") {
       const body = await readJsonBody(req);
-      const email = String(body.email || "").trim().toLowerCase();
-      const username = text(body.username, 24).trim();
+      const email = cleanAuthEmail(body.email);
+      const username = text(cleanAuthText(body.username), 24).trim();
       const password = String(body.password || "");
       if (!EMAIL_RE.test(email)) return jsonResp(res, 400, { ok: false, error: "Please enter a valid email address." });
       if (username.length < 2) return jsonResp(res, 400, { ok: false, error: "Username must be at least 2 characters." });
@@ -641,11 +654,15 @@ const server = http.createServer(async (req, res) => {
     // --- AUTH: LOGIN ---
     if (urlPath === "/api/auth/login" && req.method === "POST") {
       const body = await readJsonBody(req);
-      const email = String(body.email || "").trim().toLowerCase();
+      // Accept the email OR the account username (any capitalization, stray spaces removed).
+      const ident = cleanAuthText(body.email || body.username || body.login || body.identifier || "");
       const password = String(body.password || "");
-      const acc = await DB.findAccountByEmail(email);
+      let acc = null;
+      if (ident.includes("@")) acc = await DB.findAccountByEmail(cleanAuthEmail(ident));
+      if (!acc && ident) acc = await DB.findAccountByUsername(ident);
+      if (!acc && !ident.includes("@")) acc = await DB.findAccountByEmail(cleanAuthEmail(ident));
       if (!acc || !verifyPassword(password, acc.password_hash)) {
-        return jsonResp(res, 401, { ok: false, error: "Invalid email or password." });
+        return jsonResp(res, 401, { ok: false, error: "Invalid email/username or password." });
       }
       await DB.touchLogin(acc.id);
       const token = await DB.createSession(acc.id);
@@ -664,7 +681,7 @@ const server = http.createServer(async (req, res) => {
     // --- AUTH: FORGOT PASSWORD ---
     if (urlPath === "/api/auth/forgot-password" && req.method === "POST") {
       const body = await readJsonBody(req);
-      const email = String(body.email || "").trim().toLowerCase();
+      const email = cleanAuthEmail(body.email);
       const acc = EMAIL_RE.test(email) ? await DB.findAccountByEmail(email) : null;
       let devResetToken = undefined;
       if (acc) {

@@ -2,6 +2,9 @@
 <!-- tony juice 420 — Tony's Life Official Build -->
 <html lang="en">
 <head>
+<script>/* TL_STORAGE_GUARD — tony juice 420: keep the game running when browser storage is blocked (e.g. iOS Private Browsing) */
+(function(){try{window.localStorage.getItem('__tlguard');}catch(e){try{var mem={};var fake={getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(mem,k)?mem[k]:null;},setItem:function(k,v){mem[String(k)]=String(v);},removeItem:function(k){delete mem[String(k)];},clear:function(){mem={};},key:function(i){var ks=Object.keys(mem);return i<ks.length?ks[i]:null;},get length(){return Object.keys(mem).length;}};Object.defineProperty(window,'localStorage',{configurable:true,get:function(){return fake;}});}catch(_){}}})();
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0a0c13">
@@ -6720,6 +6723,11 @@ setInterval(() => {
   applyLayout();
 })();
 </script>
+
+
+
+
+
 
 
 
@@ -37715,6 +37723,276 @@ setInterval(() => {
     immersive: () => document.body.classList.contains('tl46-immersive'),
     err: () => window.__tl46Err || null
   };
+})();
+
+</script>
+<script>
+/* tony juice 420 — Module 47: Cross-device Sign In / Create Account fixes (iPhone, Android, desktop, console browsers) */
+(() => {
+  'use strict';
+
+  // ---------- Safe storage fallback (iOS Private Browsing / blocked storage) ----------
+  // Some browsers throw SecurityError when localStorage is accessed, or QuotaExceededError on write.
+  // Install an in-memory fallback so the game and sign-in keep working for the current visit.
+  try {
+    const ls = window.localStorage;
+    ls.getItem('__tl47probe');
+  } catch (_) {
+    try {
+      const mem = new Map();
+      const fake = {
+        getItem: (k) => (mem.has(String(k)) ? mem.get(String(k)) : null),
+        setItem: (k, v) => { mem.set(String(k), String(v)); },
+        removeItem: (k) => { mem.delete(String(k)); },
+        clear: () => { mem.clear(); },
+        key: (i) => Array.from(mem.keys())[i] ?? null,
+        get length() { return mem.size; }
+      };
+      Object.defineProperty(window, 'localStorage', { configurable: true, get: () => fake });
+    } catch (_) {}
+  }
+
+  // ---------- Input cleanup (same rules as the server) ----------
+  function cleanText(v) {
+    return String(v == null ? '' : v)
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '')
+      .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+      .trim();
+  }
+  function cleanEmail(v) { return cleanText(v).replace(/\s+/g, ''); }
+  function cleanIdent(v) {
+    const t = cleanText(v);
+    return t.includes('@') ? t.replace(/\s+/g, '') : t;
+  }
+
+  // ---------- CSS ----------
+  const css = document.createElement('style');
+  css.id = 'tlMod47Css';
+  css.textContent = [
+    '/* tony juice 420 — Mod 47 cross-device auth */',
+    '#tlAuthModal{overflow-y:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;align-items:flex-start!important;justify-content:center!important;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))!important;box-sizing:border-box}',
+    '#tlAuthModal #tlAuthCard{margin:0 auto;align-self:safe center;box-sizing:border-box;max-width:min(420px,100%)}',
+    '#tlAuthCard input{font-size:16px!important}',
+    '#tlAuthCard #tlAuthSubmit{min-height:44px;touch-action:manipulation}',
+    '#tlAuthCard .auth-tabs button,#tlAuthCard .xbtn{min-height:36px;touch-action:manipulation}',
+    '#tlAuthCard .tl47-hint{font-size:12px;opacity:.75;margin:6px 0 0}',
+    '#tlAuthBar button{min-height:38px;touch-action:manipulation}',
+    '/* The shared sticky bottom Close bar was injected into the account card and covered the Sign In / Create Account button on short screens (landscape, keyboard open). The card already has its own X close. */',
+    '#tlAuthCard > .tlBottomCloseBar,#tlAuthCard .tlBottomCloseBar{display:none!important}',
+    '#tlAuthCard input.tl47-show-wrap{}',
+    '#tlAuthCard .tl47-passrow{display:flex;gap:6px;align-items:stretch}',
+    '#tlAuthCard .tl47-passrow input{flex:1;min-width:0}',
+    '#tlAuthCard .tl47-eye{flex:0 0 auto;min-width:52px;min-height:40px;border-radius:8px;border:1px solid rgba(215,180,91,.4);background:rgba(255,255,255,.06);color:#ffd868;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  // ---------- Slow server / cold start: timeout + one retry for auth calls ----------
+  const nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+  const AUTH_RE = /\/api\/auth\/(login|register|forgot-password|reset-password)(\?|$)/;
+  function setMsg(text, cls) {
+    const m = document.getElementById('tlAuthMsg');
+    if (m && /…$/.test(m.textContent || '')) { m.className = 'auth-msg' + (cls ? ' ' + cls : ''); m.textContent = text; }
+  }
+  if (nativeFetch) {
+    window.fetch = async function (input, init) {
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      if (!AUTH_RE.test(url)) return nativeFetch(input, init);
+      const attempt = async (ms) => {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = setTimeout(() => { try { ctrl && ctrl.abort(); } catch (_) {} }, ms);
+        try {
+          const opts = Object.assign({}, init || {});
+          if (ctrl && !opts.signal) opts.signal = ctrl.signal;
+          return await nativeFetch(input, opts);
+        } finally { clearTimeout(timer); }
+      };
+      const slowTimer = setTimeout(() => setMsg('Waking up the realm server… this can take up to a minute.'), 4000);
+      try {
+        let resp;
+        try {
+          resp = await attempt(45000);
+        } catch (e) {
+          setMsg('Still connecting to the realm server… retrying.');
+          resp = await attempt(45000);
+        }
+        if (resp && (resp.status === 502 || resp.status === 503 || resp.status === 504)) {
+          setMsg('The realm server is starting up… retrying.');
+          await new Promise(r => setTimeout(r, 2500));
+          resp = await attempt(45000);
+        }
+        if (resp && (resp.status === 502 || resp.status === 503 || resp.status === 504)) {
+          return new Response(JSON.stringify({ ok: false, error: 'The realm server is starting up. Please wait a few seconds and try again.' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
+        }
+        return resp;
+      } finally { clearTimeout(slowTimer); }
+    };
+  }
+
+  // ---------- Enhance the auth modal whenever it is (re)built ----------
+  function decorateInput(inp, kind) {
+    if (!inp || inp.__tl47) return;
+    inp.__tl47 = true;
+    inp.setAttribute('autocapitalize', 'none');
+    inp.setAttribute('autocorrect', 'off');
+    inp.setAttribute('spellcheck', 'false');
+    inp.setAttribute('enterkeyhint', kind === 'pass' ? 'go' : 'next');
+    if (kind === 'email') {
+      // type=text so an account username is accepted too (type=email rejects it inside a form / shows email-only keyboard hints)
+      if (inp.type === 'email') inp.type = 'text';
+      inp.setAttribute('inputmode', 'email');
+    }
+    if (kind === 'login-ident') {
+      if (inp.type === 'email') inp.type = 'text';
+      inp.setAttribute('inputmode', 'email');
+      inp.setAttribute('autocomplete', 'username');
+      inp.setAttribute('placeholder', 'Email or username');
+    }
+    if (kind === 'username') {
+      inp.setAttribute('autocomplete', 'username');
+      inp.setAttribute('autocapitalize', 'none');
+    }
+    if (kind === 'new-email') inp.setAttribute('autocomplete', 'email');
+  }
+
+  function addShowPassword(pass) {
+    if (!pass || pass.__tl47eye) return;
+    pass.__tl47eye = true;
+    const row = document.createElement('div');
+    row.className = 'tl47-passrow';
+    pass.parentNode.insertBefore(row, pass);
+    row.appendChild(pass);
+    const eye = document.createElement('button');
+    eye.type = 'button';
+    eye.className = 'tl47-eye';
+    eye.textContent = 'Show';
+    eye.setAttribute('aria-label', 'Show password');
+    eye.addEventListener('click', (e) => {
+      e.preventDefault();
+      const show = pass.type === 'password';
+      pass.type = show ? 'text' : 'password';
+      eye.textContent = show ? 'Hide' : 'Show';
+      eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
+    row.appendChild(eye);
+  }
+
+  function enhance() {
+    const card = document.getElementById('tlAuthCard');
+    if (!card) return;
+    const email = card.querySelector('#tlInEmail');
+    const user = card.querySelector('#tlInUser');
+    const pass = card.querySelector('#tlInPass');
+    const submit = card.querySelector('#tlAuthSubmit');
+    const isLogin = !!(submit && /^sign in$/i.test((submit.textContent || '').trim()));
+    if (email) {
+      if (isLogin) {
+        decorateInput(email, 'login-ident');
+        const lab = email.previousElementSibling;
+        if (lab && lab.tagName === 'LABEL' && /^email$/i.test(lab.textContent.trim())) lab.textContent = 'Email or Username';
+      } else {
+        decorateInput(email, 'new-email');
+      }
+    }
+    if (user) decorateInput(user, 'username');
+    if (pass) {
+      decorateInput(pass, 'pass');
+      pass.setAttribute('autocapitalize', 'none');
+      addShowPassword(pass);
+    }
+    const tok = card.querySelector('#tlInTok');
+    if (tok) decorateInput(tok, 'text');
+    if (submit) submit.setAttribute('enterkeyhint', 'go');
+    fitModal();
+  }
+
+  function cleanFields() {
+    const card = document.getElementById('tlAuthCard');
+    if (!card) return;
+    const email = card.querySelector('#tlInEmail');
+    const user = card.querySelector('#tlInUser');
+    if (email) email.value = cleanIdent(email.value);
+    if (user) user.value = cleanText(user.value);
+    // Passwords are intentionally NOT trimmed: spaces can be part of a password.
+  }
+
+  // Enter / Go key submits the form
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const t = e.target;
+    const modal = document.getElementById('tlAuthModal');
+    if (!modal || !t || !modal.contains(t) || t.tagName !== 'INPUT') return;
+    const submit = modal.querySelector('#tlAuthSubmit');
+    if (!submit) return;
+    e.preventDefault();
+    cleanFields();
+    submit.click();
+  }, true);
+
+  // Trim before the existing Sign In / Create Account handlers read the fields
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest && e.target.closest('#tlAuthSubmit');
+    if (!b) return;
+    cleanFields();
+    if (b.__tl47busy) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    b.__tl47busy = true;
+    setTimeout(() => { b.__tl47busy = false; }, 1200);
+  }, true);
+
+  // ---------- Keep the modal inside the visible area when the iPhone keyboard opens ----------
+  function fitModal() {
+    const modal = document.getElementById('tlAuthModal');
+    if (!modal) return;
+    const vv = window.visualViewport;
+    if (vv && getComputedStyle(modal).display !== 'none') {
+      modal.style.top = Math.round(vv.offsetTop) + 'px';
+      modal.style.left = Math.round(vv.offsetLeft) + 'px';
+      modal.style.width = Math.round(vv.width) + 'px';
+      modal.style.height = Math.round(vv.height) + 'px';
+      modal.style.right = 'auto';
+      modal.style.bottom = 'auto';
+    }
+  }
+  function keepSubmitVisible() {
+    fitModal();
+    const modal = document.getElementById('tlAuthModal');
+    if (!modal || getComputedStyle(modal).display === 'none') return;
+    const a = document.activeElement;
+    if (!a || !modal.contains(a)) return;
+    const submit = modal.querySelector('#tlAuthSubmit');
+    const target = submit || a;
+    try { target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) {}
+    const r = a.getBoundingClientRect();
+    const vv = window.visualViewport;
+    const top = vv ? vv.offsetTop : 0, bot = top + (vv ? vv.height : window.innerHeight);
+    if (r.bottom > bot - 4 || r.top < top + 4) { try { a.scrollIntoView({ block: 'center' }); } catch (_) {} }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => setTimeout(keepSubmitVisible, 40));
+    window.visualViewport.addEventListener('scroll', () => setTimeout(fitModal, 40));
+  }
+  window.addEventListener('resize', () => setTimeout(fitModal, 60));
+  window.addEventListener('orientationchange', () => setTimeout(fitModal, 250));
+  document.addEventListener('focusin', (e) => {
+    const modal = document.getElementById('tlAuthModal');
+    if (modal && e.target && modal.contains(e.target)) setTimeout(keepSubmitVisible, 300);
+  });
+
+  function start() {
+    const card = document.getElementById('tlAuthCard');
+    const modal = document.getElementById('tlAuthModal');
+    if (card) new MutationObserver(() => enhance()).observe(card, { childList: true });
+    if (modal) new MutationObserver(() => {
+      const open = getComputedStyle(modal).display !== 'none';
+      if (open && !modal.__tl47open) modal.scrollTop = 0;
+      modal.__tl47open = open;
+      fitModal();
+    }).observe(modal, { attributes: true, attributeFilter: ['style'] });
+    enhance();
+    fitModal();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+
+  window.TL_AUTH47 = { cleanText, cleanEmail, cleanIdent, enhance, fitModal };
 })();
 
 </script>
