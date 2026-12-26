@@ -3684,6 +3684,7 @@ function drawStall(st) {
 }
 
 function render() {
+  if (window.TL_3D && window.TL_3D.enabled && window.TL_3D.ready) return;
   const _z = window.TL_ZOOM || 1;
   const _cxPad = _z < 1 ? (1 / _z - 1) * view.w * 0.65 : 0;
   const _cyPad = _z < 1 ? (1 / _z - 1) * view.h * 0.65 : 0;
@@ -6435,7 +6436,7 @@ setInterval(() => {
   last = pos;
   if (lvl && P.level > lvl) [523, 659, 784, 1047].forEach((f, i) => tone(f, .18, 'square', .05, i * .1));
   lvl = P.level;
-  if (++beat % 5 === 0 && window.opt.music !== false) tone([220, 262, 294, 330, 392][rnd(5)], 1.4, 'sine', .025);
+  // legacy ambient sine drone removed (mod28 Music Options handles music cleanly)
 }, 320);
 })();
 </script>
@@ -6719,6 +6720,7 @@ setInterval(() => {
   applyLayout();
 })();
 </script>
+
 
 
 
@@ -10324,7 +10326,7 @@ setInterval(() => {
   setInterval(() => {
     const show = typeof S !== 'undefined' && S && S.running && typeof W !== 'undefined' && W && W.biome;
     hudMiniWrap.style.display = show ? 'flex' : 'none';
-    if (!show) return;
+    if (!show || hudMiniWrap.classList.contains('tl-popmap')) return;
     const dpr = Math.min(devicePixelRatio || 1, 2);
     const w = 116, h = 116;
     if (!hudMiniWrap.classList.contains('tl-popmap') && (hudMini.width !== w * dpr)) { hudMini.width = w * dpr; hudMini.height = h * dpr; }
@@ -10355,7 +10357,9 @@ setInterval(() => {
     acceptInvite,
     declineInvite,
     collectMapMarkers,
-    sendSocial
+    sendSocial,
+    clearGroupChat: () => { groupChatLog.length = 0; refreshAllChatTabs(); },
+    clearInvites: () => { pendingInvites.length = 0; refreshAllChatTabs(); }
   };
 })();
 
@@ -13074,7 +13078,8 @@ setInterval(() => {
     const THREE = window.THREE;
     try {
       const renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, powerPreference: 'high-performance' });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      const maxDpr = window.innerWidth <= 900 ? 1.25 : 1.75;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
       renderer.setClearColor(0x111a2b, 1);
 
       const scene = new THREE.Scene();
@@ -13183,11 +13188,14 @@ setInterval(() => {
     state3d.lastCenterY = cy;
   }
 
+  let sharedMobGeo = null, sharedBossGeo = null, lastStaticX = -9999, lastStaticY = -9999;
   // --- SYNC NEARBY 3D BUILDINGS, TREES, PORTALS, MOBS, PLAYERS & BAGS ---
   function syncOverworldEntities(px, py) {
     const THREE = window.THREE;
     const R = 18;
-
+    const needStatic = Math.hypot(px - lastStaticX, py - lastStaticY) > 1.5 || state3d.bldgPool.size === 0;
+    if (needStatic) {
+      lastStaticX = px; lastStaticY = py;
     // Buildings
     const seenB = new Set();
     if (typeof W !== 'undefined' && W.buildings) {
@@ -13234,6 +13242,7 @@ setInterval(() => {
           trunk.position.y = 0.45; g.add(trunk);
           const crown = new THREE.Mesh(new THREE.ConeGeometry(0.68, 1.55, 6), new THREE.MeshLambertMaterial({ color: 0x2f6b3a, flatShading: true }));
           crown.position.y = 1.45; g.add(crown);
+          g.userData.__treeKind = tr.kind || 'oak';
           g.position.set(tr.x + 0.5, 0, tr.y + 0.5);
           state3d.overworldGroup.add(g);
           state3d.treePool.set(key, g);
@@ -13264,7 +13273,13 @@ setInterval(() => {
       }
     }
 
+    } // end needStatic
+
     // Mobs & World Bosses
+    if (!sharedMobGeo) {
+      sharedMobGeo = new THREE.DodecahedronGeometry(0.45 * 0.85, 0);
+      sharedBossGeo = new THREE.DodecahedronGeometry(0.45 * 1.9, 0);
+    }
     const seenM = new Set();
     if (typeof W !== 'undefined' && W.mobs) {
       for (let i = 0; i < W.mobs.length; i++) {
@@ -13277,7 +13292,7 @@ setInterval(() => {
           const g = new THREE.Group();
           const sc = m.isWorldBoss ? 1.9 : 0.85;
           const body = new THREE.Mesh(
-            new THREE.DodecahedronGeometry(0.45 * sc, 0),
+            m.isWorldBoss ? sharedBossGeo : sharedMobGeo,
             new THREE.MeshLambertMaterial({ color: m.color || (m.isWorldBoss ? 0xff3860 : 0xc2593f), flatShading: true })
           );
           body.position.y = 0.52 * sc; g.add(body);
@@ -13291,6 +13306,7 @@ setInterval(() => {
           state3d.mobPool.set(id, g);
           mesh = g;
         }
+        mesh.userData.__mobRef = m;
         mesh.position.set(m.x, 0.05 + Math.sin(performance.now() * 0.005 + i) * 0.07, m.y);
       }
     }
@@ -13473,7 +13489,10 @@ setInterval(() => {
 
     canvas3d.style.display = 'block';
     orbitBar.style.display = 'flex';
-    syncCanvasSize();
+    if (state3d._lastW !== window.innerWidth || state3d._lastH !== window.innerHeight) {
+      state3d._lastW = window.innerWidth; state3d._lastH = window.innerHeight;
+      syncCanvasSize();
+    }
 
     const z = window.TL_ZONES && window.TL_ZONES.active;
     const px = z ? z.px : (typeof P !== 'undefined' && P ? P.x : 27);
@@ -13905,8 +13924,12 @@ setInterval(() => {
     });
   }
 
-  const acctObserver = new MutationObserver(() => { ensureAccountSaveSections(); });
-  acctObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+  let acctTimer = null;
+  const acctObserver = new MutationObserver(() => {
+    if (acctTimer) return;
+    acctTimer = setTimeout(() => { acctTimer = null; ensureAccountSaveSections(); }, 250);
+  });
+  acctObserver.observe(document.body, { childList: true, subtree: true });
   setInterval(() => {
     badge.style.display = 'none';
     ensureAccountSaveSections();
@@ -18036,8 +18059,7 @@ setInterval(() => {
         } else if (trunk && crown) {
           o.userData.__hdDone = 'tree';
           trunk.visible = false; crown.visible = false;
-          let kind = 'oak';
-          try { const tr = W.trees.find(q => Math.abs(q.x + 0.5 - o.position.x) < 0.05 && Math.abs(q.y + 0.5 - o.position.z) < 0.05); if (tr && tr.kind) kind = tr.kind; } catch (_) {}
+          let kind = (o.userData && o.userData.__treeKind) || 'oak';
           const sp = makeBillboard(T, 2.6); setSpriteCanvas(T, sp, treeSprite(kind)); o.add(sp);
           o.add(shadowBlob(T, 0.7));
         } else if (body) {
@@ -18061,13 +18083,18 @@ setInterval(() => {
       hideOriginal(o);
       const sp = o.userData.__hdSp;
       if (o.userData.__hdDone === 'mob' && sp) {
-        let best = null, bd = 1.2;
-        const list = z ? (z.mobs || []) : (W.mobs || []);
-        const ox = z ? o.position.x : o.position.x, oz = o.position.z;
-        for (const m of list) { if (!m || m.hp <= 0) continue; const d = Math.hypot(m.x - ox, m.y - oz); if (d < bd) { bd = d; best = m; } }
+        let best = (o.userData && o.userData.__mobRef && o.userData.__mobRef.hp > 0) ? o.userData.__mobRef : null;
+        if (!best && z && z.mobs) {
+          let bd = 1.2;
+          for (const m of z.mobs) { if (!m || m.hp <= 0) continue; const d = Math.hypot(m.x - o.position.x, m.y - o.position.z); if (d < bd) { bd = d; best = m; } }
+        }
         const hgt = best && best.isWorldBoss ? 3.2 : 1.5;
         sp.scale.set(hgt * SW / SH, hgt, 1);
-        setSpriteCanvas(T, sp, creatureSprite(best || { kind: 'beast' }, frame));
+        const sKey = ((best && (best.kind || best.name)) || 'beast') + '|' + frame + '|' + (best && best.isWorldBoss ? 1 : 0);
+        if (sp.userData.__lastSpriteKey !== sKey) {
+          sp.userData.__lastSpriteKey = sKey;
+          setSpriteCanvas(T, sp, creatureSprite(best || { kind: 'beast' }, frame));
+        }
         three.stats.sprites++;
       } else if (o.userData.__hdDone === 'hero' && sp) {
         const isPlayer = o.parent === scene;
@@ -18147,8 +18174,12 @@ setInterval(() => {
       } catch (_) {}
     }
   }
-  function hdLoop() {
+  let lastHdMs = 0;
+  function hdLoop(ts) {
     requestAnimationFrame(hdLoop);
+    const now = ts || performance.now();
+    if (now - lastHdMs < 55) return;
+    lastHdMs = now;
     try { if (window.__tl3dScene && window.TL_3D && TL_3D.ready) upgrade3D(); } catch (e) { if (!window.__tlHdLoopErr) window.__tlHdLoopErr = String(e && e.stack || e); }
   }
   requestAnimationFrame(hdLoop);
@@ -20669,14 +20700,9 @@ setInterval(() => {
     }
   }
   (function installPzLeash() {
-    const origRAF = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = function (cb) {
-      return origRAF(function (t) {
-        const r = cb(t);
-        try { leashMobsFromPZ(t || performance.now()); } catch (e) { if (!window.__tl21LeashErr) window.__tl21LeashErr = String(e && e.stack || e); }
-        return r;
-      });
-    };
+    setInterval(() => {
+      try { leashMobsFromPZ(performance.now()); } catch (e) { if (!window.__tl21LeashErr) window.__tl21LeashErr = String(e && e.stack || e); }
+    }, 150);
     // Creatures cannot hurt a player standing inside a Protection Zone.
     const hookDmg = () => {
       const cur = window.damagePlayer;
@@ -25416,7 +25442,7 @@ setInterval(() => {
           '<b>🛡️ Tibia-Style Protection Zones (PZ)</b>' +
           '<ul style="margin:6px 0 0 16px;padding:0;line-height:1.55">' +
             '<li><b>Open-Town PvP:</b> Players can fight in town streets, villages, wilderness, and dungeons!</li>' +
-            '<li><b>Monsters stay outside town gates:</b> Town walls still keep wild creatures &amp; bosses out.</li>' +
+            '<li><b>Safe towns &amp; PZs:</b> Wild creatures spawn outside town borders and drop aggro when you enter a Protection Zone.</li>' +
             '<li><b>Safe Protection Zones (blue/gold tiled borders):</b> Banks/Depots, Courthouses, Town Temples, and owned Houses / Clan Halls.</li>' +
             '<li><b>PZ-Lock (15s):</b> Attacking another player locks you out of Protection Zones for 15 seconds.</li>' +
           '</ul>' +
@@ -30153,8 +30179,20 @@ setInterval(() => {
   }, 400);
   hookToast();
 
+  function clearLog(tab) {
+    if (!logs[tab]) return false;
+    logs[tab].length = 0;
+    unread[tab] = 0;
+    chatWins().forEach(w => {
+      const p = w.querySelector('.tl34-pane[data-pane="' + tab + '"]');
+      if (p) p.dataset.n = '';
+    });
+    renderAll();
+    return true;
+  }
+
   window.TL_CHAT_EVENTS = {
-    log, logs: () => JSON.parse(JSON.stringify(logs)), unread: () => ({ ...unread }),
+    log, clear: clearLog, logs: () => JSON.parse(JSON.stringify(logs)), unread: () => ({ ...unread }),
     open: (tab) => { chatWins().forEach(w => switchTab(w, tab)); },
     activeTab, err: () => window.__tl34Err || null
   };
@@ -31147,9 +31185,7 @@ setInterval(() => {
     } catch (e) { if (!window.__tl35Err) window.__tl35Err = String(e && e.stack || e); }
   }, 500);
   setInterval(() => { try { if (running()) wireHudMini(); } catch (_) {} }, 250);
-  // redraw markers right after the pop-out minimap repaints
-  const rafLoop = () => { try { if (running()) wireHudMini(); } catch (_) {} requestAnimationFrame(rafLoop); };
-  requestAnimationFrame(rafLoop);
+  // (60fps rafLoop removed — setInterval(250ms) + mod41 drawMini() already render custom markers cleanly)
 
   window.TL_MMO35 = {
     setBtnScale, btnScale: () => btnScale,
@@ -32010,9 +32046,9 @@ setInterval(() => {
 
   function frame() {
     try { applyMapSize(); tickInteract(); } catch (e) { window.__tl37Err = String(e && e.stack || e); }
-    requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
+  frame();
+  setInterval(frame, 150);
   setInterval(() => { try { ensureSettingsRow(); } catch (e) { window.__tl37Err = String(e && e.stack || e); } }, 600);
 
   window.TL_UI37 = {
@@ -32073,7 +32109,10 @@ setInterval(() => {
     '.chatwin .tl38-pane .g38 b{color:#9fe8b0}',
     '.chatwin .tl38-pane .s38 b{color:#ffb36b}',
     '.chatwin .tl38-pane .r38 b{color:#ff8fa0}',
-    '.chatwin .tl38-pane .c38 b{color:#8fd3ff}'
+    '.chatwin .tl38-pane .c38 b{color:#8fd3ff}',
+    '.chatwin .cw-head .cw-clear{flex:0 0 auto;margin-left:auto;padding:2px 7px;font-size:10.5px;font-weight:700;line-height:1.2;border-radius:6px;border:1px solid rgba(215,180,91,.42);background:rgba(255,255,255,.06);color:#f3e7c8;cursor:pointer;white-space:nowrap;touch-action:manipulation}',
+    '.chatwin .cw-head .cw-clear:hover,.chatwin .cw-head .cw-clear:active{border-color:#ffd86b;background:rgba(215,180,91,.22);color:#fff}',
+    '@media (max-width:640px){.chatwin .cw-head .cw-clear{padding:2px 6px;font-size:10px}}'
   ].join('\n');
   (document.head || document.documentElement).appendChild(css);
 
@@ -32215,7 +32254,80 @@ setInterval(() => {
     if (el.classList.contains('show') && t && t !== lastHint) { lastHint = t; route(t, 'good', 'game', 'Tip'); }
   }
 
-  // ================================================================ Chat tabs: All + Game Log
+  // ================================================================ Chat tabs: All + Game Log + Per-Tab Clear
+  let clearedAllAt = 0;
+  function activeTabOf(win) {
+    if (!win) return 'chat';
+    const onBtn = win.querySelector('.cw-tabs .cw-tab.on');
+    return (onBtn && onBtn.dataset.ct) || win._tl38Tab || win._tl34Tab || win._activeTab || 'chat';
+  }
+  function clearTab(win, tab) {
+    if (!win) return false;
+    const t = tab || activeTabOf(win);
+    if (t === 'all') {
+      clearedAllAt = Date.now();
+      const ap = win.querySelector('.tl38-pane[data-pane="all"]');
+      if (ap) ap.dataset.n = '';
+      renderAll();
+      return true;
+    }
+    if (t === 'gamelog') {
+      gameLog.length = 0;
+      unreadGame = 0;
+      const gp = win.querySelector('.tl38-pane[data-pane="gamelog"]');
+      if (gp) gp.dataset.n = '';
+      renderAll();
+      return true;
+    }
+    if (t === 'server' || t === 'raids') {
+      if (window.TL_CHAT_EVENTS && typeof window.TL_CHAT_EVENTS.clear === 'function') {
+        window.TL_CHAT_EVENTS.clear(t);
+      }
+      renderAll();
+      return true;
+    }
+    if (t === 'group') {
+      if (window.TL_SOCIAL && typeof window.TL_SOCIAL.clearGroupChat === 'function') {
+        window.TL_SOCIAL.clearGroupChat();
+      }
+      return true;
+    }
+    if (t === 'invites') {
+      if (window.TL_SOCIAL && typeof window.TL_SOCIAL.clearInvites === 'function') {
+        window.TL_SOCIAL.clearInvites();
+      }
+      return true;
+    }
+    // Default: main Realm / Clan / Office / Vote / DM chat body
+    const key = win.dataset.key || 'main';
+    try {
+      if (typeof CHAT !== 'undefined' && CHAT.hist && Array.isArray(CHAT.hist[key])) {
+        CHAT.hist[key].length = 0;
+      }
+    } catch (_) {}
+    const body = win.querySelector('.cw-body:not(.tl-inv-pane):not(.tl-grp-pane):not(.tl34-pane):not(.tl38-pane)');
+    if (body) body.innerHTML = '<div class="cw-line mut">Chat cleared.</div>';
+    renderAll();
+    return true;
+  }
+  function ensureClearBtn(win) {
+    if (!win) return;
+    const head = win.querySelector('.cw-head');
+    if (!head || head.querySelector('.cw-clear')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cw-clear';
+    btn.title = 'Clear this chat tab';
+    btn.textContent = '🧹 Clear';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearTab(win);
+    });
+    const more = head.querySelector('.cw-more');
+    if (more) head.insertBefore(btn, more);
+    else head.appendChild(btn);
+  }
   function lineHtml(m, cls) {
     const time = new Date(m.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     return '<div class="cw-line ' + cls + '"><time>' + time + '</time><b>' + esc(m.who) + ':</b> ' + esc(m.text) + '</div>';
@@ -32270,8 +32382,8 @@ setInterval(() => {
     const ev = evLogs();
     const gp = win.querySelector('.tl38-pane[data-pane="gamelog"]');
     if (gp) {
-      const key = 'g' + gameLog.length;
-      if (gp.dataset.n !== key || win._tl38Tab === 'gamelog') {
+      const key = 'g' + gameLog.length + ':' + (gameLog.length ? gameLog[gameLog.length - 1].t : 0);
+      if (gp.dataset.n !== key) {
         gp.innerHTML = gameLog.length ? gameLog.map(m => lineHtml(m, 'g38')).join('') : '<div class="cw-line mut">No game log entries yet. Loot, gathering, XP, gold, level-ups, crafting, quests and tips are logged here.</div>';
         gp.dataset.n = key;
         gp.scrollTop = gp.scrollHeight;
@@ -32285,8 +32397,9 @@ setInterval(() => {
         .concat(gameLog.map(m => ({ ...m, c: 'g38' })))
         .concat((ev.server || []).map(m => ({ ...m, c: 's38' })))
         .concat((ev.raids || []).map(m => ({ ...m, c: 'r38' })))
+        .filter(m => (m.t || 0) > clearedAllAt)
         .sort((a, b) => (a.t || 0) - (b.t || 0)).slice(-160);
-      const key = 'a' + merged.length + ':' + (merged.length ? merged[merged.length - 1].t : 0);
+      const key = 'a' + clearedAllAt + ':' + merged.length + ':' + (merged.length ? merged[merged.length - 1].t : 0);
       if (ap.dataset.n !== key) {
         ap.innerHTML = merged.length ? merged.map(m => lineHtml(m, m.c)).join('') : '<div class="cw-line mut">Everything appears here: chat, game log, server events, raids & world.</div>';
         ap.dataset.n = key;
@@ -32296,7 +32409,7 @@ setInterval(() => {
     const badge = win.querySelector('.cw-tab[data-ct="gamelog"] .tl38-badge');
     if (badge) { badge.textContent = unreadGame > 99 ? '99+' : String(unreadGame); badge.style.display = unreadGame > 0 ? 'inline-block' : 'none'; }
   }
-  function renderAll() { chatWins().forEach(w => { ensureTabs(w); renderWin(w); }); }
+  function renderAll() { chatWins().forEach(w => { ensureClearBtn(w); ensureTabs(w); renderWin(w); }); }
 
   // ================================================================ 2. Six-hub bottom toolbar
   const clickEl = (sel) => { const e = typeof sel === 'string' ? document.querySelector(sel) : sel; if (e) { e.click(); return true; } return false; };
@@ -32498,7 +32611,7 @@ setInterval(() => {
   ensureHubs();
 
   window.TL_UI38 = {
-    route, classify,
+    route, classify, clearTab, activeTab: activeTabOf,
     gameLog: () => JSON.parse(JSON.stringify(gameLog)),
     openHub: (id) => { const h = HUBS.find(x => x.id === id || x.label === id); if (h) openPop(h); },
     closePop,
@@ -32723,9 +32836,13 @@ setInterval(() => {
     });
   }
 
-  const mo = new MutationObserver(() => { try { pruneLists(); } catch (_) {} });
+  let pruneT = null;
+  const mo = new MutationObserver(() => {
+    if (pruneT) return;
+    pruneT = setTimeout(() => { pruneT = null; try { pruneLists(); } catch (_) {} }, 250);
+  });
   mo.observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(() => { try { pruneLists(); } catch (_) {} }, 500);
+  setInterval(() => { try { pruneLists(); } catch (_) {} }, 1500);
   pruneLists();
 
   window.TL_PRUNE40 = { obsolete: Array.from(OBSOLETE), prune: pruneLists };
@@ -33027,8 +33144,8 @@ setInterval(() => {
       }
     } catch (e) { window.__tl41Err = String(e && e.stack || e); }
   }
-  setInterval(tickSteps, 40);
-  setInterval(() => { try { drawMini(); } catch (e) { window.__tl41Err = String(e && e.stack || e); } }, 120);
+  setInterval(tickSteps, 60);
+  setInterval(() => { try { drawMini(); } catch (e) { window.__tl41Err = String(e && e.stack || e); } }, 250);
 
   // ================================================================ 3. Minimap fills its window
   const miniCss = document.createElement('style');
@@ -33043,6 +33160,31 @@ setInterval(() => {
 
   const COLS = { 0: '#12283c', 1: '#1d4a5e', 2: '#3c5c38', 3: '#264a2c', 4: '#5f5e5a', 5: '#aec3cf', 6: '#b0985e', 7: '#22442a', 8: '#6e6230', 9: '#22212a', 10: '#2b3252', 11: '#7a6a44', 12: '#6a5c40', 13: '#34442e', 14: '#6e2e1e', 15: '#5d4785', 16: '#1e1628', 17: '#c4b582', 18: '#a69244', 19: '#59564f' };
   const miniStats = { draws: 0, last: null };
+  let miniBgCanvas = null, miniBgRef = null;
+  function getMiniBg() {
+    if (miniBgCanvas && miniBgRef === W.biome && miniBgCanvas.width === W.w && miniBgCanvas.height === W.h) return miniBgCanvas;
+    const off = document.createElement('canvas');
+    off.width = W.w; off.height = W.h;
+    const og = off.getContext('2d');
+    const img = og.createImageData(W.w, W.h);
+    const d = img.data;
+    const rgb = {};
+    for (const [k, hex] of Object.entries(COLS)) {
+      const n = parseInt(String(hex).replace('#', ''), 16);
+      rgb[k] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    const def = [51, 51, 51];
+    const len = W.w * W.h;
+    for (let i = 0; i < len; i++) {
+      const c = rgb[W.biome[i]] || def;
+      const o = i << 2;
+      d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+    }
+    og.putImageData(img, 0, 0);
+    miniBgCanvas = off;
+    miniBgRef = W.biome;
+    return off;
+  }
   function fitCanvas(c, cw, ch, dpr) {
     const bw = Math.max(1, Math.round(cw * dpr)), bh = Math.max(1, Math.round(ch * dpr));
     if (c.width !== bw || c.height !== bh) { c.width = bw; c.height = bh; }
@@ -33060,13 +33202,10 @@ setInterval(() => {
     const g = c.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#0a0e18'; g.fillRect(0, 0, cw, ch);
-    // Whole world stretched to the full rectangle: no blank bars at any window shape.
+    // Whole world stretched to the full rectangle using cached offscreen terrain bitmap (0.05ms vs 56ms).
     const sx = cw / W.w, sy = ch / W.h;
-    const step = Math.max(cw, ch) > 180 ? 1 : 2;
-    for (let y = 0; y < W.h; y += step) for (let x = 0; x < W.w; x += step) {
-      g.fillStyle = COLS[W.biome[y * W.w + x]] || '#333';
-      g.fillRect(x * sx, y * sy, sx * step + 0.6, sy * step + 0.6);
-    }
+    g.imageSmoothingEnabled = false;
+    g.drawImage(getMiniBg(), 0, 0, cw, ch);
     // social markers + loot bags
     try {
       if (window.TL_SOCIAL && TL_SOCIAL.collectMapMarkers) {

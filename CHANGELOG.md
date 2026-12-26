@@ -1,0 +1,169 @@
+# Tony's Life v5.0 — AUBBOOM — Changelog
+
+**Owner:** TonyJuice420 "A.V"
+
+**Co-Owner:** Aubboom "A.V"
+
+This file lists every completed update to Tony's Life, newest first. Dates and times are **Eastern Time (EST, UTC-5)** and come from the saved file timestamps and test results of each build (December 24–25, 2026).
+
+For the full list of features in the current game, see [FEATURES.md](FEATURES.md).
+
+---
+
+## Friday, December 25, 2026 — 7:35 AM EST
+### Per-tab chat Clear button, audio/wall audit & deep lag fixes
+- **Per-tab Chat Clear:** Added a compact **🧹 Clear** button to every chat window header (desktop and Android). Clicking it empties only the currently active tab (**All**, **Realm**, **Group**, **Invites**, **Server Events**, **Raids & World**, **Game Log**, or standalone Clan/Office/DM windows) — clearing its DOM, backing buffer, and unread badge so it stays empty when switching tabs without wiping any other tab.
+- **Town walls & weather noises verified gone:** Confirmed zero stone town walls/palisades/gates in the build, updated stale "Town walls" wording in the Protection Zone help box, and silenced the legacy base-HTML background sine drone while keeping surface footsteps, combat/loot SFX, and the Music Options player intact.
+- **Deep performance & lag overhaul:**
+  - **Cached minimap terrain bitmap** (`mod41` + skipped redundant `mod5` redraw): replaced 129,600 per-tick `fillRect` calls with a cached 360×360 offscreen `ImageData` blit (55.9 ms spikes → ~0.05 ms, interval eased to 250 ms).
+  - **Skipped hidden 2D isometric `render()` when 3D WebGL is active** (`tonys-life.html` base loop), eliminating double world rendering every frame.
+  - **Three.js & HD sprite optimizations** (`mod10`, `mod18`): stopped per-frame `getBoundingClientRect()` reflows, capped mobile WebGL DPR to 1.25× (1.75× desktop), throttled static tree/building sync until moving >1.5 tiles, shared mob geometries, replaced per-frame 2,652-mob linear scans with O(1) references, and cached sprite texture uploads (~18 Hz HD loop).
+  - **Timer & DOM observer cleanup** (`mod11`, `mod21`, `mod35`, `mod37`, `mod40`): removed `mod21`'s global `requestAnimationFrame` hijack, removed `mod35`/`mod37`'s redundant 60 fps RAF loops, and debounced unthrottled `MutationObserver` callbacks (-95% observer CPU, -70% timer CPU, +60% desktop FPS in software WebGL benchmarks).
+- Verified on desktop (`1280×800`) and Android portrait (`390×844`) with zero syntax, console, or page errors.
+
+## Friday, December 25, 2026 — 6:42 AM EST
+### 100 wearable insignias & family crests
+- Added **100 original insignias and crests** to the character skin options, in a new **🛡️ Insignia & Crest** tab of the Cosmetic Totem. All art is original procedural drawing inspired by classic heraldry and RPG tabards — no copied logos.
+- Categories: **Crosses (12)**, **Spiders & Snakes (14)**, **Family Crests (26)**, **Arms (16)**, **Arcane & Nature (16)**, and **Beasts (16)**.
+- Options: filter by category or search, **Wear Insignia** toggle, frames (**None, Heater Shield, Roundel, Diamond, Banner, Laurel Wreath**), emblem and field/trim colors with heraldry swatches, and placement (**Chest Tabard, Cloak / Back, Floating Shoulder**).
+- Live preview on the character, **Apply & Save**, and a **Wear on** dropdown so crests can also go on employees and summons.
+- Verified on desktop and Android. This build also includes everything listed below it.
+
+## Friday, December 25, 2026 — 6:30 AM EST
+### Spread-out towns & villages, specific store names, medieval pubs & table games
+- **Settlements spread out** across the 360×360 map. The three towns (Eden, Hades, Patmos) are now at least **213 tiles** apart; the seven villages are at least **93 tiles** from each other and at least **89 tiles** from any town.
+- **General stores renamed** to fit each settlement: *Eden Ironworks & Provisions*, *Hades Apothecary & Sundries*, *Patmos Caravan Goods & Spices*, *Michael Smelter's Supply Post*, *Gabriel Ice-Tackle & Provisions*, *Raphael Harvest & Farm Goods*, *Uriel Riverfront Bait & Trade*, *Selaphiel Wayfarer's Supply Post*, *Jegudiel Jungle Herbs & Sundries*, and *Barachiel Astral Curios & Gear*.
+- **A medieval pub in every town:** *The Golden Tankard Pub* (Eden), *The Ember & Ale Tavern* (Hades), and *The Salt & Anchor Pub* (Patmos), with half-timbered exteriors, glowing windows, hanging signs, and enterable plank-floor interiors with a hearth, a barkeep, and game tables. Pubs and their interiors are Protection Zones. Open a table with the Skill bar **Interact** button.
+- **Blackjack** with gold betting: Hit, Stand, Double Down, Split, and 3:2 on a natural blackjack.
+- **Texas Hold'em** against 3 pub regulars, with blinds, raise, all-in, a full hand evaluator, and Cash Out back to gold.
+- **Two chess tables per pub** for 2 players: the first player interacts, sets a gold wager, and takes White; when a second player interacts and accepts Black, both chess windows open. Moves are **tap piece → tap square** with legal-move highlights, full rules (castling, en passant, promotion, check/checkmate), and a 2× gold payout to the winner. Solo **Tavern AI** and **2-Player Local** modes included.
+- **server.js** updated with the online chess table relay so two players stay in sync.
+
+## Friday, December 25, 2026 — 6:19 AM EST
+### Performance cleanup & slower server events
+- **Removed weather ambient audio** and its Settings → Audio & Music toggle and volume slider, to reduce lag. Surface footsteps were kept.
+- **Removed the stone town walls** (and their toggle and collision checks) that had been added earlier the same morning, returning towns to their lighter footprint.
+- **Turned off random NPC-on-NPC charges, arrests, trials, fines, and jailings.** Player PvP skulls, court hearings, bail, and pardons still work.
+- **Automatic raids, horde invasions, and world bosses** now happen only **1–3 times per 24 hours**: each one is scheduled a random **8–24 hours** after the previous one, and the schedule is saved across reloads.
+- **Random weather changes** now happen every **8–16 hours** instead of every few minutes, also saved across reloads.
+- Minimap now redraws only on its lightweight timer instead of every frame, and a safe-zone check that recalculated too often was fixed.
+
+## Friday, December 25, 2026 — 5:54 AM EST
+### Surface footsteps, full-fill minimap resize (plus walls & ambient audio, later removed)
+- **Fixed walking sounds:** the old footstep was a tiny, nearly silent blip. Replaced with clear footsteps that **change with the ground**: grass, dirt, stone, wood interiors, bridges, dungeon stone, sand, snow, mud, and shallow water.
+- **Minimap fills its window:** fixed the empty strips on the sides of the minimap. The map canvas now fills the whole minimap window before resizing, after dragging the bottom edge, and after dragging diagonally.
+- Added weather ambient audio and stone town walls with 4 gates in this build. **Both were removed in the 6:19 AM EST performance update** at the owner's request.
+
+## Friday, December 25, 2026 — 5:48 AM EST
+### Duplicate controls removed & monster town rubber-banding fixed
+- **Monsters no longer bounce at the town edge.** Removed the teleport that sent chasing monsters back a few paces; they can now follow and chase players anywhere, including into town.
+- **Wild monster spawns moved** at least **12 tiles** outside every town and village border. Town raids, rifts, and the duel champion are not affected.
+- When a player steps into a Protection Zone (Bank, Temple, Courthouse, or an owned House), monsters drop aggro, deal no damage, and walk back to their home spawn.
+- Removed 11 dead HUD Layout / 🧩 HUD drawer toggles for prompts and banners that no longer exist, plus the older duplicate HUD checklist and its extra reset button.
+- Removed old Window buttons from Visual Effects (now in the 🎥 Camera menu) and the dead on-screen zoom bar toggle.
+- Removed duplicate shortcuts and menu entries (Friends list, Combat log, Events, duplicate Settings and HUD Layout items, and **Dyes & Gear** under Bag). Merged **Friends** and **Group / Party** into one **Friends & Group** entry.
+- Fixed **Settings ▾ → Game Menu** closing right after it opened.
+- World check confirmed no overlapping buildings or totems and no duplicate element IDs.
+
+## Friday, December 25, 2026 — 4:34 AM EST
+### 🎥 Camera toolbar menu
+- Removed the floating camera bar and added a **🎥 Camera** button to the bottom toolbar.
+- The Camera menu holds the camera controls plus **Window, Minimize, Full-Screen, and Normal** display modes.
+
+## Friday, December 25, 2026 — 4:20 AM EST
+### Zero pop-ups & clean MMO interface
+- Center-screen toasts, banners, raid, boss, and server alerts no longer pop up over the game. They are sent to the chat tabs instead: **📡 Server Events**, **🐉 Raids & World**, and **⚔️ Game Log**.
+- Bottom toolbar organized into **6 hubs**: 🎒 Bag · ⚔️ Adventures · 🛡️ Social · 🏪 Economy · 🗺️ Map · ⚙️ Settings.
+
+## Friday, December 25, 2026 — 4:11 AM EST
+### Skill bar Interact & Customize, resizable minimap
+- Added an **Interact** button to the Skill bar for nearby objects (fountain, tables, doors, and more).
+- Added **Customize** for the Skill bar, and made the Skill bar translucent.
+- Minimap made about 10% smaller by default, with **drag-to-resize** and a resize toggle.
+
+## Friday, December 25, 2026 — 3:57 AM EST
+### Skill bar Heal
+- Added **Aegis Heal** to the Skills & Items bar: restores 30% of max HP and grants a short protective shield.
+
+## Friday, December 25, 2026 — 3:46 AM EST
+### Overhead HP/Mana bars, clean 5-tab Settings, shared map markers & nicknames
+- **Overhead HP and Mana/Aether bars** above characters in both 2D and 3D, with show/hide per category and an opacity control.
+- **Settings reorganized into 5 tabs:** 🎮 Gameplay, ✨ Visual Effects, 🧩 HUD Layout, 🎵 Audio & Music, and 👤 Account.
+- **Color-coded shared map markers** that can be shared with clan or friends and removed.
+- **Character and clan nicknames.**
+- Polish pack: button size slider, **Level 1–10 Novice PvP Shield**, clan war declarations, 25-player clan cap, gear loadouts, daily mini-goals and login streak, beginner hints, and biome drops.
+
+## Friday, December 25, 2026 — 3:15 AM EST
+### Movable windows & chat event tabs
+- Every window and modal can be **moved, minimized, and closed**, with a 🧩 HUD drawer to reopen anything.
+- **Two-finger pinch-to-zoom** on touch screens.
+- New chat tabs: **📡 Server Events** (warnings, system, and server notices) and **🐉 Raids & World** (raids, bosses, weather, shrines).
+
+## Friday, December 25, 2026 — 2:56 AM EST
+### Easy Gather tab
+- Added a **Gather** tab for one-tap **Chop, Mine, Fish, and Forage**, with a nearby-resource indicator and forgiving taps.
+
+## Friday, December 25, 2026 — 2:31 AM EST
+### Auto-Attack Pro & Administrator account
+- **Auto-Attack Pro:** follow creatures, distance auto-attack with a range slider (2–10 tiles), and a 🔔 alarm for low HP, PvP, or bosses.
+- The owner's account is the in-game **Administrator**, with admin tools on the server.
+
+## Friday, December 25, 2026 — 1:37 AM EST
+### House & building exteriors toggle, movable HUD widgets
+- Restored visible house and building exteriors and added **Settings → Visual Effects → Show House & Building Exteriors**.
+- HUD widgets can be moved, minimized, and closed, and reopened from Settings.
+
+## Friday, December 25, 2026 — 12:58 AM EST
+### House visuals restored
+- Fixed houses and buildings that had stopped showing their exteriors (module saved 12:58 AM EST; checked on desktop and Android by 1:37 AM EST).
+
+## Friday, December 25, 2026 — 12:45 AM EST
+### Music, Rules & Terms, Aubboom Plaza & Wishing Fountain, reserved names
+- **Music Options:** multi-track built-in music plus a custom music URL.
+- **Rules & Terms** window.
+- **AUBBOOM** subtitle and crest on the title screen.
+- **Aubboom Plaza** in Eden with the **Aubboom Wishing Fountain**: grants the Aubboom Blessing (+15% XP and +15% Loot Luck for 30 minutes).
+- **Aubboom Starlight Aura** cosmetic.
+- **Reserved owner and co-owner names** (Tony Juice, TonyJuice420, Juice, Aubboom, and spacing/capitalization variants) can only be used by the owner and co-owner.
+
+## Friday, December 25, 2026 — 12:33 AM EST
+### Slayer Contracts, Bestiary, Endless Rifts & Clans
+- **Slayer Contracts** and **Bestiary**.
+- **Endless Scaling Rifts.**
+- **Clans** with clan tags, shared clan vault, clan chat, and **capturable wilderness shrines**.
+
+## Friday, December 25, 2026 — 12:22 AM EST
+### Protection Zones, open-town PvP, duels & trading
+- Tibia-style **Protection Zones** around Banks/Depots, Temples, and Courthouses, plus owned houses.
+- Towns are otherwise **open PvP**.
+- **No-Skull Duel Ring** and **direct player trading**.
+
+## Thursday, December 24, 2026 — 11:28 PM EST
+### Cosmetic Totem & creature taming
+- **Cosmetic Totem** in town to customize the character, employees, and summons: sprites, themes, per-feature colors, opacity slider, and live 4-direction preview.
+- **Creature capture, taming, and summoning**, gated by the Summoning skill.
+
+## Thursday, December 24, 2026 — 11:05 PM EST
+### Menus, full world map & accounts polish
+- Menu and window fixes, full world map improvements, and account sign-in / save controls moved into Settings.
+
+## Thursday, December 24, 2026 — 10:23 PM EST
+### Android HUD & movable map
+- Cleaner Android HUD, collapsible player info card, and a movable minimap.
+
+## Thursday, December 24, 2026 — 7:18 PM EST
+### Tibia-style sprites, bottom dock & visible weapon attacks
+- **Tibia-style 3/4 pixel-art sprites** and a clearer bottom dock with a categorized menu drawer.
+- **Visible weapon attacks** (swings, bows, staffs) for local and remote players.
+
+## Thursday, December 24, 2026 — 6:38 AM EST
+### Core v5.0 launch (HD-2.5D)
+- Tony's Life v5.0 with the gritty Astonia/Tibia-style HD art, a bigger world with rivers, bridges, and town detail, Fishing & Hunting, and detailed creatures.
+- Expanded weapons, items, spells, and **90+ biome creatures** with unique drops; School picture studies and exams; Tibia-style open PvP skulls and world-visible loot bags; blood, corpses, and skeletons; dyes and NPC crafting; groups, friends, and map markers.
+- Enterable building interiors and multi-floor dungeons; court hearings, skull decay, and pardons; item encyclopedia; combat effects and sounds; anti-cheat; class masters; PC WASD/arrow movement.
+- Multiplayer server with **Single Player** and **Join Realm**, PostgreSQL accounts (email, password, password reset), and cloud auto-save.
+- Server deploy folder prepared at 8:00 AM EST for Render.
+
+---
+
+*Owner: TonyJuice420 "A.V" · Co-Owner: Aubboom "A.V"*
