@@ -6858,6 +6858,8 @@ setInterval(() => {
 
 
 
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -11135,7 +11137,7 @@ setInterval(() => {
     auctions: Array.isArray(saved.auctions) && saved.auctions.length ? saved.auctions : [
       { id: 'ah_seed_1', itemId: 'gem_ruby', qty: 2, price: 420, seller: 'Grand Exchange' },
       { id: 'ah_seed_2', itemId: 'gem_amethyst', qty: 2, price: 520, seller: 'Grand Exchange' },
-      { id: 'ah_seed_3', itemId: 'glass_vial', qty: 20, price: 4, seller: 'Alchemist Guild' },
+      { id: 'ah_seed_3', itemId: 'glass_vial', qty: 20, price: 4, seller: 'Alchemist Clan' },
       { id: 'ah_seed_4', itemId: 'iron_ore', qty: 15, price: 18, seller: 'Ironhaven Miners' }
     ],
     worldBoss: null,
@@ -13751,6 +13753,8 @@ setInterval(() => {
       } : null,
       taming: P.taming || null,
       classMaster: P.classMaster || null,
+      waystones: P.waystones || null,
+      supporterPrefs: P.supporterPrefs || null,
       _acSig: (window.TONY_ANTICHEAT && window.TONY_ANTICHEAT.signData) ? window.TONY_ANTICHEAT.signData({ name: P.name, gold: P.gold, level: P.level, hp: P.hp, atk: P.atk }) : undefined,
       savedAt: new Date().toISOString()
     };
@@ -13762,6 +13766,8 @@ setInterval(() => {
     for (const k of keys) if (snap[k] !== undefined) P[k] = snap[k];
     if (snap.taming) P.taming = snap.taming;
     if (snap.classMaster) P.classMaster = snap.classMaster;
+    if (snap.waystones) P.waystones = snap.waystones;
+    if (snap.supporterPrefs) P.supporterPrefs = snap.supporterPrefs;
     if (snap.mmo && window.TL_MMO && window.TL_MMO.state) {
       Object.assign(window.TL_MMO.state, snap.mmo);
     }
@@ -16326,7 +16332,7 @@ setInterval(() => {
 
   const MASTERS = [
     { key: 'druid', type: 'cm_druid', building: "Druid's Grove Hall", master: 'Archdruid Rowan', icon: '🌿', color: '#6fcf7a' },
-    { key: 'necromancer', type: 'cm_necro', building: "Necromancer's Crypt Guild", master: 'Lich-Lord Malakor', icon: '💀', color: '#a98cff' },
+    { key: 'necromancer', type: 'cm_necro', building: "Necromancer's Crypt Clan", master: 'Lich-Lord Malakor', icon: '💀', color: '#a98cff' },
     { key: 'beastmaster', type: 'cm_beast', building: "Beastmaster's Lodge", master: 'Huntress Kaelen', icon: '🐺', color: '#d8a25a' },
     { key: 'arcane', type: 'cm_arcane', building: "Arcane Summoner's Spire", master: 'Archmage Seraphina', icon: '🔮', color: '#68c8ff' }
   ];
@@ -31684,6 +31690,8 @@ setInterval(() => {
     const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
     if (id === 'tlCosPrompt') return '✨ Totem';
     if (id === 'tlFountainPrompt') return '⛲ Fountain';
+    if (id === 'tlWaystonePrompt') return '🌀 Waystone';
+    if (id === 'tlMarketPrompt') return '⚖️ Market';
     if (id === 'tlFishPrompt') return /reel/i.test(t) ? '❗ Reel in' : (/waiting/i.test(t) ? '🎣 Waiting…' : '🎣 Fish');
     if (id === 'tlGatherNear') {
       const k = el.dataset.kind;
@@ -31701,7 +31709,7 @@ setInterval(() => {
     return t.slice(0, 14) || '✋ Interact';
   }
   // Priority: active fishing line first, then special interactables, then gathering, then loot/enter.
-  const INTERACT_ORDER = ['tlPubPrompt', 'tlFishPrompt', 'tlCosPrompt', 'tlFountainPrompt', 'tlExpPrompt', 'tlGatherNear', 'enterPrompt', 'lootPrompt', 'corpsePrompt'];
+  const INTERACT_ORDER = ['tlPubPrompt', 'tlFishPrompt', 'tlWaystonePrompt', 'tlMarketPrompt', 'tlCosPrompt', 'tlFountainPrompt', 'tlExpPrompt', 'tlGatherNear', 'enterPrompt', 'lootPrompt', 'corpsePrompt'];
   function currentInteract() {
     const fishingNow = (() => { try { return !!(window.TL_WORLD && TL_WORLD.fishing && TL_WORLD.fishing()); } catch (_) { return false; } })();
     const list = fishingNow ? INTERACT_ORDER : INTERACT_ORDER.filter(id => id !== 'tlFishPrompt').concat(['tlFishPrompt']);
@@ -32515,6 +32523,7 @@ setInterval(() => {
       ] },
     { id: 'tl38Eco', icon: '🏪', label: 'Economy', title: 'Economy',
       items: [
+        ['⚖️', 'Market Board', () => { if (window.TL_PACK50 && TL_PACK50.openMarket) TL_PACK50.openMarket(); }],
         ['🏪', 'Shops / Store', () => panel('market')],
         ['🏛️', 'Global Auction', () => realm('auction')],
         ['🏠', 'Houses & Real Estate', () => realm('houses')],
@@ -32522,7 +32531,8 @@ setInterval(() => {
         ['👷', 'Employees', () => { if (typeof window.openEmployees === 'function') window.openEmployees(); else panel('employees'); }],
         ['💎', 'Honing & Gems', () => realm('honing')],
         ['📜', 'Realm Ledger', () => panel('log')],
-        ['⚖️', 'Council & Evictions', () => realm('council')]
+        ['⚖️', 'Council & Evictions', () => realm('council')],
+        ['⭐', 'Supporter Perks', () => { if (window.TL_PACK50 && TL_PACK50.openSupporter) TL_PACK50.openSupporter(); }]
       ] },
     { id: 'tl38Map', icon: '🗺️', label: 'Map', direct: () => { panel('map'); } },
     { id: 'tl38Set', icon: '⚙️', label: 'Settings', direct: () => { if (typeof window.openSettingsModal === 'function') window.openSettingsModal(); else if (!clickEl('#abTopSettings')) clickEl('#gear'); }, caret: true, title: 'Settings & System',
@@ -32530,7 +32540,9 @@ setInterval(() => {
         ['☰', 'Saves', () => clickEl('#abTopSaves') || clickEl('#btnSys')],
         ['💾', 'Save Now', () => { try { if (typeof save === 'function') save(); } catch (_) {} try { if (typeof saveHTML === 'function') saveHTML(); } catch (_) {} route('💾 Game saved!', 'good', 'server', 'System'); }],
         ['📜', 'Game Menu', () => setTimeout(() => { const d = document.getElementById('tlMenuDrawer'); if (!(d && d.classList.contains('open'))) clickEl('#abMenu'); }, 0)],
-        ['❓', 'Help / Controls', () => { const m = document.getElementById('tlMenuDrawer'); clickEl('#abMenu'); setTimeout(() => clickEl('#miHelp'), 60); void m; }]
+        ['❓', 'Help / Controls', () => { if (window.TL_HELP49 && TL_HELP49.open) TL_HELP49.open(); else { clickEl('#abMenu'); setTimeout(() => clickEl('#miHelp'), 60); } }],
+        ['⭐', 'Supporter Perks', () => { if (window.TL_PACK50 && TL_PACK50.openSupporter) TL_PACK50.openSupporter(); }],
+        ['📜', 'Terms · Privacy · Credits', () => { if (window.TL_PACK50 && TL_PACK50.openLegal) TL_PACK50.openLegal(); }]
       ] }
   ];
 
@@ -35426,7 +35438,7 @@ setInterval(() => {
 /* mod44-insignias-crests.js — tony juice 420 — 100 Original Procedural Insignias & Crests
    Wearable group insignia / family crest for the character skin options (Cosmetic Totem).
    12 Crosses · 14 Spiders & Serpents · 26 Noble Family Crests · 16 Warriors & Arms ·
-   16 Arcane, Nature & Guild · 16 Beasts & Shadows. Crest Builder: shield/frame, emblem &
+   16 Arcane, Nature & Clan · 16 Beasts & Shadows. Crest Builder: shield/frame, emblem &
    field colors, placement (Chest Tabard / Cloak Back / Floating Shoulder). 100% procedural
    Canvas 2D art inspired by public-domain medieval heraldry traditions — no external images. */
 (() => {
@@ -35532,15 +35544,15 @@ setInterval(() => {
     ['flame_sigil', 'Flame Sigil', 'fire'],
     ['frost_snowflake', 'Frost Snowflake', 'ice'],
     ['storm_lightning', 'Storm Lightning', 'thunder'],
-    ['compass_rose', 'Compass Rose', 'guild'],
-    ['hourglass_time', 'Hourglass of Time', 'guild'],
-    ['alchemist_flask', 'Alchemist Flask', 'guild potion'],
-    ['quill_scroll', 'Quill & Scroll', 'guild'],
+    ['compass_rose', 'Compass Rose', 'clan'],
+    ['hourglass_time', 'Hourglass of Time', 'clan'],
+    ['alchemist_flask', 'Alchemist Flask', 'clan potion'],
+    ['quill_scroll', 'Quill & Scroll', 'clan'],
     ['emerald_leaf', 'Emerald Leaf', 'nature'],
     ['mountain_peaks', 'Mountain Peaks', 'nature'],
     ['ocean_wave', 'Ocean Wave', 'nature sea'],
-    ['anchor_rope', 'Anchor & Rope', 'sea guild'],
-    ['lantern_flame', 'Lantern Flame', 'guild'],
+    ['anchor_rope', 'Anchor & Rope', 'sea clan'],
+    ['lantern_flame', 'Lantern Flame', 'clan'],
     ['crystal_prism', 'Crystal Prism', 'magic']
   ]);
   add('beasts', [
@@ -36133,7 +36145,7 @@ setInterval(() => {
   }
   D.twin_katanas = (g, C) => { g.save(); g.rotate(-0.55); katana(g, C); g.restore(); g.save(); g.rotate(0.55); katana(g, C); g.restore(); };
 
-  // ============================ ARCANE, NATURE & GUILD (16) ============================
+  // ============================ ARCANE, NATURE & CLAN (16) ============================
   D.arcane_rune = (g, C) => {
     g.strokeStyle = C.e; ringStroke(g, 0, 0, 40, 4); ringStroke(g, 0, 0, 32, 1.5);
     g.strokeStyle = C.e;
@@ -38182,6 +38194,8 @@ setInterval(() => {
       }
       try { for (const st of ((typeof S !== 'undefined' && S.stalls) || [])) if (st) add(st.x, st.y, D(st.x, st.y), (st.owner ? st.owner + "'s " : '') + 'Sales Box', 'Trade', 1.0, 'stall'); } catch (_) {}
       try { const f = window.TL_AUBBOOM && TL_AUBBOOM.getFountain && TL_AUBBOOM.getFountain(); if (f) add(f.x + .5, f.y + .5, D(f.x + .5, f.y + .5), f.name || 'Aubboom Wishing Fountain', 'Wish', 1.4, 'fountain'); } catch (_) {}
+      try { const ws = window.TL_PACK50 && TL_PACK50.getWaystones ? TL_PACK50.getWaystones() : []; for (const w of ws) if (w) add(w.x, w.y, D(w.x, w.y), w.townName + ' Waystone', 'Fast Travel', 2.0, 'waystone'); } catch (_) {}
+      try { const mb = window.TL_PACK50 && TL_PACK50.getMarketBoards ? TL_PACK50.getMarketBoards() : []; for (const m of mb) if (m) add(m.x, m.y, D(m.x, m.y), 'Market Board', 'Trade', 1.8, 'marketboard'); } catch (_) {}
       try { const ds = window.TL_ZONES && TL_ZONES.dungeons; if (Array.isArray(ds)) for (const d of ds) if (d) add(d.x + .5, d.y + .5, D(d.x + .5, d.y + .5), d.name || 'Dungeon', 'Enter Portal', 1.4, 'portal'); } catch (_) {}
       try { for (const g of (p.bags || [])) if (g) add(g.x, g.y, D(g.x, g.y), 'Loot Bag', 'Pick Up', 0.6, 'bag'); } catch (_) {}
       try {
@@ -38636,6 +38650,10 @@ setInterval(() => {
       const f = TL_AUBBOOM.getFountain();
       add('Towns & Activities', (f && f.name) || 'Aubboom Wishing Fountain', 'The Aubboom Wishing Fountain stands in Aubboom Plaza in Eden, a tribute to Aubboom, co-owner of Tony\'s Life. Stand beside it and tap ✋ Interact to make a wish and receive the Aubboom Blessing: +15% XP and +15% Loot Luck for 30 minutes.', f ? ['Location: Eden, ' + f.x + ', ' + f.y] : [], 'fountain wish aubboom blessing plaza');
     } catch (_) {}
+    add('Towns & Activities', 'Town Market Board', 'Player-to-player Market Board powered by PostgreSQL. Find a Market Board in every town and village plaza, or open Economy → ⚖️ Market Board. Browse active listings with instant search, list non-quest items from your satchel for gold, cancel active listings to retrieve your items, and claim gold earned from sales.', ['Location: Every town & village plaza, or Economy → Market Board', 'Requires signing in to a cloud account for shared trading.'], 'market board trade buy sell player economy gold');
+    add('Towns & Activities', 'Town Waystones (Fast Travel)', 'Glowing rune obelisks standing near the plaza of every town and village. Walking into a town automatically discovers and unlocks its Waystone (Eden is unlocked by default) and saves it to your character. Interact with or click any Waystone to fast-travel to unlocked towns for a small distance-based gold fee (15–60g; free if already there).', ['Use: Tap ✋ Interact or click the Waystone', 'Discovery: Walk into any town or village to unlock'], 'waystone fast travel teleport town village obelisk unlock');
+    add('Buttons & Controls', 'Supporter Perks', 'Optional, strictly cosmetic and non-pay-to-win perks for supporters of Tony\'s Life. Accessible from the Title Screen, Economy hub, or Settings. Includes a ⭐ Supporter badge & gold title, a toggleable Golden Starlight Aura around your character, and +12 bonus bank vault slots.', ['Strictly cosmetic & convenience — zero pay-to-win combat power.'], 'supporter perks badge title aura bank slots cosmetic');
+    add('Buttons & Controls', 'Terms · Privacy · Credits', 'View Tony\'s Life Terms of Use (fair play, virtual-only pub games with no real-money gambling or cash-out), Privacy Policy (cloud account storage & deletion requests, under-13 parent permission note), and Open-Source Credits (Three.js, Google Fonts, ws, pg, nodemailer). Available on the Title Screen and in Settings.', ['Location: Title Screen footer & Settings hub'], 'terms privacy credits legal license open source');
     try {
       const lm = TL_EXPANSION.getLandmarks();
       if (lm.slayerMaster) add('Towns & Activities', lm.slayerMaster.name, 'Talk to the Slayer Master (✋ Interact) to take Slayer Contracts: hunt a set number of a creature for rewards and Slayer points, which buy Slayer perks.', [], 'slayer contracts master');
@@ -38996,6 +39014,1032 @@ setInterval(() => {
     counts: () => { const idx = buildIndex(); const c = { All: idx.length }; for (const k of CATS) c[k] = idx.filter(e => e.cat === k).length; return c; },
     isOpen: () => !!(wrap && wrap.classList.contains('open')),
     err: () => window.__tl49Err || null
+  };
+})();
+
+</script>
+<script>
+/* mod50-market-waystones-supporter.js — tony juice 420 — Town Market Board, Unlockable Town Waystones, Supporter Perks & Terms/Privacy/Credits */
+(() => {
+  'use strict';
+  if (window.TL_PACK50) return;
+
+  const LS_WAYSTONES = 'tl50WaystonesV1';
+  const LS_SUPP = 'tl50SupporterPrefsV1';
+  const OWNER_NAMES = new Set(['tonyjuice', 'tonyjuice420', 'juice', 'aubboom']);
+
+  const running = () => { try { return typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P; } catch (_) { return false; } };
+  const inInterior = () => { try { return !!(window.TL_ZONES && TL_ZONES.active); } catch (_) { return false; } };
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const notify = (msg, kind) => { try { if (typeof toast === 'function') toast(msg, kind || ''); } catch (_) {} };
+  const normName = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  function getAuthToken() {
+    try { return (window.TL_ACCOUNTS && typeof TL_ACCOUNTS.getToken === 'function' && TL_ACCOUNTS.getToken()) || ''; } catch (_) { return ''; }
+  }
+  function getAuthAccount() {
+    try { return (window.TL_ACCOUNTS && typeof TL_ACCOUNTS.getAccount === 'function' && TL_ACCOUNTS.getAccount()) || null; } catch (_) { return null; }
+  }
+  function apiBase() {
+    try {
+      if (location && /^https?:$/i.test(location.protocol)) return '';
+    } catch (_) {}
+    return 'https://tony-life-server.onrender.com';
+  }
+  async function apiReq(method, path, body) {
+    const headers = { 'Content-Type': 'application/json' };
+    const tok = getAuthToken();
+    if (tok) headers['Authorization'] = 'Bearer ' + tok;
+    const opts = { method, headers };
+    if (body !== undefined && method !== 'GET') opts.body = JSON.stringify(body);
+    const resp = await fetch(apiBase() + path, opts);
+    let data = null;
+    try { data = await resp.json(); } catch (_) { data = { ok: false, error: 'Invalid server response.' }; }
+    return { status: resp.status, data };
+  }
+
+  // ---------------- Styles ----------------
+  const css = document.createElement('style');
+  css.id = 'tl50Css';
+  css.textContent = [
+    '.tl50-boot-links{display:flex;gap:10px;justify-content:center;align-items:center;flex-wrap:wrap;margin-top:12px}',
+    '.tl50-boot-btn{background:rgba(16,22,38,.72);color:#e8d9b0;border:1px solid rgba(215,180,91,.38);border-radius:999px;padding:6px 13px;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;transition:background .15s,border-color .15s}',
+    '.tl50-boot-btn:hover{background:rgba(215,180,91,.18);border-color:#ffd86b;color:#fff4d0}',
+    '.tl50-boot-btn.supp{border-color:rgba(255,216,107,.55);color:#ffe48c}',
+    '#tl50Overlay{position:fixed;inset:0;z-index:10110;display:none;align-items:center;justify-content:center;background:rgba(4,6,12,.72);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);padding:calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));box-sizing:border-box}',
+    '#tl50Overlay.open{display:flex}',
+    '#tl50Card{display:flex;flex-direction:column;width:min(780px,100%);max-height:min(740px,100%);background:linear-gradient(180deg,#171c2b,#0d111b);border:1.5px solid #d7b45b;border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.85);color:#f1e8d2;font:500 13.5px Inter,system-ui,sans-serif;overflow:hidden}',
+    '#tl50Head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(215,180,91,.28);background:rgba(215,180,91,.07)}',
+    '#tl50Title{font:700 17px "Cormorant Garamond",Georgia,serif;color:#ffe49a;letter-spacing:.02em;display:flex;align-items:center;gap:8px}',
+    '#tl50Close{background:rgba(255,255,255,.07);color:#f1e8d2;border:1px solid rgba(215,180,91,.35);border-radius:8px;width:32px;height:32px;font-size:18px;line-height:1;cursor:pointer}',
+    '#tl50Close:hover{background:rgba(215,180,91,.2)}',
+    '#tl50Tabs{display:flex;gap:6px;padding:9px 14px;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap;background:rgba(0,0,0,.18)}',
+    '.tl50-tab{background:rgba(255,255,255,.05);color:#d7ccb2;border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:6px 13px;font:600 12.5px Inter,system-ui,sans-serif;cursor:pointer}',
+    '.tl50-tab.on{background:rgba(215,180,91,.22);border-color:#ffd86b;color:#fff4d0}',
+    '#tl50Body{padding:14px 16px;overflow-y:auto;flex:1 1 auto;-webkit-overflow-scrolling:touch}',
+    '#tl50Foot{padding:8px 16px;border-top:1px solid rgba(255,255,255,.08);font-size:11.5px;color:#9d9581;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;background:rgba(0,0,0,.22)}',
+    '.tl50-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}',
+    '.tl50-in{flex:1 1 160px;background:#0b0f1a;color:#f4ebd4;border:1px solid rgba(215,180,91,.38);border-radius:9px;padding:8px 11px;font:500 16px Inter,system-ui,sans-serif;outline:none;min-width:0}',
+    '.tl50-in:focus{border-color:#ffd86b}',
+    '.tl50-btn{background:linear-gradient(180deg,#5b461f,#3b2c12);color:#fff1c4;border:1px solid #d7b45b;border-radius:9px;padding:7px 13px;font:700 12.5px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}',
+    '.tl50-btn:hover{filter:brightness(1.12)}',
+    '.tl50-btn:disabled{opacity:.45;cursor:not-allowed;filter:none}',
+    '.tl50-btn.ghost{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.18);color:#e4dac2}',
+    '.tl50-btn.cyan{background:linear-gradient(180deg,#184e62,#0f3342);border-color:#68e0ff;color:#dff8ff}',
+    '.tl50-btn.danger{background:linear-gradient(180deg,#5c2020,#3a1313);border-color:#e06868;color:#ffdada}',
+    '.tl50-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}',
+    '.tl50-card{background:rgba(255,255,255,.035);border:1px solid rgba(215,180,91,.22);border-radius:12px;padding:11px 12px;display:flex;flex-direction:column;gap:6px}',
+    '.tl50-card.locked{opacity:.62;border-color:rgba(255,255,255,.1)}',
+    '.tl50-card h4{margin:0;font:700 14px Inter,system-ui,sans-serif;color:#ffe6a3;display:flex;justify-content:space-between;align-items:center;gap:6px}',
+    '.tl50-meta{font-size:12px;color:#b8af99;line-height:1.4}',
+    '.tl50-pill{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(215,180,91,.16);color:#ffe49a;border:1px solid rgba(215,180,91,.35)}',
+    '.tl50-pill.cyan{background:rgba(104,224,255,.14);color:#9ceeff;border-color:rgba(104,224,255,.4)}',
+    '.tl50-pill.green{background:rgba(78,224,106,.15);color:#9df7ae;border-color:rgba(78,224,106,.4)}',
+    '.tl50-banner{padding:11px 13px;border-radius:11px;border:1px solid rgba(215,180,91,.38);background:rgba(215,180,91,.09);margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}',
+    '.tl50-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:10px;border:1px solid rgba(215,180,91,.25);background:rgba(255,255,255,.035);margin-bottom:8px;cursor:pointer}',
+    '.tl50-legal h3{color:#ffe49a;margin:12px 0 6px;font-size:15px}',
+    '.tl50-legal p,.tl50-legal li{color:#ddd4be;font-size:13px;line-height:1.55}',
+    '.tl50-legal ul{margin:6px 0 10px;padding-left:20px}',
+    '#tlWaystonePrompt,#tlMarketPrompt{display:none!important}','#tl50Overlay > :not(#tl50Card){display:none!important}','#tl50Card > .tl33-bar,#tl50Card > .tl33-head{display:none!important}'
+  ].join('');
+  document.head.appendChild(css);
+
+  // ---------------- Hidden Interact Prompts (wired into mod37 Interact buttons) ----------------
+  const wayPrompt = document.createElement('button');
+  wayPrompt.type = 'button';
+  wayPrompt.id = 'tlWaystonePrompt';
+  wayPrompt.textContent = '🌀 Town Waystone';
+  wayPrompt.addEventListener('click', () => openWaystones());
+  document.body.appendChild(wayPrompt);
+
+  const mktPrompt = document.createElement('button');
+  mktPrompt.type = 'button';
+  mktPrompt.id = 'tlMarketPrompt';
+  mktPrompt.textContent = '⚖️ Market Board';
+  mktPrompt.addEventListener('click', () => openMarket('browse'));
+  document.body.appendChild(mktPrompt);
+
+  // ---------------- World Placements: Waystones & Market Boards ----------------
+  let waystonesCache = [];
+  let marketsCache = [];
+  let placementsWorldRef = null;
+  let lastProjected = []; // { kind, obj, sx, sy, r } for click/tap hit testing
+
+  function findClearSpot(cx, cy, dx, dy) {
+    const tries = [
+      [dx, dy], [dx + 1, dy], [dx - 1, dy], [dx, dy + 1], [dx, dy - 1],
+      [dx + 2, dy], [dx - 2, dy], [dx, dy + 2], [dx, dy - 2]
+    ];
+    for (const [ox, oy] of tries) {
+      const tx = Math.round(cx + ox), ty = Math.round(cy + oy);
+      if (typeof inMap === 'function' && !inMap(tx, ty)) continue;
+      let blocked = false;
+      try {
+        for (const b of (W.buildings || [])) {
+          if (tx >= b.x - 1 && tx <= b.x + (b.w || 2) + 1 && ty >= b.y - 1 && ty <= b.y + (b.d || 2) + 1) { blocked = true; break; }
+        }
+      } catch (_) {}
+      if (!blocked) return { x: tx + 0.5, y: ty + 0.5 };
+    }
+    return { x: Math.round(cx + dx) + 0.5, y: Math.round(cy + dy) + 0.5 };
+  }
+
+  function ensurePlacements() {
+    if (typeof W === 'undefined' || !W || !Array.isArray(W.settlements) || !W.settlements.length) return;
+    if (placementsWorldRef === W.settlements && waystonesCache.length === W.settlements.length) return;
+    placementsWorldRef = W.settlements;
+    waystonesCache = [];
+    marketsCache = [];
+    for (const s of W.settlements) {
+      const wp = findClearSpot(s.x, s.y, -3, 2);
+      const mp = findClearSpot(s.x, s.y, 3, 2);
+      waystonesCache.push({ id: s.id, townName: s.name, type: s.type || 'village', x: wp.x, y: wp.y, desc: s.desc || '' });
+      marketsCache.push({ id: s.id, townName: s.name, x: mp.x, y: mp.y });
+    }
+  }
+
+  // ---------------- Waystone Unlock Persistence ----------------
+  function waystoneKey() {
+    const nm = (typeof P !== 'undefined' && P && P.name) ? P.name : 'Wanderer';
+    return LS_WAYSTONES + ':' + normName(nm);
+  }
+  function getUnlockedWaystones() {
+    ensurePlacements();
+    const startId = waystonesCache[0] ? waystonesCache[0].id : 'ironhaven';
+    let list = [];
+    if (typeof P !== 'undefined' && P && Array.isArray(P.waystones)) {
+      list = P.waystones.slice();
+    } else {
+      try {
+        const saved = JSON.parse(localStorage.getItem(waystoneKey()) || 'null');
+        if (Array.isArray(saved)) list = saved;
+      } catch (_) {}
+    }
+    if (!list.includes(startId)) list.unshift(startId);
+    if (typeof P !== 'undefined' && P) P.waystones = list;
+    return list;
+  }
+  function saveUnlockedWaystones(list) {
+    if (typeof P !== 'undefined' && P) P.waystones = list;
+    try { localStorage.setItem(waystoneKey(), JSON.stringify(list)); } catch (_) {}
+    try { if (window.TL_ACCOUNTS && TL_ACCOUNTS.markDirty) TL_ACCOUNTS.markDirty(); } catch (_) {}
+  }
+  function unlockWaystone(townId, townName, silent) {
+    const list = getUnlockedWaystones();
+    if (list.includes(townId)) return false;
+    list.push(townId);
+    saveUnlockedWaystones(list);
+    if (!silent) {
+      notify('🌀 Waystone Unlocked: ' + townName, 'good');
+      try { if (typeof floatText === 'function' && P) floatText(P.x, P.y - 0.8, '🌀 WAYSTONE UNLOCKED: ' + townName.toUpperCase(), '#68e0ff'); } catch (_) {}
+      try { if (window.TL_AUDIO && TL_AUDIO.play) TL_AUDIO.play('levelup'); } catch (_) {}
+    }
+    return true;
+  }
+  function travelFee(fromX, fromY, ws) {
+    const d = Math.hypot(ws.x - fromX, ws.y - fromY);
+    if (d < 10) return 0;
+    return Math.min(60, Math.max(15, Math.round(12 + d * 0.22)));
+  }
+
+  let arrivalGlowUntil = 0;
+  function travelToWaystone(townId) {
+    if (!running()) return false;
+    ensurePlacements();
+    const ws = waystonesCache.find(w => w.id === townId);
+    if (!ws) return false;
+    const unlocked = getUnlockedWaystones();
+    if (!unlocked.includes(ws.id)) {
+      notify('🔒 Visit ' + ws.townName + ' first to unlock its Waystone.', 'warn');
+      return false;
+    }
+    const fee = travelFee(P.x, P.y, ws);
+    if (fee > 0 && (P.gold || 0) < fee) {
+      notify('Not enough gold! Fast travel to ' + ws.townName + ' costs ' + fee + 'g.', 'bad');
+      return false;
+    }
+    if (fee > 0) P.gold = Math.max(0, (P.gold || 0) - fee);
+    if (inInterior() && window.TL_ZONES && typeof TL_ZONES.exit === 'function') {
+      try { TL_ZONES.exit(); } catch (_) {}
+    }
+    P.x = ws.x;
+    P.y = ws.y + 1.4;
+    if (Array.isArray(P.path)) P.path.length = 0;
+    if ('tx' in P) P.tx = P.x;
+    if ('ty' in P) P.ty = P.y;
+    if ('vx' in P) P.vx = 0;
+    if ('vy' in P) P.vy = 0;
+    try {
+      if (typeof CAM !== 'undefined' && CAM) { CAM.x = P.x; CAM.y = P.y; }
+      if (typeof S !== 'undefined' && S && S.cam) { S.cam.x = P.x; S.cam.y = P.y; }
+    } catch (_) {}
+    arrivalGlowUntil = performance.now() + 2600;
+    try { if (typeof updHUD === 'function') updHUD(); } catch (_) {}
+    try { if (typeof save === 'function') save(); } catch (_) {}
+    try { if (window.TL_ACCOUNTS && TL_ACCOUNTS.markDirty) TL_ACCOUNTS.markDirty(); } catch (_) {}
+    try { if (typeof floatText === 'function') floatText(P.x, P.y - 0.8, '🌀 Arrived at ' + ws.townName + '!', '#68e0ff'); } catch (_) {}
+    try { if (window.TL_AUDIO && TL_AUDIO.play) TL_AUDIO.play('rare_loot'); } catch (_) {}
+    notify('🌀 Fast-traveled to ' + ws.townName + (fee > 0 ? ' (-' + fee + 'g)' : '') + '!', 'good');
+    closeModal();
+    return true;
+  }
+
+  // ---------------- Supporter Config & Cosmetic Perks ----------------
+  let suppServer = { loaded: false, enabled: false, supporterUrl: '', isSupporter: false };
+  let suppPrefs = { badge: true, aura: false };
+  try {
+    const sp = JSON.parse(localStorage.getItem(LS_SUPP) || 'null');
+    if (sp && typeof sp === 'object') {
+      suppPrefs.badge = sp.badge !== false;
+      suppPrefs.aura = !!sp.aura;
+    }
+  } catch (_) {}
+
+  function saveSuppPrefs() {
+    try { localStorage.setItem(LS_SUPP, JSON.stringify(suppPrefs)); } catch (_) {}
+    if (typeof P !== 'undefined' && P) P.supporterPrefs = Object.assign({}, suppPrefs);
+    try { if (window.TL_ACCOUNTS && TL_ACCOUNTS.markDirty) TL_ACCOUNTS.markDirty(); } catch (_) {}
+  }
+
+  function isOwnerOrCoOwnerLocal() {
+    try {
+      if (window.TL_ACCOUNTS && typeof TL_ACCOUNTS.isAdminAccount === 'function' && TL_ACCOUNTS.isAdminAccount()) return true;
+      const acc = getAuthAccount();
+      if (acc && (acc.is_supporter || OWNER_NAMES.has(normName(acc.username)))) return true;
+      if (typeof P !== 'undefined' && P && OWNER_NAMES.has(normName(P.name))) return true;
+    } catch (_) {}
+    return false;
+  }
+  function isSupporterActive() {
+    return !!(suppServer.isSupporter || isOwnerOrCoOwnerLocal());
+  }
+  function getVaultSlotLimit() {
+    return isSupporterActive() ? 36 : 24;
+  }
+  async function refreshSupporterConfig() {
+    try {
+      const { status, data } = await apiReq('GET', '/api/supporter/config');
+      if (status === 200 && data && data.ok) {
+        suppServer = {
+          loaded: true,
+          enabled: !!data.enabled,
+          supporterUrl: data.supporterUrl || '',
+          isSupporter: !!data.isSupporter
+        };
+      }
+    } catch (_) {
+      suppServer.loaded = true;
+    }
+    return suppServer;
+  }
+
+  // ---------------- Modal Shell ----------------
+  let overlay = null, titleEl = null, tabsEl = null, bodyEl = null, footL = null, footR = null;
+  let activeMode = ''; // 'market' | 'waystones' | 'supporter' | 'legal'
+
+  function ensureModal() {
+    if (overlay) return;
+    overlay = document.createElement('div');
+    overlay.id = 'tl50Overlay';
+    overlay.innerHTML =
+      '<div id="tl50Card" role="dialog" aria-modal="true">' +
+        '<div id="tl50Head"><div id="tl50Title"></div><button type="button" id="tl50Close" aria-label="Close">×</button></div>' +
+        '<div id="tl50Tabs"></div>' +
+        '<div id="tl50Body"></div>' +
+        '<div id="tl50Foot"><span id="tl50FootL">Tony&#39;s Life v5.0 — AUBBOOM</span><span id="tl50FootR">Owner: TonyJuice420 "A.V" · Co-Owner: Aubboom "A.V"</span></div>' +
+      '</div>';
+    document.body.appendChild(overlay);
+    titleEl = overlay.querySelector('#tl50Title');
+    tabsEl = overlay.querySelector('#tl50Tabs');
+    bodyEl = overlay.querySelector('#tl50Body');
+    footL = overlay.querySelector('#tl50FootL');
+    footR = overlay.querySelector('#tl50FootR');
+    overlay.querySelector('#tl50Close').addEventListener('click', closeModal);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && overlay.classList.contains('open')) closeModal(); });
+  }
+  function closeModal() {
+    if (overlay) overlay.classList.remove('open');
+    activeMode = '';
+  }
+  function openModalShell(mode, titleHtml, tabs, onTab, footLeft) {
+    ensureModal();
+    activeMode = mode;
+    titleEl.innerHTML = titleHtml;
+    footL.textContent = footLeft || "Tony's Life v5.0 — AUBBOOM";
+    if (tabs && tabs.length) {
+      tabsEl.style.display = 'flex';
+      tabsEl.innerHTML = tabs.map((t, i) => '<button type="button" class="tl50-tab' + (t.on ? ' on' : '') + '" data-tab="' + esc(t.id) + '">' + t.label + '</button>').join('');
+      tabsEl.onclick = (e) => {
+        const b = e.target.closest('.tl50-tab');
+        if (!b) return;
+        tabsEl.querySelectorAll('.tl50-tab').forEach(x => x.classList.toggle('on', x === b));
+        onTab(b.dataset.tab);
+      };
+    } else {
+      tabsEl.style.display = 'none';
+      tabsEl.innerHTML = '';
+    }
+    overlay.classList.add('open');
+  }
+
+  // ---------------- 1. TOWN MARKET BOARD MODAL ----------------
+  let marketTab = 'browse';
+  let marketSearch = '';
+  let marketCat = 'all';
+
+  function itemCategory(it) {
+    if (!it) return 'misc';
+    const t = String(it.t || it.type || '').toLowerCase();
+    if (/weap|sword|bow|staff|axe|dagger|scythe|mace|wand/.test(t)) return 'weapons';
+    if (/arm|helm|chest|shield|boot|ring|amulet|cloak/.test(t)) return 'armor';
+    if (/pot|food|fish|drink|elixir|heal|consum/.test(t)) return 'consumables';
+    if (/ore|log|wood|herb|pelt|hide|gem|bar|ingot|mat|res/.test(t)) return 'resources';
+    return 'misc';
+  }
+  function isQuestItem(id, it) {
+    if (!it) return true;
+    const t = String(it.t || it.type || '').toLowerCase();
+    return t === 'quest' || /^quest_/.test(String(id)) || !!it.quest;
+  }
+
+  function openMarket(tab) {
+    marketTab = tab || 'browse';
+    openModalShell('market', '⚖️ Town Market Board', [
+      { id: 'browse', label: '🔍 Browse', on: marketTab === 'browse' },
+      { id: 'sell', label: '💰 Sell Item', on: marketTab === 'sell' },
+      { id: 'mine', label: '📦 My Listings & Earnings', on: marketTab === 'mine' }
+    ], (id) => { marketTab = id; renderMarketTab(); }, 'Shared PostgreSQL Player Market');
+    renderMarketTab();
+  }
+
+  async function renderMarketTab() {
+    if (!bodyEl) return;
+    const signedIn = !!getAuthToken();
+    const myAcc = getAuthAccount();
+    const myGold = (typeof P !== 'undefined' && P) ? (P.gold || 0) : 0;
+
+    if (!signedIn) {
+      bodyEl.innerHTML =
+        '<div class="tl50-banner"><div><b style="color:#ffe49a">Cloud Account Required for Player Trading</b><div class="tl50-meta" style="margin-top:4px">Sign in to a cloud account to trade with other players on the shared Market Board.</div></div>' +
+        '<button type="button" class="tl50-btn" id="tl50MktSignIn">Sign In / Create Account</button></div>' +
+        '<div class="tl50-meta">Once signed in, you can browse player-listed gear and materials, sell extra items from your satchel for gold, and claim your earnings from any town or village Market Board.</div>';
+      const sb = bodyEl.querySelector('#tl50MktSignIn');
+      if (sb) sb.addEventListener('click', () => { closeModal(); try { if (window.TL_ACCOUNTS && TL_ACCOUNTS.openAuthModal) TL_ACCOUNTS.openAuthModal('login'); } catch (_) {} });
+      return;
+    }
+
+    if (marketTab === 'browse') {
+      bodyEl.innerHTML =
+        '<div class="tl50-row">' +
+          '<input class="tl50-in" id="tl50MktQ" placeholder="Search items or sellers..." value="' + esc(marketSearch) + '">' +
+          '<button type="button" class="tl50-btn ghost" id="tl50MktRef">🔄 Refresh</button>' +
+          '<span class="tl50-pill">🪙 ' + myGold.toLocaleString() + 'g</span>' +
+        '</div>' +
+        '<div class="tl50-row" id="tl50MktCats">' +
+          [['all','All'],['weapons','Weapons'],['armor','Armor'],['consumables','Consumables'],['resources','Resources'],['misc','Misc']].map(([k, lb]) =>
+            '<button type="button" class="tl50-tab' + (marketCat === k ? ' on' : '') + '" data-cat="' + k + '">' + lb + '</button>'
+          ).join('') +
+        '</div>' +
+        '<div id="tl50MktList"><div class="tl50-meta">Loading market listings…</div></div>';
+
+      const qIn = bodyEl.querySelector('#tl50MktQ');
+      const refBtn = bodyEl.querySelector('#tl50MktRef');
+      const listEl = bodyEl.querySelector('#tl50MktList');
+      let qTimer = 0;
+
+      async function loadListings() {
+        listEl.innerHTML = '<div class="tl50-meta">Loading market listings…</div>';
+        try {
+          const qs = '?q=' + encodeURIComponent(marketSearch) + '&category=' + encodeURIComponent(marketCat);
+          const { status, data } = await apiReq('GET', '/api/market/listings' + qs);
+          if (status !== 200 || !data || !data.ok) {
+            listEl.innerHTML = '<div class="tl50-meta" style="color:#ff9b9b">' + esc((data && data.error) || 'Could not reach Market Board server.') + '</div>';
+            return;
+          }
+          const rows = data.listings || [];
+          if (!rows.length) {
+            listEl.innerHTML = '<div class="tl50-meta">No active listings match right now. Switch to <b>Sell Item</b> to post the first listing!</div>';
+            return;
+          }
+          listEl.innerHTML = '<div class="tl50-grid">' + rows.map(r => {
+            const mine = myAcc && r.seller_account_id === myAcc.id;
+            const afford = (typeof P !== 'undefined' && P ? (P.gold || 0) : 0) >= r.price_gold;
+            return '<div class="tl50-card">' +
+              '<h4><span>' + esc(r.item_name) + ' ×' + Number(r.qty) + '</span><span class="tl50-pill">🪙 ' + Number(r.price_gold).toLocaleString() + 'g</span></h4>' +
+              '<div class="tl50-meta">Seller: <b>' + esc(r.seller_name) + '</b> · ' + esc(r.category || 'misc') + '</div>' +
+              '<div style="margin-top:auto;padding-top:6px;display:flex;justify-content:flex-end">' +
+                (mine ? '<span class="tl50-pill cyan">Your Listing</span>'
+                  : '<button type="button" class="tl50-btn" data-buy="' + r.id + '"' + (afford ? '' : ' disabled title="Not enough gold"') + '>Buy (' + Number(r.price_gold).toLocaleString() + 'g)</button>') +
+              '</div></div>';
+          }).join('') + '</div>';
+
+          listEl.querySelectorAll('[data-buy]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+              const id = Number(btn.dataset.buy);
+              const rec = rows.find(x => x.id === id);
+              if (!rec) return;
+              if ((P.gold || 0) < rec.price_gold) { notify('Not enough gold!', 'bad'); return; }
+              btn.disabled = true; btn.textContent = 'Buying…';
+              try {
+                const buyerName = (typeof P !== 'undefined' && P && P.name) ? P.name : (myAcc ? myAcc.username : 'Wanderer');
+                const res = await apiReq('POST', '/api/market/buy', { listingId: id, buyerName });
+                if (!res.data || !res.data.ok) {
+                  notify((res.data && res.data.error) || 'Purchase failed.', 'bad');
+                  loadListings();
+                  return;
+                }
+                P.gold = Math.max(0, (P.gold || 0) - rec.price_gold);
+                if (typeof addItem === 'function') addItem(rec.item_id, rec.qty);
+                if (typeof updHUD === 'function') updHUD();
+                try { if (typeof save === 'function') save(); } catch (_) {}
+                try { if (window.TL_ACCOUNTS && TL_ACCOUNTS.saveCloudNow) TL_ACCOUNTS.saveCloudNow(true); } catch (_) {}
+                notify('⚖️ Bought ' + rec.qty + '× ' + rec.item_name + ' for ' + rec.price_gold + 'g!', 'good');
+                renderMarketTab();
+              } catch (_) {
+                notify('Network error while buying item.', 'bad');
+                loadListings();
+              }
+            });
+          });
+        } catch (_) {
+          listEl.innerHTML = '<div class="tl50-meta" style="color:#ff9b9b">Could not connect to the Market Board server.</div>';
+        }
+      }
+
+      qIn.addEventListener('input', () => {
+        marketSearch = qIn.value.trim();
+        clearTimeout(qTimer);
+        qTimer = setTimeout(loadListings, 180);
+      });
+      refBtn.addEventListener('click', loadListings);
+      bodyEl.querySelector('#tl50MktCats').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-cat]');
+        if (!b) return;
+        marketCat = b.dataset.cat;
+        bodyEl.querySelectorAll('#tl50MktCats .tl50-tab').forEach(x => x.classList.toggle('on', x === b));
+        loadListings();
+      });
+      loadListings();
+      return;
+    }
+
+    if (marketTab === 'sell') {
+      const inv = (typeof P !== 'undefined' && P && Array.isArray(P.inv)) ? P.inv : [];
+      const sellable = inv.filter(slot => slot && slot.qty > 0 && typeof ITEMS !== 'undefined' && ITEMS[slot.id] && !isQuestItem(slot.id, ITEMS[slot.id]));
+      if (!sellable.length) {
+        bodyEl.innerHTML = '<div class="tl50-meta">You have no tradeable non-quest items in your satchel right now. Gather resources, craft gear, or defeat monsters to find items to sell!</div>';
+        return;
+      }
+      bodyEl.innerHTML =
+        '<div class="tl50-meta" style="margin-bottom:10px">Pick any non-quest item from your satchel, set a quantity and total gold price, and list it for other players to buy.</div>' +
+        '<div class="tl50-grid">' + sellable.map((slot, idx) => {
+          const it = ITEMS[slot.id];
+          const suggest = Math.max(5, Math.round((it.v || 10) * 1.25));
+          return '<div class="tl50-card">' +
+            '<h4><span>' + esc(it.n) + '</span><span class="tl50-pill">Owned: ' + slot.qty + '</span></h4>' +
+            '<div class="tl50-meta">Base value: ' + (it.v || 0) + 'g · ' + esc(itemCategory(it)) + '</div>' +
+            '<div class="tl50-row" style="margin:4px 0 0">' +
+              '<input type="number" class="tl50-in" style="flex:1 1 60px;padding:6px 8px" data-qty="' + idx + '" min="1" max="' + slot.qty + '" value="1" title="Quantity">' +
+              '<input type="number" class="tl50-in" style="flex:1 1 80px;padding:6px 8px" data-price="' + idx + '" min="1" max="100000000" value="' + suggest + '" title="Total price in gold">' +
+              '<button type="button" class="tl50-btn" data-sell="' + idx + '">List</button>' +
+            '</div></div>';
+        }).join('') + '</div>';
+
+      bodyEl.querySelectorAll('[data-sell]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const idx = Number(btn.dataset.sell);
+          const slot = sellable[idx];
+          if (!slot) return;
+          const it = ITEMS[slot.id];
+          const qty = Math.max(1, Math.min(slot.qty, Math.floor(Number(bodyEl.querySelector('[data-qty="' + idx + '"]').value) || 1)));
+          const priceGold = Math.max(1, Math.floor(Number(bodyEl.querySelector('[data-price="' + idx + '"]').value) || 1));
+          btn.disabled = true; btn.textContent = 'Listing…';
+          try {
+            const sellerName = (typeof P !== 'undefined' && P && P.name) ? P.name : (myAcc ? myAcc.username : 'Wanderer');
+            const res = await apiReq('POST', '/api/market/list', {
+              itemId: slot.id,
+              itemName: it.n,
+              category: itemCategory(it),
+              itemData: { v: it.v || 0, t: it.t || '' },
+              qty,
+              priceGold,
+              sellerName
+            });
+            if (!res.data || !res.data.ok) {
+              notify((res.data && res.data.error) || 'Could not list item.', 'bad');
+              btn.disabled = false; btn.textContent = 'List';
+              return;
+            }
+            if (typeof removeItem === 'function') removeItem(slot.id, qty);
+            if (typeof updHUD === 'function') updHUD();
+            try { if (typeof save === 'function') save(); } catch (_) {}
+            try { if (window.TL_ACCOUNTS && TL_ACCOUNTS.saveCloudNow) TL_ACCOUNTS.saveCloudNow(true); } catch (_) {}
+            notify('⚖️ Listed ' + qty + '× ' + it.n + ' for ' + priceGold + 'g!', 'good');
+            renderMarketTab();
+          } catch (_) {
+            notify('Network error while listing item.', 'bad');
+            btn.disabled = false; btn.textContent = 'List';
+          }
+        });
+      });
+      return;
+    }
+
+    // My Listings & Earnings
+    bodyEl.innerHTML = '<div class="tl50-meta">Loading your listings…</div>';
+    try {
+      const { status, data } = await apiReq('GET', '/api/market/mine');
+      if (status !== 200 || !data || !data.ok) {
+        bodyEl.innerHTML = '<div class="tl50-meta" style="color:#ff9b9b">' + esc((data && data.error) || 'Could not load your listings.') + '</div>';
+        return;
+      }
+      const rows = data.listings || [];
+      const claimable = Number(data.claimableGold || 0);
+      let html = '';
+      if (claimable > 0) {
+        html += '<div class="tl50-banner"><div><b style="color:#9df7ae">🪙 You have ' + claimable.toLocaleString() + 'g ready to claim!</b><div class="tl50-meta">Gold earned from your sold Market Board listings.</div></div>' +
+          '<button type="button" class="tl50-btn" id="tl50ClaimBtn">Claim ' + claimable.toLocaleString() + 'g</button></div>';
+      }
+      if (!rows.length) {
+        html += '<div class="tl50-meta">You have no active or recent listings yet.</div>';
+      } else {
+        html += '<div class="tl50-grid">' + rows.map(r => {
+          const stBadge = r.status === 'active' ? '<span class="tl50-pill cyan">Active</span>'
+            : (r.status === 'sold' ? '<span class="tl50-pill green">Sold · Unclaimed</span>'
+              : '<span class="tl50-pill">Claimed</span>');
+          return '<div class="tl50-card">' +
+            '<h4><span>' + esc(r.item_name) + ' ×' + Number(r.qty) + '</span>' + stBadge + '</h4>' +
+            '<div class="tl50-meta">Price: <b>' + Number(r.price_gold).toLocaleString() + 'g</b>' + (r.buyer_name ? ' · Buyer: ' + esc(r.buyer_name) : '') + '</div>' +
+            (r.status === 'active' ? '<div style="margin-top:auto;padding-top:6px;display:flex;justify-content:flex-end"><button type="button" class="tl50-btn danger" data-cancel="' + r.id + '">Cancel & Return Item</button></div>' : '') +
+          '</div>';
+        }).join('') + '</div>';
+      }
+      bodyEl.innerHTML = html;
+
+      const claimBtn = bodyEl.querySelector('#tl50ClaimBtn');
+      if (claimBtn) {
+        claimBtn.addEventListener('click', async () => {
+          claimBtn.disabled = true; claimBtn.textContent = 'Claiming…';
+          try {
+            const res = await apiReq('POST', '/api/market/claim', {});
+            if (!res.data || !res.data.ok) { notify((res.data && res.data.error) || 'Claim failed.', 'bad'); renderMarketTab(); return; }
+            const g = Number(res.data.claimedGold || 0);
+            if (g > 0 && typeof P !== 'undefined' && P) {
+              P.gold = (P.gold || 0) + g;
+              if (typeof updHUD === 'function') updHUD();
+              try { if (typeof save === 'function') save(); } catch (_) {}
+              try { if (window.TL_ACCOUNTS && TL_ACCOUNTS.saveCloudNow) TL_ACCOUNTS.saveCloudNow(true); } catch (_) {}
+              notify('🪙 Claimed ' + g.toLocaleString() + 'g from Market Board sales!', 'good');
+            }
+            renderMarketTab();
+          } catch (_) {
+            notify('Network error while claiming gold.', 'bad');
+            renderMarketTab();
+          }
+        });
+      }
+
+      bodyEl.querySelectorAll('[data-cancel]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = Number(btn.dataset.cancel);
+          btn.disabled = true; btn.textContent = 'Cancelling…';
+          try {
+            const res = await apiReq('POST', '/api/market/cancel', { listingId: id });
+            if (!res.data || !res.data.ok) { notify((res.data && res.data.error) || 'Cancel failed.', 'bad'); renderMarketTab(); return; }
+            const l = res.data.listing;
+            if (l && typeof addItem === 'function') addItem(l.item_id, l.qty);
+            if (typeof updHUD === 'function') updHUD();
+            try { if (typeof save === 'function') save(); } catch (_) {}
+            try { if (window.TL_ACCOUNTS && TL_ACCOUNTS.saveCloudNow) TL_ACCOUNTS.saveCloudNow(true); } catch (_) {}
+            notify('Returned ' + l.qty + '× ' + l.item_name + ' to your satchel.', 'good');
+            renderMarketTab();
+          } catch (_) {
+            notify('Network error while cancelling listing.', 'bad');
+            renderMarketTab();
+          }
+        });
+      });
+    } catch (_) {
+      bodyEl.innerHTML = '<div class="tl50-meta" style="color:#ff9b9b">Could not connect to the Market Board server.</div>';
+    }
+  }
+
+  // ---------------- 2. TOWN WAYSTONES MODAL ----------------
+  function openWaystones() {
+    ensurePlacements();
+    const unlocked = getUnlockedWaystones();
+    const px = (typeof P !== 'undefined' && P) ? P.x : 72;
+    const py = (typeof P !== 'undefined' && P) ? P.y : 78;
+    const gold = (typeof P !== 'undefined' && P) ? (P.gold || 0) : 0;
+
+    openModalShell('waystones', '🌀 Town Waystones', null, null, unlocked.length + ' of ' + waystonesCache.length + ' Waystones Unlocked');
+
+    const sorted = waystonesCache.slice().sort((a, b) => (a.type === 'town' ? 0 : 1) - (b.type === 'town' ? 0 : 1));
+    bodyEl.innerHTML =
+      '<div class="tl50-banner"><div><b style="color:#9ceeff">Fast-Travel Network</b><div class="tl50-meta">Explore any town or village to unlock its Waystone permanently. Travel fee scales with distance (15–60g).</div></div><span class="tl50-pill">🪙 ' + gold.toLocaleString() + 'g</span></div>' +
+      '<div class="tl50-grid">' + sorted.map(ws => {
+        const isUnl = unlocked.includes(ws.id);
+        const fee = travelFee(px, py, ws);
+        const here = fee === 0;
+        const canPay = gold >= fee;
+        return '<div class="tl50-card' + (isUnl ? '' : ' locked') + '">' +
+          '<h4><span>' + (ws.type === 'town' ? '🏰 ' : '🏘️ ') + esc(ws.townName) + '</span>' +
+            (here ? '<span class="tl50-pill green">Here</span>' : (isUnl ? '<span class="tl50-pill cyan">Unlocked</span>' : '<span class="tl50-pill">Locked</span>')) +
+          '</h4>' +
+          '<div class="tl50-meta">' + esc(ws.desc || (ws.type === 'town' ? 'Major Town' : 'Village')) + '</div>' +
+          '<div style="margin-top:auto;padding-top:6px;display:flex;justify-content:flex-end">' +
+            (isUnl
+              ? (here ? '<button type="button" class="tl50-btn ghost" disabled>Current Location</button>'
+                : '<button type="button" class="tl50-btn cyan" data-ws="' + esc(ws.id) + '"' + (canPay ? '' : ' disabled title="Not enough gold"') + '>🌀 Travel (' + fee + 'g)</button>')
+              : '<span class="tl50-meta">🔒 Visit this town to unlock</span>') +
+          '</div></div>';
+      }).join('') + '</div>';
+
+    bodyEl.querySelectorAll('[data-ws]').forEach(btn => {
+      btn.addEventListener('click', () => travelToWaystone(btn.dataset.ws));
+    });
+  }
+
+  // ---------------- 3. SUPPORTER PERKS MODAL ----------------
+  async function openSupporter() {
+    openModalShell('supporter', '⭐ Supporter Perks', null, null, '100% Cosmetic & Convenience · Non-Pay-to-Win');
+    bodyEl.innerHTML = '<div class="tl50-meta">Checking supporter status…</div>';
+    if (!suppServer.loaded) await refreshSupporterConfig();
+    renderSupporterBody();
+  }
+
+  function renderSupporterBody() {
+    if (!bodyEl || activeMode !== 'supporter') return;
+    const active = isSupporterActive();
+    const limit = getVaultSlotLimit();
+    const ctaHtml = suppServer.enabled && suppServer.supporterUrl
+      ? '<a class="tl50-btn" href="' + esc(suppServer.supporterUrl) + '" target="_blank" rel="noopener noreferrer" style="text-decoration:none">⭐ Become a Supporter</a>'
+      : '<span class="tl50-pill">Supporter store coming soon — thank you for playing Tony&#39;s Life!</span>';
+
+    bodyEl.innerHTML =
+      '<div class="tl50-banner">' +
+        '<div><b style="color:#ffe49a">' + (active ? '⭐ Supporter Status Active!' : 'Support Tony&#39;s Life v5.0 — AUBBOOM') + '</b>' +
+        '<div class="tl50-meta" style="margin-top:3px">All Supporter perks are strictly cosmetic or storage convenience — zero combat stats or pay-to-win advantages.</div></div>' +
+        (active ? '<span class="tl50-pill green">⭐ Active</span>' : ctaHtml) +
+      '</div>' +
+      '<div class="tl50-grid" style="margin-bottom:14px">' +
+        '<div class="tl50-card"><h4>⭐ Supporter Badge & Gold Title</h4><div class="tl50-meta">Displays a gleaming gold <b>⭐ Supporter</b> title next to your character name.</div></div>' +
+        '<div class="tl50-card"><h4>✨ Golden Starlight Aura</h4><div class="tl50-meta">Toggleable orbiting golden starlight particles and soft halo around your hero.</div></div>' +
+        '<div class="tl50-card"><h4>🏦 +12 Bonus Bank Slots</h4><div class="tl50-meta">Expands your Bank Item Vault capacity from 24 to <b>36 slots</b> (' + limit + ' active now).</div></div>' +
+      '</div>' +
+      (active
+        ? '<div style="margin-bottom:6px;font-weight:700;color:#ffe49a">Your Cosmetic Toggles</div>' +
+          '<label class="tl50-toggle"><span><b>⭐ Show Supporter Badge & Gold Title</b><div class="tl50-meta">Display your gold supporter title above your hero.</div></span><input type="checkbox" id="tl50ChkBadge"' + (suppPrefs.badge ? ' checked' : '') + '></label>' +
+          '<label class="tl50-toggle"><span><b>✨ Golden Starlight Aura</b><div class="tl50-meta">Orbiting warm gold starlight sparkles around your character.</div></span><input type="checkbox" id="tl50ChkAura"' + (suppPrefs.aura ? ' checked' : '') + '></label>'
+        : '<div class="tl50-meta">Once Supporter status is active on your account, cosmetic toggles appear right here.</div>');
+
+    const cb = bodyEl.querySelector('#tl50ChkBadge');
+    const ca = bodyEl.querySelector('#tl50ChkAura');
+    if (cb) cb.addEventListener('change', () => { suppPrefs.badge = cb.checked; saveSuppPrefs(); notify(suppPrefs.badge ? '⭐ Supporter Badge enabled!' : 'Supporter Badge hidden.', 'good'); });
+    if (ca) ca.addEventListener('change', () => { suppPrefs.aura = ca.checked; saveSuppPrefs(); notify(suppPrefs.aura ? '✨ Golden Starlight Aura enabled!' : 'Golden Starlight Aura disabled.', 'good'); });
+  }
+
+  // ---------------- 4. TERMS, PRIVACY & OPEN-SOURCE CREDITS MODAL ----------------
+  let legalTab = 'terms';
+  function openLegal(tab) {
+    legalTab = tab || 'terms';
+    openModalShell('legal', '📜 Terms · Privacy · Credits', [
+      { id: 'terms', label: '📜 Terms of Use', on: legalTab === 'terms' },
+      { id: 'privacy', label: '🔒 Privacy Policy', on: legalTab === 'privacy' },
+      { id: 'credits', label: '💎 Open-Source Credits', on: legalTab === 'credits' }
+    ], (id) => { legalTab = id; renderLegalTab(); }, "Tony's Life v5.0 — AUBBOOM");
+    renderLegalTab();
+  }
+
+  function renderLegalTab() {
+    if (!bodyEl) return;
+    if (legalTab === 'terms') {
+      bodyEl.innerHTML = '<div class="tl50-legal">' +
+        '<h3>Terms of Use — Tony&#39;s Life v5.0 — AUBBOOM</h3>' +
+        '<p>Welcome to <b>Tony&#39;s Life</b>, owned by <b>TonyJuice420 "A.V"</b> and co-owned by <b>Aubboom "A.V"</b>. By playing the game or creating a cloud account, you agree to these terms:</p>' +
+        '<ul>' +
+          '<li><b>Fair Play &amp; Conduct:</b> Treat fellow players with respect in chat, Clans, and trading. Exploits, bots, speed-hacks, harassment, and impersonating the Owner or Co-Owner are prohibited and may result in account suspension.</li>' +
+          '<li><b>Pub Games Are Virtual Only:</b> All in-game pub activities — including <b>Blackjack</b>, <b>Texas Hold&#39;em</b>, and <b>2-Player Chess</b> — use strictly virtual in-game currency for entertainment only. There is <b>no real-money gambling, wagering, or cash-out</b>, and in-game gold cannot be exchanged for real money.</li>' +
+          '<li><b>Virtual Items &amp; Economy:</b> Virtual items, gold, houses, Market Board listings, and optional cosmetic Supporter perks have no real-world monetary value and remain part of the game service.</li>' +
+          '<li><b>Service Availability:</b> Tony&#39;s Life is provided "as is". Features, balance, and server availability may change over time as the game grows.</li>' +
+        '</ul></div>';
+      return;
+    }
+    if (legalTab === 'privacy') {
+      bodyEl.innerHTML = '<div class="tl50-legal">' +
+        '<h3>Privacy Policy</h3>' +
+        '<p>We keep data collection minimal so you can save characters and play across devices safely:</p>' +
+        '<ul>' +
+          '<li><b>What Cloud Accounts Store:</b> When you register a cloud account, our PostgreSQL database stores your <b>email address</b>, a <b>salted &amp; scrypt-hashed password</b> (never plain text), your <b>username</b>, your <b>character save data</b>, and your <b>Market Board listings</b>.</li>' +
+          '<li><b>No Selling of Personal Data:</b> We do <b>not</b> sell, rent, or trade your email address or account details to third-party advertisers or data brokers.</li>' +
+          '<li><b>Local Saves:</b> Single-player progress and UI preferences may also be stored locally in your browser&#39;s <code>localStorage</code>.</li>' +
+          '<li><b>Under-13 Notice:</b> Players under the age of 13 should obtain permission from a parent or legal guardian before creating a cloud account or sharing an email address.</li>' +
+          '<li><b>Account &amp; Data Deletion:</b> You may request deletion of your cloud account and associated character/market records at any time by contacting the Realm Owner through the game&#39;s support contact or official community channel.</li>' +
+        '</ul></div>';
+      return;
+    }
+    bodyEl.innerHTML = '<div class="tl50-legal">' +
+      '<h3>Open-Source Credits</h3>' +
+      '<p>All game world design, gameplay modules, original procedural graphics, sound effects, items, creatures, crests, and quests in <b>Tony&#39;s Life v5.0 — AUBBOOM</b> are original works. The client and server gratefully use the following open-source libraries:</p>' +
+      '<ul>' +
+        '<li><b>Three.js</b> — 3D WebGL rendering library (<b>MIT License</b>)</li>' +
+        '<li><b>Google Fonts — Cormorant Garamond &amp; Inter</b> — Typography (<b>SIL Open Font License 1.1</b>)</li>' +
+        '<li><b>ws</b> — Node.js WebSocket server library (<b>MIT License</b>)</li>' +
+        '<li><b>pg (node-postgres)</b> — PostgreSQL client for Node.js (<b>MIT License</b>)</li>' +
+        '<li><b>nodemailer</b> — Transactional email helper for password resets (<b>MIT License</b>)</li>' +
+      '</ul></div>';
+  }
+
+  // ---------------- Inject Subtle Title Screen Footer Buttons ----------------
+  function injectBootButtons() {
+    const frame = document.querySelector('#boot .frame');
+    if (!frame || frame.querySelector('.tl50-boot-links')) return;
+    const bar = document.createElement('div');
+    bar.className = 'tl50-boot-links';
+    bar.innerHTML =
+      '<button type="button" class="tl50-boot-btn" id="tl50BootLegal">📜 Terms · Privacy · Credits</button>' +
+      '<button type="button" class="tl50-boot-btn supp" id="tl50BootSupp">⭐ Supporter</button>';
+    frame.appendChild(bar);
+    bar.querySelector('#tl50BootLegal').addEventListener('click', () => openLegal('terms'));
+    bar.querySelector('#tl50BootSupp').addEventListener('click', () => openSupporter());
+  }
+
+  // ---------------- Procedural World Drawing (Waystones, Market Boards, Supporter Aura & Badge) ----------------
+  const prevExtra = window.TL_VFX_EXTRA_DRAW;
+  window.TL_VFX_EXTRA_DRAW = function (c, projectFn, scaleFn) {
+    if (typeof prevExtra === 'function') prevExtra(c, projectFn, scaleFn);
+    try {
+      if (!running() || typeof projectFn !== 'function') return;
+      ensurePlacements();
+      const sc = typeof scaleFn === 'function' ? scaleFn() : (Number(window.TL_ZOOM) || 1);
+      const t = performance.now() / 1000;
+      const vw = window.innerWidth, vh = window.innerHeight;
+      lastProjected = [];
+
+      // 1. Overworld Waystones & Market Boards
+      if (!inInterior()) {
+        const unlocked = getUnlockedWaystones();
+        for (const ws of waystonesCache) {
+          const p = projectFn(ws.x, ws.y, 0);
+          if (!p || p[2] === false || p[0] < -80 || p[0] > vw + 80 || p[1] < -80 || p[1] > vh + 80) continue;
+          const isUnl = unlocked.includes(ws.id);
+          const sx = p[0], sy = p[1];
+          lastProjected.push({ kind: 'waystone', obj: ws, sx, sy: sy - 16 * sc, r: Math.max(24, 28 * sc) });
+
+          c.save();
+          // Ground rune ring
+          c.strokeStyle = isUnl ? 'rgba(104,224,255,' + (0.45 + Math.sin(t * 3) * 0.2).toFixed(2) + ')' : 'rgba(180,170,150,0.35)';
+          c.lineWidth = Math.max(1.5, 2 * sc);
+          c.beginPath();
+          c.ellipse(sx, sy + 2 * sc, 18 * sc, 9 * sc, 0, 0, Math.PI * 2);
+          c.stroke();
+
+          // Stepped plinth
+          c.fillStyle = '#3c4252';
+          c.beginPath();
+          c.ellipse(sx, sy, 13 * sc, 6.5 * sc, 0, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = '#535b70';
+          c.beginPath();
+          c.ellipse(sx, sy - 3 * sc, 9.5 * sc, 4.8 * sc, 0, 0, Math.PI * 2);
+          c.fill();
+
+          // Carved stone obelisk
+          const obH = 34 * sc;
+          c.fillStyle = isUnl ? '#4b556b' : '#4a4a52';
+          c.beginPath();
+          c.moveTo(sx - 6.5 * sc, sy - 3 * sc);
+          c.lineTo(sx - 4.5 * sc, sy - obH);
+          c.lineTo(sx, sy - obH - 8 * sc);
+          c.lineTo(sx + 4.5 * sc, sy - obH);
+          c.lineTo(sx + 6.5 * sc, sy - 3 * sc);
+          c.closePath();
+          c.fill();
+          c.strokeStyle = isUnl ? '#8be8ff' : '#7b7c86';
+          c.lineWidth = Math.max(1, 1.2 * sc);
+          c.stroke();
+
+          // Glowing rune core
+          const pulse = 0.65 + Math.sin(t * 3.8 + ws.x) * 0.35;
+          c.fillStyle = isUnl ? 'rgba(104,224,255,' + pulse.toFixed(2) + ')' : 'rgba(215,180,91,0.45)';
+          c.beginPath();
+          c.moveTo(sx, sy - obH + 3 * sc);
+          c.lineTo(sx + 3 * sc, sy - obH * 0.55);
+          c.lineTo(sx, sy - 10 * sc);
+          c.lineTo(sx - 3 * sc, sy - obH * 0.55);
+          c.closePath();
+          c.fill();
+
+          // Orbiting rune mote if unlocked
+          if (isUnl) {
+            const ang = t * 2.1 + ws.y;
+            const mx = sx + Math.cos(ang) * 11 * sc;
+            const my = sy - 20 * sc + Math.sin(ang) * 4 * sc;
+            c.fillStyle = '#ffe49a';
+            c.beginPath();
+            c.arc(mx, my, Math.max(1.8, 2.3 * sc), 0, Math.PI * 2);
+            c.fill();
+          }
+          c.restore();
+        }
+
+        for (const mb of marketsCache) {
+          const p = projectFn(mb.x, mb.y, 0);
+          if (!p || p[2] === false || p[0] < -80 || p[0] > vw + 80 || p[1] < -80 || p[1] > vh + 80) continue;
+          const sx = p[0], sy = p[1];
+          lastProjected.push({ kind: 'market', obj: mb, sx, sy: sy - 14 * sc, r: Math.max(24, 28 * sc) });
+
+          c.save();
+          // Ground shadow
+          c.fillStyle = 'rgba(0,0,0,0.32)';
+          c.beginPath();
+          c.ellipse(sx, sy + 2 * sc, 15 * sc, 7 * sc, 0, 0, Math.PI * 2);
+          c.fill();
+
+          // Twin wooden posts
+          c.fillStyle = '#5c3b1e';
+          c.fillRect(sx - 12 * sc, sy - 26 * sc, 3.2 * sc, 27 * sc);
+          c.fillRect(sx + 8.8 * sc, sy - 26 * sc, 3.2 * sc, 27 * sc);
+
+          // Notice board backing
+          c.fillStyle = '#7a522d';
+          c.fillRect(sx - 11 * sc, sy - 25 * sc, 22 * sc, 15 * sc);
+          c.strokeStyle = '#d7b45b';
+          c.lineWidth = Math.max(1, 1.2 * sc);
+          c.strokeRect(sx - 11 * sc, sy - 25 * sc, 22 * sc, 15 * sc);
+
+          // Parchment flyers pinned to board
+          c.fillStyle = '#f2e3bc';
+          c.fillRect(sx - 8.5 * sc, sy - 23 * sc, 6.5 * sc, 7.5 * sc);
+          c.fillRect(sx - 0.5 * sc, sy - 22 * sc, 5.5 * sc, 6.5 * sc);
+          c.fillRect(sx + 5.8 * sc, sy - 23 * sc, 3.5 * sc, 5 * sc);
+
+          // Pitched wooden roof
+          c.fillStyle = '#472c15';
+          c.beginPath();
+          c.moveTo(sx - 15 * sc, sy - 25 * sc);
+          c.lineTo(sx, sy - 33 * sc);
+          c.lineTo(sx + 15 * sc, sy - 25 * sc);
+          c.closePath();
+          c.fill();
+          c.strokeStyle = '#d7b45b';
+          c.stroke();
+
+          // Gold coin/scale crest at roof apex
+          c.fillStyle = '#ffd86b';
+          c.beginPath();
+          c.arc(sx, sy - 29 * sc, Math.max(2, 2.5 * sc), 0, Math.PI * 2);
+          c.fill();
+          c.restore();
+        }
+      }
+
+      // 2. Arrival teleport ripple around player
+      const now = performance.now();
+      if (now < arrivalGlowUntil) {
+        const pp = projectFn(P.x, P.y, 0);
+        if (pp && pp[2] !== false) {
+          const frac = (arrivalGlowUntil - now) / 2600;
+          c.save();
+          c.strokeStyle = 'rgba(104,224,255,' + (frac * 0.85).toFixed(2) + ')';
+          c.lineWidth = Math.max(2, 3 * sc);
+          c.beginPath();
+          c.ellipse(pp[0], pp[1], (14 + (1 - frac) * 32) * sc, (7 + (1 - frac) * 16) * sc, 0, 0, Math.PI * 2);
+          c.stroke();
+          c.restore();
+        }
+      }
+
+      // 3. Supporter Cosmetic Perks: Golden Starlight Aura & Badge
+      if (isSupporterActive()) {
+        const pp = projectFn(P.x, P.y, 0);
+        if (pp && pp[2] !== false) {
+          if (suppPrefs.aura) {
+            c.save();
+            // Soft golden ground ring
+            c.strokeStyle = 'rgba(255,216,107,' + (0.38 + Math.sin(t * 2.8) * 0.14).toFixed(2) + ')';
+            c.lineWidth = Math.max(1.5, 2 * sc);
+            c.beginPath();
+            c.ellipse(pp[0], pp[1] + 2 * sc, 19 * sc, 9.5 * sc, 0, 0, Math.PI * 2);
+            c.stroke();
+            // Orbiting golden starlight sparkles
+            for (let i = 0; i < 8; i++) {
+              const ang = t * 1.9 + (i / 8) * Math.PI * 2;
+              const rx = Math.cos(ang) * 22 * sc;
+              const ry = Math.sin(ang) * 11 * sc - 15 * sc + Math.sin(t * 3.5 + i) * 3.5 * sc;
+              const sz = (i % 2 === 0 ? 2.8 : 2.0) * sc;
+              c.fillStyle = i % 2 === 0 ? '#ffe68c' : '#fff7d1';
+              c.beginPath();
+              c.arc(pp[0] + rx, pp[1] + ry, Math.max(1.5, sz), 0, Math.PI * 2);
+              c.fill();
+            }
+            c.restore();
+          }
+          if (suppPrefs.badge) {
+            c.save();
+            c.font = '700 ' + Math.max(10, Math.round(11 * Math.min(1.25, Math.max(0.85, sc)))) + 'px Inter,system-ui,sans-serif';
+            c.textAlign = 'center';
+            const label = '⭐ Supporter';
+            const by = pp[1] - 64 * Math.min(1.2, Math.max(0.85, sc));
+            c.fillStyle = 'rgba(8,10,18,0.72)';
+            const w = c.measureText(label).width + 10;
+            c.fillRect(pp[0] - w / 2, by - 11, w, 15);
+            c.fillStyle = '#ffe074';
+            c.fillText(label, pp[0], by);
+            c.restore();
+          }
+        }
+      }
+    } catch (_) {}
+  };
+
+  // ---------------- Click/Tap on Canvas for Waystones & Market Boards ----------------
+  document.addEventListener('click', (e) => {
+    if (!running() || inInterior()) return;
+    if (overlay && overlay.classList.contains('open')) return;
+    const t = e.target;
+    if (!t || (t.tagName !== 'CANVAS' && t.id !== 'tl3dCanvas' && t.id !== 'c')) return;
+    const x = e.clientX, y = e.clientY;
+    for (const h of lastProjected) {
+      if (Math.hypot(x - h.sx, y - h.sy) <= h.r) {
+        if (h.kind === 'waystone') { openWaystones(); e.stopPropagation(); return; }
+        if (h.kind === 'market') { openMarket('browse'); e.stopPropagation(); return; }
+      }
+    }
+  }, true);
+
+  // ---------------- Lightweight Proximity & Discovery Tick ----------------
+  setInterval(() => {
+    injectBootButtons();
+    if (!running() || inInterior()) {
+      wayPrompt.classList.remove('show');
+      mktPrompt.classList.remove('show');
+      return;
+    }
+    ensurePlacements();
+    // Auto-discover any settlement the player walks into
+    try {
+      for (const s of (W.settlements || [])) {
+        if (Math.hypot(P.x - s.x, P.y - s.y) <= (s.r || 8) + 2) {
+          unlockWaystone(s.id, s.name, false);
+        }
+      }
+    } catch (_) {}
+
+    // Proximity prompts for Interact buttons (Skills + Actions bars)
+    let nearWs = false, nearMkt = false;
+    for (const w of waystonesCache) {
+      if (Math.hypot(P.x - w.x, P.y - w.y) <= 3.6) { nearWs = true; break; }
+    }
+    for (const m of marketsCache) {
+      if (Math.hypot(P.x - m.x, P.y - m.y) <= 3.6) { nearMkt = true; break; }
+    }
+    wayPrompt.classList.toggle('show', nearWs);
+    mktPrompt.classList.toggle('show', nearMkt);
+
+    // Sync Supporter prefs from character save if restored
+    if (P && P.supporterPrefs && typeof P.supporterPrefs === 'object') {
+      suppPrefs.badge = P.supporterPrefs.badge !== false;
+      suppPrefs.aura = !!P.supporterPrefs.aura;
+    }
+  }, 550);
+
+  // Enhance Bank vault capacity display with Supporter +12 bonus slots
+  const origBankPanel = (typeof PANELS !== 'undefined' && PANELS && PANELS.bank) ? PANELS.bank : null;
+  if (origBankPanel) {
+    PANELS.bank = function (ctx) {
+      const res = origBankPanel(ctx);
+      try {
+        if (res && Array.isArray(res.tabs) && res.tabs[0]) {
+          const used = (typeof P !== 'undefined' && P && Array.isArray(P.vault)) ? P.vault.length : 0;
+          const lim = getVaultSlotLimit();
+          const note = '<div style="margin:6px 0 8px;padding:6px 10px;border-radius:8px;background:rgba(215,180,91,.1);border:1px solid rgba(215,180,91,.3);font-size:12px;color:#ffe49a">🏦 Vault Slots: <b>' + used + ' / ' + lim + '</b>' + (isSupporterActive() ? ' <span style="color:#9df7ae">(includes ⭐ +12 Supporter bonus slots)</span>' : ' · <span style="opacity:.8">Supporters get +12 bonus slots</span>') + '</div>';
+          res.tabs[0].body = res.tabs[0].body.replace('Item Vault</div>', 'Item Vault</div>' + note);
+        }
+      } catch (_) {}
+      return res;
+    };
+  }
+
+  // Init on load
+  setTimeout(() => { injectBootButtons(); refreshSupporterConfig(); }, 350);
+
+  window.TL_PACK50 = {
+    openMarket,
+    openWaystones,
+    openSupporter,
+    openLegal,
+    closeModal,
+    getWaystones: () => { ensurePlacements(); return waystonesCache; },
+    getMarketBoards: () => { ensurePlacements(); return marketsCache; },
+    getUnlockedWaystones,
+    unlockWaystone,
+    travelToWaystone,
+    isSupporterActive,
+    getVaultSlotLimit,
+    getSupporterPrefs: () => Object.assign({}, suppPrefs),
+    setSupporterPrefs: (p) => { if (p && typeof p === 'object') { if ('badge' in p) suppPrefs.badge = !!p.badge; if ('aura' in p) suppPrefs.aura = !!p.aura; saveSuppPrefs(); } }
   };
 })();
 

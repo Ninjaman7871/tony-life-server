@@ -10,6 +10,25 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Saturday, December 26, 2026 — 1:25 AM EST
+### ⚖️ Town Market Board, 🌀 Unlockable Town Waystones, ⭐ Supporter Perks & Launch Polish
+- **⚖️ Town Market Board (Player Trading):**
+  - Added an automatic PostgreSQL `market_listings` table (with local-DB fallback) and 6 REST endpoints in `server.js`: `GET /api/market/listings` (search & category filter), `POST /api/market/list`, `POST /api/market/buy` (atomic transaction preventing double-buys and self-buys), `POST /api/market/cancel`, `GET /api/market/mine`, and `POST /api/market/claim`.
+  - Placed an original procedural **⚖️ Market Board** in every town and village plaza and added **⚖️ Market Board** to the **🏪 Economy** hub.
+  - Features a 3-tab RPG modal (**Browse** with instant search & category pills, **Sell Item** for non-quest satchel items, and **My Listings & Earnings** to cancel listings or claim earned gold), plus a friendly sign-in prompt when offline.
+- **🌀 Unlockable Town Waystones (Fast Travel):**
+  - Placed an original procedural glowing rune obelisk (**🌀 Town Waystone**) near the plaza of every town and village (Eden, Hades, Patmos, Michael, Gabriel, Raphael, Uriel, Selaphiel, Jegudiel, and Barachiel).
+  - Visiting a town or village automatically discovers and unlocks its Waystone (with a toast & chime) and saves it to both local and PostgreSQL cloud character saves. Eden is unlocked by default.
+  - Interacting with or clicking any Waystone opens the **Town Waystones** fast-travel modal with distance-based gold fees (15–60g; free if already there) and clean teleportation.
+- **⭐ Optional Supporter Perks (100% Cosmetic & Non-Pay-to-Win):**
+  - Added optional `SUPPORTER_URL` server config (`GET /api/supporter/config`), `is_supporter` column on accounts (auto-enabled for Owner & Co-Owner accounts), and admin-protected `POST /api/admin/set-supporter` grant endpoint.
+  - Added a subtle **⭐ Supporter** button on the title screen, Economy hub, and Settings opening the **Supporter Perks** modal with strictly cosmetic/convenience perks: **⭐ Supporter Badge & Gold Title**, toggleable **✨ Golden Starlight Aura**, and **+12 Bonus Bank Vault Slots** (24 → 36).
+- **📜 Terms · Privacy · Credits & Clans Cleanup:**
+  - Added a subtle **📜 Terms · Privacy · Credits** button on the title screen and inside Settings, opening a 3-tab modal covering Terms of Use (fair play & virtual-only pub games with no real-money gambling or cash-out), Privacy Policy (PostgreSQL storage, no email selling, under-13 parent permission note, deletion requests), and Open-Source Credits (Three.js, Google Fonts, ws, pg, nodemailer).
+  - Updated legacy world/module wording (`"Necromancer's Crypt Guild"` → `"Necromancer's Crypt Clan"`, `"Alchemist Guild"` → `"Alchemist Clan"`, and crest tags) so 100% of the game uses **Clans**.
+  - Registered Waystones and Market Boards with **✋ Interact** (both bars), **👁️ Look**, and **❓ Help** (now 864 entries).
+- Verified live against `deploy-ninjaman/server.js` (all 14 Market Board & Supporter API assertions passed) and in headless Chrome on desktop (1280×800) and iPhone (390×844) with zero console errors or exceptions.
+
 ## Saturday, December 26, 2026 — 12:24 AM EST
 ### ❓ Help button & searchable glossary
 - **❓ Help on the toolbar:** a new **❓ Help** button sits at the end of the bottom toolbar, after ⚙️ Settings. It fits with the other toolbar buttons on desktop (1280×800), iPhone portrait (390×844), and iPhone landscape (844×390), with no clipped labels or overlap.

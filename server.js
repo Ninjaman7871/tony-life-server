@@ -17,6 +17,16 @@ const ADMIN_EMAILS = new Set(["ninjaman787@hotmail.com"]);
 function isAdminEmail(email) {
   return ADMIN_EMAILS.has(String(email || "").trim().toLowerCase());
 }
+const OWNER_COOWNER_NAMES = new Set(["tonyjuice", "tonyjuice420", "juice", "aubboom"]);
+function isOwnerOrCoOwnerAccount(acc) {
+  if (!acc) return false;
+  if (isAdminEmail(acc.email)) return true;
+  const norm = String(acc.username || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return OWNER_COOWNER_NAMES.has(norm);
+}
+function accountIsSupporter(acc) {
+  return Boolean(acc && (acc.is_supporter || isOwnerOrCoOwnerAccount(acc)));
+}
 async function isAuthorizedAdminReq(req, parsedUrl) {
   const adminKey = process.env.ADMIN_KEY || "";
   const supplied = parsedUrl.searchParams.get("key") || getBearerToken(req);
@@ -67,13 +77,13 @@ function randomToken(bytes = 32) {
 // --- DATABASE LAYER (PostgreSQL via pg when DATABASE_URL is set, local JSON fallback otherwise) ---
 let pgPool = null;
 let dbMode = "local";
-let localDb = { nextAccountId: 1, nextCharId: 1, accounts: [], sessions: {}, resets: {}, characters: [], world_state: {}, anticheat_logs: [], nextAcId: 1 };
+let localDb = { nextAccountId: 1, nextCharId: 1, accounts: [], sessions: {}, resets: {}, characters: [], world_state: {}, anticheat_logs: [], nextAcId: 1, market_listings: [], nextMarketId: 1 };
 
 function loadLocalDb() {
   try {
     if (fs.existsSync(LOCAL_DB_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, "utf8"));
-      if (parsed && typeof parsed === "object") localDb = Object.assign(localDb, parsed);
+      if (parsed && typeof parsed === "object") { localDb = Object.assign(localDb, parsed); if (!Array.isArray(localDb.market_listings)) localDb.market_listings = []; if (!Number.isFinite(localDb.nextMarketId)) localDb.nextMarketId = (localDb.market_listings.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1); }
     }
   } catch (e) { console.warn("[DB] Local DB load warning:", e.message); }
 }
@@ -138,6 +148,25 @@ async function initDb() {
           details JSONB NOT NULL DEFAULT '{}'::jsonb,
           created_at TIMESTAMPTZ DEFAULT NOW()
         );
+        ALTER TABLE accounts ADD COLUMN IF NOT EXISTS is_supporter BOOLEAN NOT NULL DEFAULT FALSE;
+        CREATE TABLE IF NOT EXISTS market_listings (
+          id SERIAL PRIMARY KEY,
+          seller_account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          seller_name TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          item_name TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'misc',
+          item_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+          qty INTEGER NOT NULL CHECK (qty > 0),
+          price_gold INTEGER NOT NULL CHECK (price_gold > 0),
+          status TEXT NOT NULL DEFAULT 'active',
+          buyer_account_id INTEGER,
+          buyer_name TEXT,
+          created_at TIMESTAMPTZ DEFAULT NOW(),
+          sold_at TIMESTAMPTZ,
+          claimed_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS idx_market_status_created ON market_listings(status, created_at DESC);
       `);
       dbMode = "postgres";
       console.log("[DB] PostgreSQL connected and SQL schema verified.");
@@ -223,7 +252,7 @@ const DB = {
     if (!token) return null;
     if (dbMode === "postgres") {
       const r = await pgPool.query(
-        "SELECT a.id, a.email, a.username FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token = $1 AND s.expires_at > NOW() LIMIT 1",
+        "SELECT a.id, a.email, a.username, COALESCE(a.is_supporter, FALSE) AS is_supporter FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token = $1 AND s.expires_at > NOW() LIMIT 1",
         [token]
       );
       return r.rows[0] || null;
@@ -231,7 +260,7 @@ const DB = {
     const s = localDb.sessions[token];
     if (!s || Date.parse(s.expires_at) <= Date.now()) return null;
     const a = localDb.accounts.find(x => x.id === s.account_id);
-    return a ? { id: a.id, email: a.email, username: a.username } : null;
+    return a ? { id: a.id, email: a.email, username: a.username, is_supporter: accountIsSupporter(a) } : null;
   },
   async deleteSession(token) {
     if (!token) return;
@@ -350,6 +379,180 @@ const DB = {
     }
     localDb.world_state[key] = data || {};
     saveLocalDb();
+  },
+  async setSupporter(identifier, flag) {
+    const val = !!flag;
+    if (dbMode === "postgres") {
+      let r;
+      if (typeof identifier === "number" && Number.isFinite(identifier)) {
+        r = await pgPool.query("UPDATE accounts SET is_supporter = $1 WHERE id = $2 RETURNING id, email, username, is_supporter", [val, identifier]);
+      } else {
+        const s = String(identifier || "").trim().toLowerCase();
+        r = await pgPool.query("UPDATE accounts SET is_supporter = $1 WHERE LOWER(email) = $2 OR LOWER(username) = $2 RETURNING id, email, username, is_supporter", [val, s]);
+      }
+      return r.rows[0] || null;
+    }
+    const a = (typeof identifier === "number" && Number.isFinite(identifier))
+      ? localDb.accounts.find(x => x.id === identifier)
+      : localDb.accounts.find(x => x.email === String(identifier || "").trim().toLowerCase() || x.username.toLowerCase() === String(identifier || "").trim().toLowerCase());
+    if (!a) return null;
+    a.is_supporter = val;
+    saveLocalDb();
+    return { id: a.id, email: a.email, username: a.username, is_supporter: accountIsSupporter(a) };
+  },
+  async listMarketListings({ q = "", category = "", limit = 100 } = {}) {
+    const lim = Math.min(200, Math.max(1, Number(limit) || 100));
+    const qClean = String(q || "").trim().toLowerCase();
+    const catClean = String(category || "").trim().toLowerCase();
+    if (dbMode === "postgres") {
+      const conds = ["status = 'active'"];
+      const vals = [];
+      if (qClean) {
+        vals.push("%" + qClean + "%");
+        conds.push("(LOWER(item_name) LIKE $" + vals.length + " OR LOWER(item_id) LIKE $" + vals.length + " OR LOWER(seller_name) LIKE $" + vals.length + ")");
+      }
+      if (catClean && catClean !== "all") {
+        vals.push(catClean);
+        conds.push("LOWER(category) = $" + vals.length);
+      }
+      vals.push(lim);
+      const sql = "SELECT id, seller_account_id, seller_name, item_id, item_name, category, item_data, qty, price_gold, status, created_at FROM market_listings WHERE " + conds.join(" AND ") + " ORDER BY created_at DESC, id DESC LIMIT $" + vals.length;
+      const r = await pgPool.query(sql, vals);
+      return r.rows;
+    }
+    return (localDb.market_listings || [])
+      .filter(r => r.status === "active")
+      .filter(r => !catClean || catClean === "all" || String(r.category || "misc").toLowerCase() === catClean)
+      .filter(r => !qClean || String(r.item_name || "").toLowerCase().includes(qClean) || String(r.item_id || "").toLowerCase().includes(qClean) || String(r.seller_name || "").toLowerCase().includes(qClean))
+      .sort((a, b) => (Date.parse(b.created_at) - Date.parse(a.created_at)) || (b.id - a.id))
+      .slice(0, lim);
+  },
+  async createMarketListing({ sellerAccountId, sellerName, itemId, itemName, category, itemData, qty, priceGold }) {
+    const now = new Date().toISOString();
+    const cleanData = (itemData && typeof itemData === "object") ? itemData : {};
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        `INSERT INTO market_listings (seller_account_id, seller_name, item_id, item_name, category, item_data, qty, price_gold, status)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'active')
+         RETURNING id, seller_account_id, seller_name, item_id, item_name, category, item_data, qty, price_gold, status, created_at`,
+        [sellerAccountId, sellerName, itemId, itemName, category || "misc", JSON.stringify(cleanData), qty, priceGold]
+      );
+      return r.rows[0];
+    }
+    const rec = {
+      id: localDb.nextMarketId++,
+      seller_account_id: sellerAccountId,
+      seller_name: sellerName,
+      item_id: itemId,
+      item_name: itemName,
+      category: category || "misc",
+      item_data: cleanData,
+      qty,
+      price_gold: priceGold,
+      status: "active",
+      buyer_account_id: null,
+      buyer_name: null,
+      created_at: now,
+      sold_at: null,
+      claimed_at: null
+    };
+    localDb.market_listings.push(rec);
+    saveLocalDb();
+    return rec;
+  },
+  async buyMarketListing({ listingId, buyerAccountId, buyerName }) {
+    const id = Number(listingId);
+    if (!Number.isInteger(id) || id <= 0) return { ok: false, status: 400, error: "Invalid listing ID." };
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        `UPDATE market_listings
+         SET status = 'sold', buyer_account_id = $2, buyer_name = $3, sold_at = NOW()
+         WHERE id = $1 AND status = 'active' AND seller_account_id <> $2
+         RETURNING id, seller_account_id, seller_name, item_id, item_name, category, item_data, qty, price_gold, status, buyer_account_id, buyer_name, sold_at`,
+        [id, buyerAccountId, buyerName]
+      );
+      if (r.rows[0]) return { ok: true, listing: r.rows[0] };
+      const chk = await pgPool.query("SELECT id, seller_account_id, status FROM market_listings WHERE id = $1 LIMIT 1", [id]);
+      if (!chk.rows[0]) return { ok: false, status: 404, error: "Listing not found." };
+      if (chk.rows[0].seller_account_id === buyerAccountId) return { ok: false, status: 400, error: "You cannot buy your own listing." };
+      return { ok: false, status: 409, error: "That listing was already sold or cancelled." };
+    }
+    const rec = (localDb.market_listings || []).find(x => x.id === id);
+    if (!rec) return { ok: false, status: 404, error: "Listing not found." };
+    if (rec.seller_account_id === buyerAccountId) return { ok: false, status: 400, error: "You cannot buy your own listing." };
+    if (rec.status !== "active") return { ok: false, status: 409, error: "That listing was already sold or cancelled." };
+    rec.status = "sold";
+    rec.buyer_account_id = buyerAccountId;
+    rec.buyer_name = buyerName;
+    rec.sold_at = new Date().toISOString();
+    saveLocalDb();
+    return { ok: true, listing: rec };
+  },
+  async cancelMarketListing({ listingId, sellerAccountId }) {
+    const id = Number(listingId);
+    if (!Number.isInteger(id) || id <= 0) return { ok: false, status: 400, error: "Invalid listing ID." };
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        `UPDATE market_listings
+         SET status = 'cancelled'
+         WHERE id = $1 AND seller_account_id = $2 AND status = 'active'
+         RETURNING id, item_id, item_name, item_data, qty, price_gold, status`,
+        [id, sellerAccountId]
+      );
+      if (r.rows[0]) return { ok: true, listing: r.rows[0] };
+      const chk = await pgPool.query("SELECT id, seller_account_id, status FROM market_listings WHERE id = $1 LIMIT 1", [id]);
+      if (!chk.rows[0]) return { ok: false, status: 404, error: "Listing not found." };
+      if (chk.rows[0].seller_account_id !== sellerAccountId) return { ok: false, status: 403, error: "You can only cancel your own listings." };
+      return { ok: false, status: 409, error: "Listing is no longer active." };
+    }
+    const rec = (localDb.market_listings || []).find(x => x.id === id);
+    if (!rec) return { ok: false, status: 404, error: "Listing not found." };
+    if (rec.seller_account_id !== sellerAccountId) return { ok: false, status: 403, error: "You can only cancel your own listings." };
+    if (rec.status !== "active") return { ok: false, status: 409, error: "Listing is no longer active." };
+    rec.status = "cancelled";
+    saveLocalDb();
+    return { ok: true, listing: rec };
+  },
+  async listMyMarketListings(sellerAccountId) {
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        `SELECT id, seller_account_id, seller_name, item_id, item_name, category, item_data, qty, price_gold, status, buyer_name, created_at, sold_at, claimed_at
+         FROM market_listings
+         WHERE seller_account_id = $1 AND status IN ('active', 'sold', 'claimed')
+         ORDER BY CASE status WHEN 'sold' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, created_at DESC
+         LIMIT 100`,
+        [sellerAccountId]
+      );
+      const rows = r.rows;
+      const claimableGold = rows.filter(x => x.status === "sold").reduce((s, x) => s + Number(x.price_gold || 0), 0);
+      return { listings: rows, claimableGold };
+    }
+    const order = { sold: 0, active: 1, claimed: 2 };
+    const rows = (localDb.market_listings || [])
+      .filter(x => x.seller_account_id === sellerAccountId && (x.status === "active" || x.status === "sold" || x.status === "claimed"))
+      .sort((a, b) => (order[a.status] - order[b.status]) || (Date.parse(b.created_at) - Date.parse(a.created_at)))
+      .slice(0, 100);
+    const claimableGold = rows.filter(x => x.status === "sold").reduce((s, x) => s + Number(x.price_gold || 0), 0);
+    return { listings: rows, claimableGold };
+  },
+  async claimMarketProceeds(sellerAccountId) {
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        `UPDATE market_listings
+         SET status = 'claimed', claimed_at = NOW()
+         WHERE seller_account_id = $1 AND status = 'sold'
+         RETURNING id, item_name, qty, price_gold`,
+        [sellerAccountId]
+      );
+      const claimedGold = r.rows.reduce((s, x) => s + Number(x.price_gold || 0), 0);
+      return { claimedGold, count: r.rows.length, items: r.rows };
+    }
+    const now = new Date().toISOString();
+    const sold = (localDb.market_listings || []).filter(x => x.seller_account_id === sellerAccountId && x.status === "sold");
+    let claimedGold = 0;
+    for (const x of sold) { x.status = "claimed"; x.claimed_at = now; claimedGold += Number(x.price_gold || 0); }
+    if (sold.length) saveLocalDb();
+    return { claimedGold, count: sold.length, items: sold.map(x => ({ id: x.id, item_name: x.item_name, qty: x.qty, price_gold: x.price_gold })) };
   }
 };
 
@@ -648,7 +851,7 @@ const server = http.createServer(async (req, res) => {
       if (await DB.findAccountByUsername(username)) return jsonResp(res, 409, { ok: false, error: "That username is already taken." });
       const acc = await DB.createAccount(email, username, hashPassword(password));
       const token = await DB.createSession(acc.id);
-      return jsonResp(res, 201, { ok: true, token, account: { id: acc.id, email: acc.email, username: acc.username }, characters: [] });
+      return jsonResp(res, 201, { ok: true, token, account: { id: acc.id, email: acc.email, username: acc.username, is_supporter: accountIsSupporter(acc) }, characters: [] });
     }
 
     // --- AUTH: LOGIN ---
@@ -667,7 +870,7 @@ const server = http.createServer(async (req, res) => {
       await DB.touchLogin(acc.id);
       const token = await DB.createSession(acc.id);
       const characters = await DB.listCharacters(acc.id);
-      return jsonResp(res, 200, { ok: true, token, account: { id: acc.id, email: acc.email, username: acc.username }, characters });
+      return jsonResp(res, 200, { ok: true, token, account: { id: acc.id, email: acc.email, username: acc.username, is_supporter: accountIsSupporter(acc) }, characters });
     }
 
     // --- AUTH: LOGOUT ---
@@ -771,6 +974,107 @@ const server = http.createServer(async (req, res) => {
       }
       const logs = await DB.listAnticheat(parsedUrl.searchParams.get("limit"));
       return jsonResp(res, 200, { ok: true, count: logs.length, logs });
+    }
+
+    // --- TOWN MARKET BOARD (Player Trading) --- /* tony juice 420 */
+    if (urlPath === "/api/market/listings" && req.method === "GET") {
+      const q = parsedUrl.searchParams.get("q") || "";
+      const category = parsedUrl.searchParams.get("category") || "";
+      const limit = parsedUrl.searchParams.get("limit") || 100;
+      const listings = await DB.listMarketListings({ q, category, limit });
+      return jsonResp(res, 200, { ok: true, count: listings.length, listings });
+    }
+
+    if (urlPath === "/api/market/list" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const token = getBearerToken(req, body);
+      const acc = await DB.getSessionAccount(token);
+      if (!acc) return jsonResp(res, 401, { ok: false, error: "Sign in to list items on the Market Board." });
+      const itemId = text(body.itemId, 64).trim();
+      const itemName = text(body.itemName || itemId, 80).trim();
+      const category = text(body.category || "misc", 32).trim().toLowerCase() || "misc";
+      const sellerName = text(body.sellerName || acc.username, 32).trim() || acc.username;
+      const qty = Math.floor(Number(body.qty));
+      const priceGold = Math.floor(Number(body.priceGold));
+      if (!itemId || !itemName) return jsonResp(res, 400, { ok: false, error: "Item ID and name are required." });
+      if (!Number.isFinite(qty) || qty < 1 || qty > 999) return jsonResp(res, 400, { ok: false, error: "Quantity must be between 1 and 999." });
+      if (!Number.isFinite(priceGold) || priceGold < 1 || priceGold > 100000000) return jsonResp(res, 400, { ok: false, error: "Price must be between 1 and 100,000,000 gold." });
+      const listing = await DB.createMarketListing({
+        sellerAccountId: acc.id,
+        sellerName,
+        itemId,
+        itemName,
+        category,
+        itemData: (body.itemData && typeof body.itemData === "object") ? body.itemData : {},
+        qty,
+        priceGold
+      });
+      return jsonResp(res, 201, { ok: true, listing });
+    }
+
+    if (urlPath === "/api/market/buy" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const token = getBearerToken(req, body);
+      const acc = await DB.getSessionAccount(token);
+      if (!acc) return jsonResp(res, 401, { ok: false, error: "Sign in to buy from the Market Board." });
+      const buyerName = text(body.buyerName || acc.username, 32).trim() || acc.username;
+      const result = await DB.buyMarketListing({ listingId: body.listingId, buyerAccountId: acc.id, buyerName });
+      if (!result.ok) return jsonResp(res, result.status || 400, { ok: false, error: result.error });
+      return jsonResp(res, 200, { ok: true, listing: result.listing });
+    }
+
+    if (urlPath === "/api/market/cancel" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const token = getBearerToken(req, body);
+      const acc = await DB.getSessionAccount(token);
+      if (!acc) return jsonResp(res, 401, { ok: false, error: "Sign in to cancel your listings." });
+      const result = await DB.cancelMarketListing({ listingId: body.listingId, sellerAccountId: acc.id });
+      if (!result.ok) return jsonResp(res, result.status || 400, { ok: false, error: result.error });
+      return jsonResp(res, 200, { ok: true, listing: result.listing });
+    }
+
+    if (urlPath === "/api/market/mine" && req.method === "GET") {
+      const token = getBearerToken(req);
+      const acc = await DB.getSessionAccount(token);
+      if (!acc) return jsonResp(res, 401, { ok: false, error: "Sign in to view your listings." });
+      const data = await DB.listMyMarketListings(acc.id);
+      return jsonResp(res, 200, { ok: true, listings: data.listings, claimableGold: data.claimableGold });
+    }
+
+    if (urlPath === "/api/market/claim" && req.method === "POST") {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const token = getBearerToken(req, body);
+      const acc = await DB.getSessionAccount(token);
+      if (!acc) return jsonResp(res, 401, { ok: false, error: "Sign in to claim market earnings." });
+      const claimed = await DB.claimMarketProceeds(acc.id);
+      return jsonResp(res, 200, { ok: true, claimedGold: claimed.claimedGold, count: claimed.count, items: claimed.items });
+    }
+
+    // --- SUPPORTER CONFIG & ADMIN GRANT --- /* tony juice 420 */
+    if (urlPath === "/api/supporter/config" && req.method === "GET") {
+      const rawUrl = String(process.env.SUPPORTER_URL || "").trim();
+      const supporterUrl = /^https?:///i.test(rawUrl) ? rawUrl : "";
+      const token = getBearerToken(req);
+      const acc = token ? await DB.getSessionAccount(token) : null;
+      return jsonResp(res, 200, {
+        ok: true,
+        enabled: !!supporterUrl,
+        supporterUrl,
+        isSupporter: accountIsSupporter(acc)
+      });
+    }
+
+    if (urlPath === "/api/admin/set-supporter" && req.method === "POST") {
+      if (!(await isAuthorizedAdminReq(req, parsedUrl))) {
+        return jsonResp(res, 403, { ok: false, error: "Administrator access required." });
+      }
+      const body = await readJsonBody(req);
+      const ident = body.accountId !== undefined ? Number(body.accountId) : (body.email || body.username || body.identifier);
+      if (!ident) return jsonResp(res, 400, { ok: false, error: "Provide email, username, or accountId." });
+      const flag = body.isSupporter !== undefined ? !!body.isSupporter : true;
+      const updated = await DB.setSupporter(ident, flag);
+      if (!updated) return jsonResp(res, 404, { ok: false, error: "Account not found." });
+      return jsonResp(res, 200, { ok: true, account: updated });
     }
 
     // --- WORLD STATE: GET ---

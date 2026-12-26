@@ -16,6 +16,7 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 - Rivers, bridges, roads, and town detail, with buildings and totems spaced so nothing overlaps.
 - **Enterable building interiors** and **multi-floor underground dungeons**.
 - **Aubboom Plaza** in Eden with the **Aubboom Wishing Fountain**. Using Interact at the fountain grants the **Aubboom Blessing**: +15% XP and +15% Loot Luck for 30 minutes.
+- **🌀 Unlockable Town Waystones:** glowing rune obelisks in all 3 towns and 7 villages. Visiting a town unlocks its Waystone permanently (saved in local & PostgreSQL cloud saves; Eden unlocked by default) for fast travel (15–60g).
 - Building name tags, blood, corpses, and skeletons after fights.
 - Day/night cycle and weather (clear, rain, storm, snow, fog). Random weather changes happen every 8–16 hours.
 
@@ -76,7 +77,7 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 - Local settlement currencies and exchange.
 
 ## 6. Clans, Social & Map Tools
-- **Clans** (never called guilds) for up to **25 players**, with clan tags.
+- **Clans** (100% Clans naming across all UI, buildings, and world data) for up to **25 players**, with clan tags.
 - **Shared Clan Vault**, **Clan Chat**, and **Clan War declarations**.
 - **Capturable wilderness shrines** that give bonuses to the clan holding them.
 - **Friends list** and **Groups / Party**, with chat invites.
@@ -134,3 +135,8 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 ---
 
 *Owner: TonyJuice420 "A.V" · Co-Owner: Aubboom "A.V"*
+
+## Player Trading, Supporter Perks & Launch Polish
+- **⚖️ Town Market Board:** shared PostgreSQL player-to-player trading available at every town/village plaza and under **Economy → Market Board** (Browse with instant search & categories, Sell non-quest items, Cancel active listings, and Claim earned gold).
+- **⭐ Optional Supporter Perks (Non-Pay-to-Win):** strictly cosmetic & convenience perks (⭐ Supporter Badge & Gold Title, toggleable ✨ Golden Starlight Aura, and +12 bonus bank vault slots) configurable via `SUPPORTER_URL` with zero code changes.
+- **📜 Terms · Privacy · Credits:** built-in 3-tab legal & open-source credits modal on the title screen and inside Settings.
