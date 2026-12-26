@@ -595,8 +595,556 @@ const rooms = new Map();       // roomCode -> Set<ws>
 const roomBags = new Map();    // roomCode -> Map<bagId, bagObj>
 const roomWorld = new Map();   // roomCode -> { bounties, auctions, houses, laws, evictions, worldBoss }
 
+
+// ============================================================================
+// SERVER-AUTHORITATIVE WORLD SIMULATION ENGINE (Tony's Life v5.0 — AUBBOOM)
+// Region-aware 5 Hz simulation loop (idles at 0 CPU when 0 players online),
+// shared world clock & 8–16h weather persisted in world_state, authoritative
+// overworld & dungeon monsters, PvE combat, atomic ground loot, resource nodes,
+// and spatial AOI / interior filtering.
+// ============================================================================
+const SIM_MAP_W = 360;
+const SIM_MAP_H = 360;
+const SIM_TICK_MS = 200;          // 5 Hz authoritative simulation tick
+const SIM_AOI_RADIUS = 34;        // Spatial interest radius (tiles) in overworld
+const SIM_ACTIVE_RADIUS = 38;     // Monsters simulate only within 38 tiles of a player
+const SIM_LOOT_TTL_MS = 120000;   // 2 min ground loot TTL
+const SIM_WEATHER_MIN_MS = 8 * 3600 * 1000;   // 8 hours
+const SIM_WEATHER_MAX_MS = 16 * 3600 * 1000;  // 16 hours
+const SIM_WEATHERS = ["clear", "clear", "rain", "fog", "clear", "blood_moon"];
+
+const SIM_SETTLEMENTS = [
+  { id: "ironhaven",   name: "Eden",      type: "town",    x: 72,  y: 78,  r: 12 },
+  { id: "sylvanmoor",  name: "Hades",     type: "town",    x: 285, y: 86,  r: 12 },
+  { id: "sunspire",    name: "Patmos",    type: "town",    x: 184, y: 286, r: 12 },
+  { id: "emberhollow", name: "Michael",   type: "village", x: 142, y: 134, r: 7  },
+  { id: "frostmere",   name: "Gabriel",   type: "village", x: 48,  y: 178, r: 7  },
+  { id: "thornwick",   name: "Raphael",   type: "village", x: 94,  y: 266, r: 7  },
+  { id: "rivergate",   name: "Uriel",     type: "village", x: 232, y: 166, r: 7  },
+  { id: "dunemere",    name: "Selaphiel", type: "village", x: 312, y: 214, r: 7  },
+  { id: "gloamreach",  name: "Jegudiel",  type: "village", x: 286, y: 304, r: 7  },
+  { id: "starfall",    name: "Barachiel", type: "village", x: 182, y: 46,  r: 7  }
+];
+
+const SIM_MOBS = {
+  rat:      { n: "Ridge Rat",        hp: 26,  atk: 4,  xp: 12, lv: 1,  sz: 0.8,  c: "#8a7a6a", drops: ["raw_meat", "leather", "stone"] },
+  wolf:     { n: "Grey Wolf",        hp: 52,  atk: 8,  xp: 26, lv: 3,  sz: 1.0,  c: "#7a7a86", drops: ["raw_meat", "leather", "wild_herb"] },
+  boar:     { n: "Tusk Boar",        hp: 70,  atk: 10, xp: 34, lv: 4,  sz: 1.1,  c: "#8a6a4a", drops: ["raw_meat", "leather", "copper_ore"] },
+  golem:    { n: "Stone Golem",      hp: 140, atk: 16, xp: 70, lv: 7,  sz: 1.4,  c: "#8a8a8a", drops: ["stone", "copper_ore", "iron_ore"] },
+  wisp:     { n: "Frost Wisp",       hp: 46,  atk: 12, xp: 40, lv: 5,  sz: 0.9,  c: "#9fd8ee", drops: ["frost_crystal", "wild_herb", "mana_potion"] },
+  scorpion: { n: "Dune Scorpion",    hp: 62,  atk: 13, xp: 38, lv: 5,  sz: 0.95, c: "#c0a060", drops: ["leather", "sunstone", "copper_ore"] },
+  stalker:  { n: "Jungle Stalker",   hp: 88,  atk: 15, xp: 52, lv: 6,  sz: 1.1,  c: "#4f8a5a", drops: ["raw_meat", "wild_herb", "leather"] },
+  warped:   { n: "Warped Shardling", hp: 120, atk: 20, xp: 88, lv: 9,  sz: 1.05, c: "#68e0ff", drops: ["aether_shard", "star_fragment", "iron_ore"] },
+  bat:      { n: "Deep Bat",         hp: 34,  atk: 9,  xp: 22, lv: 2,  sz: 0.7,  c: "#5a4a6a", drops: ["leather", "stone", "wild_herb"] }
+};
+
+function simDist(ax, ay, bx, by) {
+  return Math.hypot((ax || 0) - (bx || 0), (ay || 0) - (by || 0));
+}
+
+function simIsInTownSafeZone(x, y, extraPad = 0) {
+  for (const s of SIM_SETTLEMENTS) {
+    const safeR = (s.type === "town" ? s.r + 7 : s.r + 6) + extraPad;
+    if (simDist(x, y, s.x, s.y) < safeR) return true;
+  }
+  return false;
+}
+
+function simMulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function simRollWeatherDelay() {
+  return SIM_WEATHER_MIN_MS + Math.floor(Math.random() * (SIM_WEATHER_MAX_MS - SIM_WEATHER_MIN_MS));
+}
+
+function ensureSimClock(world) {
+  const now = Date.now();
+  if (!world.simClock || typeof world.simClock !== "object") {
+    world.simClock = {
+      phase: 0.18,
+      hour: 9.0,
+      day: 1,
+      weather: "clear",
+      nextWeatherAt: now + simRollWeatherDelay(),
+      lastTickMs: now
+    };
+  }
+  const c = world.simClock;
+  if (!SIM_WEATHERS.includes(c.weather)) c.weather = "clear";
+  if (!Number.isFinite(c.phase)) c.phase = 0.18;
+  if (!Number.isFinite(c.hour)) c.hour = 9.0;
+  if (!Number.isFinite(c.day) || c.day < 1) c.day = 1;
+  if (!Number.isFinite(c.nextWeatherAt) || c.nextWeatherAt < now - 86400000) c.nextWeatherAt = now + simRollWeatherDelay();
+  if (!Number.isFinite(c.lastTickMs)) c.lastTickMs = now;
+  return c;
+}
+
+function sanitizeColor(v) {
+  const s = text(v, 24).trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : null;
+}
+
+function sanitizeGear(g) {
+  if (!g || typeof g !== "object") return null;
+  const out = {};
+  const armor = sanitizeColor(g.armor); if (armor) out.armor = armor;
+  const cloak = sanitizeColor(g.cloak); if (cloak) out.cloak = cloak;
+  const weapon = sanitizeColor(g.weapon); if (weapon) out.weapon = weapon;
+  const shield = sanitizeColor(g.shield); if (shield) out.shield = shield;
+  if (g.weaponId) out.weaponId = text(g.weaponId, 40);
+  if (g.armorId) out.armorId = text(g.armorId, 40);
+  if (g.mount) out.mount = text(g.mount, 32);
+  const mc = sanitizeColor(g.mountColor); if (mc) out.mountColor = mc;
+  return Object.keys(out).length ? out : null;
+}
+
+function sanitizePlayerPos(m, prev) {
+  const p = prev || {};
+  const x = Math.max(1, Math.min(SIM_MAP_W - 2, Number.isFinite(Number(m.x)) ? Number(m.x) : (p.x || 72)));
+  const y = Math.max(1, Math.min(SIM_MAP_H - 2, Number.isFinite(Number(m.y)) ? Number(m.y) : (p.y || 78)));
+  const facing = Number.isFinite(Number(m.facing)) ? Number(m.facing) : (p.facing || 0);
+  const moving = m.moving !== undefined ? !!m.moving : !!p.moving;
+  const interior = m.interior !== undefined ? (text(m.interior, 80) || null) : (p.interior || null);
+  const interiorX = Number.isFinite(Number(m.interiorX)) ? Math.max(0, Math.min(40, Number(m.interiorX))) : (p.interiorX || 0);
+  const interiorY = Number.isFinite(Number(m.interiorY)) ? Math.max(0, Math.min(40, Number(m.interiorY))) : (p.interiorY || 0);
+  const hp = Number.isFinite(Number(m.hp)) ? Math.max(0, Math.min(99999, Math.round(Number(m.hp)))) : (p.hp || 100);
+  const maxHp = Number.isFinite(Number(m.maxHp)) ? Math.max(1, Math.min(99999, Math.round(Number(m.maxHp)))) : (p.maxHp || 100);
+  const gear = m.gear !== undefined ? sanitizeGear(m.gear) : (p.gear || null);
+  const isSupporter = m.isSupporter !== undefined ? !!m.isSupporter : !!p.isSupporter;
+  return {
+    x: +x.toFixed(2),
+    y: +y.toFixed(2),
+    facing: +facing.toFixed(2),
+    moving,
+    interior,
+    interiorX: +interiorX.toFixed(2),
+    interiorY: +interiorY.toFixed(2),
+    hp,
+    maxHp,
+    level: Math.max(1, Math.min(999, Number(m.level) || p.level || 1)),
+    kind: text(m.kind, 40) || p.kind || "adventurer",
+    skull: text(m.skull, 12) || p.skull || "none",
+    frags: Math.max(0, Math.min(999, Number(m.frags) || p.frags || 0)),
+    gear,
+    isSupporter
+  };
+}
+
+function simMobKindForRegion(x, y, rand) {
+  if (x > 170 && y < 95) return rand() < 0.5 ? "warped" : "golem";
+  if (y < 75) return rand() < 0.55 ? "wisp" : "wolf";
+  if (y > 235 && x > 140 && x < 245) return rand() < 0.6 ? "scorpion" : "boar";
+  if (x > 240 && y > 230) return rand() < 0.6 ? "stalker" : "boar";
+  if (x < 95 && y < 120) return rand() < 0.5 ? "rat" : (rand() < 0.6 ? "wolf" : "boar");
+  const pool = ["rat", "wolf", "boar", "stalker", "scorpion", "bat", "golem"];
+  return pool[Math.floor(rand() * pool.length)];
+}
+
+function buildInitialOverworldMobs() {
+  const rand = simMulberry32(420777);
+  const mobs = new Map();
+  let seq = 1;
+
+  function addMob(kind, x, y) {
+    const def = SIM_MOBS[kind] || SIM_MOBS.rat;
+    const id = "m_" + (seq++);
+    mobs.set(id, {
+      id, kind, name: def.n, x: +x.toFixed(2), y: +y.toFixed(2),
+      hx: +x.toFixed(2), hy: +y.toFixed(2),
+      hp: def.hp, maxhp: def.hp, atk: def.atk, xp: def.xp, lv: def.lv, sz: def.sz, c: def.c,
+      aggro: false, targetPid: null, moving: false, facing: 0,
+      cd: 0, wanderAt: 0, wx: x, wy: y, rezAt: 0, interior: null
+    });
+  }
+
+  // Guarantee a ring of wild creatures right outside Eden's safe zone (~22-28 tiles out)
+  // so players walking just outside town always find synced monsters immediately.
+  const edenRing = [
+    ["rat", 96, 78], ["wolf", 98, 86], ["boar", 94, 68],
+    ["rat", 72, 102], ["wolf", 62, 103], ["boar", 82, 103],
+    ["rat", 48, 78], ["wolf", 46, 88], ["boar", 72, 54], ["rat", 84, 55]
+  ];
+  for (const [k, x, y] of edenRing) {
+    if (!simIsInTownSafeZone(x, y, 2)) addMob(k, x, y);
+  }
+
+  // Scatter ~240 wild creatures across the 360x360 world outside all town safe zones
+  let tries = 0;
+  while (mobs.size < 250 && tries < 6000) {
+    tries++;
+    const x = 8 + Math.floor(rand() * (SIM_MAP_W - 16));
+    const y = 8 + Math.floor(rand() * (SIM_MAP_H - 16));
+    if (simIsInTownSafeZone(x, y, 3)) continue;
+    const kind = simMobKindForRegion(x, y, rand);
+    addMob(kind, x + 0.5, y + 0.5);
+  }
+  return mobs;
+}
+
+const roomSims = new Map(); // roomCode -> { mobs, dungeonMobs, loot, depletedNodes, timer, lastClockBroadcast, lootSeq }
+
+function getRoomSim(roomCode, world) {
+  let sim = roomSims.get(roomCode);
+  if (!sim) {
+    sim = {
+      mobs: buildInitialOverworldMobs(),
+      dungeonMobs: new Map(), // interiorKey -> Map<mobId, mob>
+      loot: new Map(),        // lootId -> { id, x, y, interior, items, gold, rar, label, createdAt }
+      depletedNodes: new Map(), // nodeKey -> { key, kind, x, y, respawnAt, by }
+      timer: null,
+      lastClockBroadcast: 0,
+      lootSeq: 1
+    };
+    roomSims.set(roomCode, sim);
+  }
+  ensureSimClock(world);
+  return sim;
+}
+
+function ensureDungeonMobs(sim, interiorKey) {
+  if (!interiorKey || !interiorKey.startsWith("dungeon:")) return null;
+  let dmap = sim.dungeonMobs.get(interiorKey);
+  if (dmap) return dmap;
+  dmap = new Map();
+  const parts = interiorKey.split(":");
+  const floor = Math.max(1, Number(parts[2]) || 1);
+  const kinds = ["bat", "rat", "wolf", "golem", "warped"];
+  const count = 5 + Math.min(3, floor);
+  for (let i = 0; i < count; i++) {
+    const isBoss = (i === count - 1 && floor >= 2);
+    const kind = kinds[(i + floor) % kinds.length];
+    const def = SIM_MOBS[kind] || SIM_MOBS.bat;
+    const scale = 1 + (floor - 1) * 0.35 + (isBoss ? 0.9 : 0);
+    const x = 4 + ((i * 3.7) % 14);
+    const y = 3 + ((i * 2.9) % 10);
+    const id = "dm_" + interiorKey.replace(/[^a-zA-Z0-9]/g, "_") + "_" + (i + 1);
+    const maxhp = Math.round(def.hp * scale);
+    dmap.set(id, {
+      id, kind, name: isBoss ? ("Floor " + floor + " " + def.n + " Boss") : def.n,
+      x: +x.toFixed(2), y: +y.toFixed(2), hx: +x.toFixed(2), hy: +y.toFixed(2),
+      hp: maxhp, maxhp, atk: Math.round(def.atk * scale), xp: Math.round(def.xp * scale),
+      lv: def.lv + floor - 1, sz: isBoss ? def.sz * 1.35 : def.sz, c: def.c,
+      isDungeonBoss: isBoss,
+      aggro: false, targetPid: null, moving: false, facing: 0,
+      cd: 0, wanderAt: 0, wx: x, wy: y, rezAt: 0, interior: interiorKey
+    });
+  }
+  sim.dungeonMobs.set(interiorKey, dmap);
+  return dmap;
+}
+
+function sameAoiForPlayers(a, b) {
+  if (!a || !b || !a.pos || !b.pos) return false;
+  const ia = a.pos.interior || null;
+  const ib = b.pos.interior || null;
+  if (ia !== ib) return false;
+  if (ia) return true; // same interior/dungeon room
+  return simDist(a.pos.x, a.pos.y, b.pos.x, b.pos.y) <= SIM_AOI_RADIUS;
+}
+
+function broadcastAoi(room, interior, x, y, obj, excludeWs = null) {
+  const payload = JSON.stringify(obj);
+  for (const c of room) {
+    if (c === excludeWs || c.readyState !== 1 || !c.playerName || !c.pos) continue;
+    const ci = c.pos.interior || null;
+    if (ci !== (interior || null)) continue;
+    if (!ci && simDist(c.pos.x, c.pos.y, x, y) > SIM_AOI_RADIUS) continue;
+    try { c.send(payload); } catch (_) {}
+  }
+}
+
+function compactMob(m) {
+  return {
+    id: m.id, k: m.kind, n: m.name,
+    x: +m.x.toFixed(2), y: +m.y.toFixed(2),
+    hp: Math.round(m.hp), mh: Math.round(m.maxhp),
+    a: m.aggro ? 1 : 0, mv: m.moving ? 1 : 0, f: +m.facing.toFixed(2),
+    lv: m.lv, sz: m.sz, c: m.c,
+    boss: m.isDungeonBoss ? 1 : 0
+  };
+}
+
+function buildClientSnapshot(sim, world, ws) {
+  const pos = ws.pos || { x: 72, y: 78, interior: null };
+  const interior = pos.interior || null;
+  const mobs = [];
+  if (!interior) {
+    for (const m of sim.mobs.values()) {
+      if (m.hp <= 0) continue;
+      if (simDist(m.x, m.y, pos.x, pos.y) <= SIM_AOI_RADIUS) mobs.push(compactMob(m));
+    }
+  } else if (interior.startsWith("dungeon:")) {
+    const dmap = ensureDungeonMobs(sim, interior);
+    if (dmap) {
+      for (const m of dmap.values()) {
+        if (m.hp > 0) mobs.push(compactMob(m));
+      }
+    }
+  }
+  const loot = [];
+  for (const l of sim.loot.values()) {
+    if ((l.interior || null) !== interior) continue;
+    if (!interior && simDist(l.x, l.y, pos.x, pos.y) > SIM_AOI_RADIUS) continue;
+    loot.push(l);
+  }
+  const c = ensureSimClock(world);
+  return {
+    k: "sim_snap",
+    t: Date.now(),
+    interior,
+    clock: { phase: +c.phase.toFixed(4), hour: +c.hour.toFixed(2), day: c.day, weather: c.weather, nextWeatherAt: c.nextWeatherAt },
+    mobs,
+    loot
+  };
+}
+
+function sendDepletedNodesToClient(sim, ws) {
+  const now = Date.now();
+  const list = [];
+  for (const [k, n] of sim.depletedNodes) {
+    if (n.respawnAt <= now) { sim.depletedNodes.delete(k); continue; }
+    list.push({ nodeKey: n.key, kind: n.kind, x: n.x, y: n.y, respawnAt: n.respawnAt });
+  }
+  sendJson(ws, { k: "node_sync", nodes: list });
+}
+
+function stepMobCollection(mobMap, playersInZone, dt, now, isDungeon, room) {
+  for (const m of mobMap.values()) {
+    if (m.hp <= 0) {
+      if (m.rezAt > 0 && now >= m.rezAt) {
+        m.hp = m.maxhp;
+        m.x = m.hx; m.y = m.hy;
+        m.aggro = false; m.targetPid = null; m.moving = false; m.rezAt = 0;
+      }
+      continue;
+    }
+    // Check if any player is near enough to simulate this mob
+    let nearest = null;
+    let nearestD = 1e9;
+    let anyActive = false;
+    for (const p of playersInZone) {
+      const px = isDungeon ? p.pos.interiorX : p.pos.x;
+      const py = isDungeon ? p.pos.interiorY : p.pos.y;
+      const d = simDist(m.x, m.y, px, py);
+      if (isDungeon || d <= SIM_ACTIVE_RADIUS) anyActive = true;
+      if (d < nearestD) { nearestD = d; nearest = p; }
+    }
+    if (!anyActive) { m.aggro = false; m.moving = false; continue; }
+
+    m.cd = Math.max(0, m.cd - dt);
+
+    // Target selection & leash
+    let target = null;
+    if (m.targetPid) {
+      target = playersInZone.find(p => p.pid === m.targetPid) || null;
+    }
+    if (!target && nearest && nearestD < 6.5) {
+      const px = isDungeon ? nearest.pos.interiorX : nearest.pos.x;
+      const py = isDungeon ? nearest.pos.interiorY : nearest.pos.y;
+      if (isDungeon || !simIsInTownSafeZone(px, py, 0)) {
+        if ((nearest.pos.level || 1) < m.lv + 3) {
+          m.aggro = true;
+          m.targetPid = nearest.pid;
+          target = nearest;
+        }
+      }
+    }
+
+    if (m.aggro && target) {
+      const tx = isDungeon ? target.pos.interiorX : target.pos.x;
+      const ty = isDungeon ? target.pos.interiorY : target.pos.y;
+      const d = simDist(m.x, m.y, tx, ty);
+      const homeD = simDist(m.x, m.y, m.hx, m.hy);
+      if ((!isDungeon && simIsInTownSafeZone(tx, ty, 0)) || d > 13 || homeD > 18) {
+        m.aggro = false; m.targetPid = null; m.moving = false;
+      } else if (d > 1.35) {
+        const spd = 0.9 + (m.sz || 1) * 0.3;
+        const nx = m.x + ((tx - m.x) / d) * spd * dt;
+        const ny = m.y + ((ty - m.y) / d) * spd * dt;
+        if (isDungeon || !simIsInTownSafeZone(nx, ny, 0)) {
+          m.facing = Math.atan2(tx - m.x, ty - m.y);
+          m.x = Math.max(1, Math.min(isDungeon ? 19 : SIM_MAP_W - 2, nx));
+          m.y = Math.max(1, Math.min(isDungeon ? 15 : SIM_MAP_H - 2, ny));
+          m.moving = true;
+        } else {
+          m.aggro = false; m.targetPid = null; m.moving = false;
+        }
+      } else {
+        m.moving = false;
+        m.facing = Math.atan2(tx - m.x, ty - m.y);
+        if (m.cd <= 0) {
+          m.cd = 1.5;
+          sendJson(target, { k: "mob_hit_player", mobId: m.id, mobName: m.name, dmg: m.atk, x: m.x, y: m.y });
+        }
+      }
+    } else {
+      // Gentle patrol around home
+      if (now >= m.wanderAt) {
+        m.wanderAt = now + 2200 + Math.floor(Math.random() * 3800);
+        const wx = m.hx + (Math.random() - 0.5) * 4;
+        const wy = m.hy + (Math.random() - 0.5) * 4;
+        if (isDungeon || !simIsInTownSafeZone(wx, wy, 1)) { m.wx = wx; m.wy = wy; }
+      }
+      const wd = simDist(m.x, m.y, m.wx, m.wy);
+      if (wd > 0.25) {
+        const nx = m.x + ((m.wx - m.x) / wd) * 0.5 * dt;
+        const ny = m.y + ((m.wy - m.y) / wd) * 0.5 * dt;
+        if (isDungeon || !simIsInTownSafeZone(nx, ny, 0)) {
+          m.facing = Math.atan2(m.wx - m.x, m.wy - m.y);
+          m.x = nx; m.y = ny; m.moving = true;
+        } else {
+          m.moving = false;
+        }
+      } else {
+        m.moving = false;
+      }
+    }
+  }
+}
+
+function tickRoomSim(roomCode) {
+  const room = rooms.get(roomCode);
+  const world = roomWorld.get(roomCode);
+  const sim = roomSims.get(roomCode);
+  if (!room || room.size === 0 || !world || !sim) {
+    stopRoomSim(roomCode);
+    return;
+  }
+  const now = Date.now();
+  const clock = ensureSimClock(world);
+  const dt = Math.min(0.5, Math.max(0.05, (now - (clock.lastTickMs || now)) / 1000));
+  clock.lastTickMs = now;
+
+  // Advance shared world clock & 8-16h weather
+  clock.phase = (clock.phase + (dt / 0.35) * 0.0009) % 1;
+  clock.hour += dt / 10;
+  if (clock.hour >= 24) { clock.hour -= 24; clock.day++; }
+  let weatherChanged = false;
+  if (now >= clock.nextWeatherAt) {
+    clock.weather = SIM_WEATHERS[Math.floor(Math.random() * SIM_WEATHERS.length)];
+    clock.nextWeatherAt = now + simRollWeatherDelay();
+    weatherChanged = true;
+  }
+
+  // Partition active players by overworld vs interior/dungeon
+  const overworldPlayers = [];
+  const dungeonGroups = new Map();
+  for (const c of room) {
+    if (c.readyState !== 1 || !c.playerName || !c.pos) continue;
+    const inter = c.pos.interior || null;
+    if (!inter) overworldPlayers.push(c);
+    else if (inter.startsWith("dungeon:")) {
+      if (!dungeonGroups.has(inter)) dungeonGroups.set(inter, []);
+      dungeonGroups.get(inter).push(c);
+    }
+  }
+
+  // Step overworld mobs (only near active overworld players)
+  if (overworldPlayers.length > 0) {
+    stepMobCollection(sim.mobs, overworldPlayers, dt, now, false, room);
+  }
+  // Step active dungeon floors
+  for (const [dKey, plist] of dungeonGroups) {
+    const dmap = ensureDungeonMobs(sim, dKey);
+    if (dmap) stepMobCollection(dmap, plist, dt, now, true, room);
+  }
+
+  // Prune expired ground loot
+  for (const [lid, l] of sim.loot) {
+    if (now - (l.createdAt || 0) > SIM_LOOT_TTL_MS) {
+      sim.loot.delete(lid);
+      broadcastAoi(room, l.interior, l.x, l.y, { k: "world_loot_remove", lootId: lid, expired: true });
+    }
+  }
+
+  // Respawn expired resource nodes
+  for (const [nk, n] of sim.depletedNodes) {
+    if (now >= n.respawnAt) {
+      sim.depletedNodes.delete(nk);
+      broadcastAoi(room, null, n.x, n.y, { k: "node_state", nodeKey: n.key, kind: n.kind, x: n.x, y: n.y, depleted: false });
+    }
+  }
+
+  // Broadcast AOI snapshots to each connected player
+  for (const c of room) {
+    if (c.readyState !== 1 || !c.playerName || !c.pos) continue;
+    sendJson(c, buildClientSnapshot(sim, world, c));
+  }
+
+  if (weatherChanged) {
+    broadcastAll(room, { k: "sim_clock", clock: { phase: +clock.phase.toFixed(4), hour: +clock.hour.toFixed(2), day: clock.day, weather: clock.weather, nextWeatherAt: clock.nextWeatherAt } });
+  }
+}
+
+function startRoomSim(roomCode, world) {
+  const sim = getRoomSim(roomCode, world);
+  if (!sim.timer) {
+    const clock = ensureSimClock(world);
+    clock.lastTickMs = Date.now();
+    sim.timer = setInterval(() => tickRoomSim(roomCode), SIM_TICK_MS);
+  }
+  return sim;
+}
+
+function stopRoomSim(roomCode) {
+  const sim = roomSims.get(roomCode);
+  if (sim && sim.timer) {
+    clearInterval(sim.timer);
+    sim.timer = null;
+  }
+}
+
+function spawnAuthoritativeLoot(sim, room, mob) {
+  const def = SIM_MOBS[mob.kind] || SIM_MOBS.rat;
+  const pool = def.drops || ["raw_meat", "leather", "stone"];
+  const item1 = pool[Math.floor(Math.random() * pool.length)];
+  const items = [{ id: item1, qty: 1 }];
+  if (Math.random() < 0.32) {
+    const item2 = pool[Math.floor(Math.random() * pool.length)];
+    items.push({ id: item2, qty: 1 });
+  }
+  const gold = Math.max(3, Math.round((mob.xp || 12) * (0.45 + Math.random() * 0.4)));
+  const id = "wl_" + Date.now().toString(36) + "_" + (sim.lootSeq++);
+  const rar = mob.isDungeonBoss ? "epic" : (mob.lv >= 7 ? "rare" : "uncommon");
+  const loot = {
+    id,
+    x: +mob.x.toFixed(2),
+    y: +mob.y.toFixed(2),
+    interior: mob.interior || null,
+    items,
+    gold,
+    rar,
+    label: mob.name + " Loot",
+    createdAt: Date.now()
+  };
+  sim.loot.set(id, loot);
+  // Cap loot bags per room
+  while (sim.loot.size > 120) {
+    const oldest = sim.loot.keys().next().value;
+    sim.loot.delete(oldest);
+  }
+  broadcastAoi(room, loot.interior, loot.x, loot.y, { k: "world_loot_spawn", loot });
+  return loot;
+}
+
+function findSimMob(sim, interior, mobId) {
+  if (!mobId) return null;
+  if (interior && interior.startsWith("dungeon:")) {
+    const dmap = sim.dungeonMobs.get(interior);
+    return dmap ? dmap.get(mobId) || null : null;
+  }
+  return sim.mobs.get(mobId) || null;
+}
+
 function defaultWorldData() {
-  return { bounties: [], auctions: [], houses: {}, laws: [], evictions: [], worldBoss: null, chessTables: {} };
+  return { bounties: [], auctions: [], houses: {}, laws: [], evictions: [], worldBoss: null, chessTables: {}, simClock: null };
 }
 
 function getRoom(code) {
@@ -1227,16 +1775,12 @@ wss.on("connection", (ws, req) => {
         }
       }
       ws.playerName = wanted;
-      ws.pos = {
-        x: Number(m.x) || 90, y: Number(m.y) || 90,
-        level: Number(m.level) || 1,
-        kind: text(m.kind, 40) || "adventurer",
-        skull: text(m.skull, 12) || "none",
-        frags: Math.max(0, Math.min(999, Number(m.frags) || 0))
-      };
+      ws.pos = sanitizePlayerPos(m, null);
       room.add(ws);
 
-      sendJson(ws, { k: "realm", host: "server", room: roomCode, players: room.size, v: 5, pid: ws.pid, did: ws.did });
+      const sim = startRoomSim(roomCode, world);
+      const clock = ensureSimClock(world);
+      sendJson(ws, { k: "realm", host: "server", room: roomCode, players: room.size, v: 5, pid: ws.pid, did: ws.did, authSim: true });
       broadcast(room, ws, { k: "hello", name: wanted, pid: ws.pid, did: ws.did, ...ws.pos });
       for (const other of room) {
         if (other !== ws && other.playerName && other.pos) sendJson(ws, { k: "pos", name: other.playerName, pid: other.pid || null, did: other.did || null, ...other.pos });
@@ -1245,6 +1789,9 @@ wss.on("connection", (ws, req) => {
       pruneBags(bags);
       for (const b of bags.values()) sendJson(ws, { k: "bag", bag: b });
       sendJson(ws, { k: "world_sync", world });
+      sendJson(ws, { k: "sim_clock", clock: { phase: +clock.phase.toFixed(4), hour: +clock.hour.toFixed(2), day: clock.day, weather: clock.weather, nextWeatherAt: clock.nextWeatherAt } });
+      sendJson(ws, buildClientSnapshot(sim, world, ws));
+      sendDepletedNodesToClient(sim, ws);
       return;
     }
 
@@ -1252,14 +1799,107 @@ wss.on("connection", (ws, req) => {
 
     if (m.k === "pos") {
       if (!anticheatCheckMovement(ws, m)) return;
-      ws.pos = {
-        x: Number(m.x) || 0, y: Number(m.y) || 0,
-        level: Number(m.level) || 1,
-        kind: text(m.kind, 40) || "adventurer",
-        skull: text(m.skull, 12) || "none",
-        frags: Math.max(0, Math.min(999, Number(m.frags) || 0))
-      };
-      return broadcast(room, ws, { k: "pos", name: ws.playerName, pid: ws.pid || null, did: ws.did || null, ...ws.pos });
+      const prevInterior = ws.pos ? (ws.pos.interior || null) : null;
+      ws.pos = sanitizePlayerPos(m, ws.pos);
+      const nextInterior = ws.pos.interior || null;
+      const pkt = { k: "pos", name: ws.playerName, pid: ws.pid || null, did: ws.did || null, ...ws.pos };
+      if (prevInterior !== nextInterior) {
+        // Interior transition: notify whole room so players in previous zone hide them and players in new zone show them
+        broadcast(room, ws, pkt);
+        const sim = getRoomSim(roomCode, world);
+        sendJson(ws, buildClientSnapshot(sim, world, ws));
+      } else {
+        // Spatial AOI broadcast to nearby players (same overworld AOI or same interior)
+        const payload = JSON.stringify(pkt);
+        for (const c of room) {
+          if (c === ws || c.readyState !== 1 || !c.playerName) continue;
+          if (sameAoiForPlayers(ws, c)) { try { c.send(payload); } catch (_) {} }
+        }
+      }
+      return;
+    }
+
+    if (m.k === "sim_resync") {
+      const sim = getRoomSim(roomCode, world);
+      sendJson(ws, buildClientSnapshot(sim, world, ws));
+      sendDepletedNodesToClient(sim, ws);
+      return;
+    }
+
+    if (m.k === "mob_attack" || m.k === "mob_skill") {
+      const nowMs = Date.now();
+      const minCd = m.k === "mob_skill" ? 350 : 260;
+      if (nowMs - (ws.mobAtkAt || 0) < minCd) return;
+      ws.mobAtkAt = nowMs;
+      const sim = getRoomSim(roomCode, world);
+      const interior = (ws.pos && ws.pos.interior) || null;
+      const mob = findSimMob(sim, interior, text(m.mobId, 64));
+      if (!mob || mob.hp <= 0) return;
+      const px = interior ? (ws.pos.interiorX || 0) : (ws.pos.x || 0);
+      const py = interior ? (ws.pos.interiorY || 0) : (ws.pos.y || 0);
+      if (simDist(px, py, mob.x, mob.y) > 7.5) return;
+      const lv = (ws.pos && ws.pos.level) || 1;
+      const maxAllowed = Math.max(35, lv * 22 + 80);
+      const dmg = Math.max(1, Math.min(maxAllowed, Math.round(Number(m.dmg) || 10)));
+      const crit = !!m.crit;
+      const skill = m.skill ? text(m.skill, 32) : undefined;
+      mob.hp = Math.max(0, mob.hp - dmg);
+      mob.aggro = true;
+      mob.targetPid = ws.pid;
+      broadcastAoi(room, mob.interior, mob.x, mob.y, {
+        k: "mob_dmg", mobId: mob.id, hp: Math.round(mob.hp), maxhp: Math.round(mob.maxhp),
+        dmg, crit, skill, by: ws.playerName, byPid: ws.pid, x: mob.x, y: mob.y, interior: mob.interior || null
+      });
+      if (mob.hp <= 0) {
+        mob.rezAt = nowMs + 45000;
+        mob.aggro = false;
+        mob.targetPid = null;
+        mob.moving = false;
+        broadcastAoi(room, mob.interior, mob.x, mob.y, {
+          k: "mob_die", mobId: mob.id, kind: mob.kind, name: mob.name, xp: mob.xp,
+          by: ws.playerName, byPid: ws.pid, x: mob.x, y: mob.y, interior: mob.interior || null
+        });
+        spawnAuthoritativeLoot(sim, room, mob);
+      }
+      return;
+    }
+
+    if (m.k === "pickup_loot") {
+      const sim = getRoomSim(roomCode, world);
+      const lootId = text(m.lootId, 64);
+      const l = sim.loot.get(lootId);
+      if (!l) return; // already picked up atomically by another player
+      const interior = (ws.pos && ws.pos.interior) || null;
+      if ((l.interior || null) !== interior) return;
+      const px = interior ? (ws.pos.interiorX || 0) : (ws.pos.x || 0);
+      const py = interior ? (ws.pos.interiorY || 0) : (ws.pos.y || 0);
+      if (simDist(px, py, l.x, l.y) > 4.8) return;
+      // Atomic delete BEFORE sending response to prevent any duplicate pickup
+      sim.loot.delete(lootId);
+      sendJson(ws, { k: "pickup_loot_ok", lootId, items: l.items, gold: l.gold, x: l.x, y: l.y, label: l.label });
+      broadcastAoi(room, l.interior, l.x, l.y, { k: "world_loot_remove", lootId, by: ws.playerName, byPid: ws.pid });
+      return;
+    }
+
+    if (m.k === "harvest_node") {
+      const sim = getRoomSim(roomCode, world);
+      const nodeKey = text(m.nodeKey, 64);
+      const kind = text(m.kind, 16) || "node";
+      const x = Math.round(Number(m.x) || 0);
+      const y = Math.round(Number(m.y) || 0);
+      if (!nodeKey || x < 0 || y < 0 || x >= SIM_MAP_W || y >= SIM_MAP_H) return;
+      if (ws.pos && !ws.pos.interior && simDist(ws.pos.x, ws.pos.y, x, y) > 6.5) return;
+      const nowMs = Date.now();
+      const existing = sim.depletedNodes.get(nodeKey);
+      if (existing && existing.respawnAt > nowMs) {
+        return sendJson(ws, { k: "harvest_node_denied", nodeKey, respawnAt: existing.respawnAt });
+      }
+      const respawnSec = Math.max(20, Math.min(90, Number(m.respawnSec) || (kind === "tree" ? 75 : 45)));
+      const respawnAt = nowMs + respawnSec * 1000;
+      sim.depletedNodes.set(nodeKey, { key: nodeKey, kind, x, y, respawnAt, by: ws.playerName });
+      sendJson(ws, { k: "harvest_node_ok", nodeKey, kind, x, y, respawnAt, item: text(m.item, 40) });
+      broadcastAoi(room, null, x, y, { k: "node_state", nodeKey, kind, x, y, depleted: true, respawnAt, by: ws.playerName });
+      return;
     }
 
     if (m.k === "chat") {
@@ -1561,7 +2201,7 @@ wss.on("connection", (ws, req) => {
       broadcast(room, ws, { k: "bye", name: ws.playerName, pid: ws.pid || null, did: ws.did || null });
       broadcastAll(room, { k: "online_count", players: room.size });
     }
-    if (room.size === 0) rooms.delete(roomCode);
+    if (room.size === 0) { stopRoomSim(roomCode); rooms.delete(roomCode); }
   });
 });
 

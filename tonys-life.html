@@ -3736,8 +3736,11 @@ function render() {
     objs.push({ d: m.x + m.y, f: () => drawActor(p[0], p[1], { body: def.c, accent: shade(def.c, -.3), size: def.sz, t: S.t + m.t, moving: m.moving, hpShow: m.hp < m.maxhp, hp: m.hp, maxhp: m.maxhp, name: m.aggro ? def.n : null, nameCol: '#e58a78', beast: true, aggro: m.aggro }) });
   }
   for (const o of S.others) {
+    if (o.interior) continue;
     const p = worldToScreen(o.x, o.y, 0);
-    objs.push({ d: o.x + o.y, f: () => drawActor(p[0], p[1], { body: '#5a7ab8', accent: '#a8c0e8', size: 1, t: S.t, moving: false, name: o.name, nameCol: '#68e0ff', hpShow: false }) });
+    const ob = (o.gear && o.gear.armor) || '#5a7ab8';
+    const oa = (o.gear && o.gear.cloak) || '#a8c0e8';
+    objs.push({ d: o.x + o.y, f: () => drawActor(p[0], p[1], { body: ob, accent: oa, size: 1, t: S.t, moving: !!o.moving, name: o.name, nameCol: '#68e0ff', hpShow: false }) });
   }
   const pp = worldToScreen(P.x, P.y, 0);
   objs.push({ d: P.x + P.y, f: () => {
@@ -3813,6 +3816,7 @@ function update(dt) {
 
   // mobs
   for (const m of W.mobs) {
+    if (m._auth) continue;
     if (m.hp <= 0) { if (m.isWorldBoss) continue; m.rez = (m.rez || 45) - dt; if (m.rez <= 0) { m.hp = m.maxhp; if (m.home) { m.x = m.home.x; m.y = m.home.y; } m.rez = 0; } continue; }
     m.t += dt;
     const d = dist(P.x, P.y, m.x, m.y);
@@ -3847,8 +3851,10 @@ function update(dt) {
   }
 
   // nodes respawn
-  for (const n of W.nodes) if (n.respawn > 0) { n.respawn -= dt; if (n.respawn <= 0) n.hp = 3; }
-  for (const tr of W.trees) if (tr.respawn > 0) { tr.respawn -= dt; if (tr.respawn <= 0) tr.hp = 3; }
+  if (!window.TL_AUTH_ONLINE) {
+    for (const n of W.nodes) if (n.respawn > 0) { n.respawn -= dt; if (n.respawn <= 0) n.hp = 3; }
+    for (const tr of W.trees) if (tr.respawn > 0) { tr.respawn -= dt; if (tr.respawn <= 0) tr.hp = 3; }
+  }
 
   // regen
   P.mp = Math.min(P.maxmp, P.mp + dt * .6);
@@ -6723,6 +6729,8 @@ setInterval(() => {
   applyLayout();
 })();
 </script>
+
+
 
 
 
@@ -12915,6 +12923,20 @@ setInterval(() => {
         ctx2d.fillStyle = '#08121c'; ctx2d.font = 'bold 11px sans-serif'; ctx2d.textAlign = 'center';
         ctx2d.fillText('FLOOR ' + (z.floor + 1), sx, sy + 4);
       }
+      // Remote online players inside the same interior/dungeon
+      const curKey = getInteriorKey();
+      if (curKey && typeof S !== 'undefined' && Array.isArray(S.others)) {
+        for (const o of S.others) {
+          if (!o || o.interior !== curKey) continue;
+          const rpx = ox + (o.ix != null ? o.ix : z.roomW / 2) * scale;
+          const rpy = oy + (o.iy != null ? o.iy : z.roomH / 2) * scale;
+          ctx2d.fillStyle = (o.gear && o.gear.armor) || '#68e0ff';
+          ctx2d.beginPath(); ctx2d.arc(rpx, rpy, scale * 0.45, 0, Math.PI * 2); ctx2d.fill();
+          ctx2d.strokeStyle = '#fff'; ctx2d.lineWidth = 2; ctx2d.stroke();
+          ctx2d.fillStyle = '#68e0ff'; ctx2d.font = 'bold 12px sans-serif'; ctx2d.textAlign = 'center';
+          ctx2d.fillText(o.name || 'Player', rpx, rpy - scale * 0.65);
+        }
+      }
       // Player
       const px = ox + z.px * scale, py = oy + z.py * scale;
       ctx2d.fillStyle = '#ffd868';
@@ -12938,7 +12960,14 @@ setInterval(() => {
   }
 
   // Expose public API
+  function getInteriorKey() {
+    const z = Z.active;
+    if (!z) return null;
+    return z.kind + ':' + z.id + (z.kind === 'dungeon' ? ':' + (z.floor || 1) : '');
+  }
+
   window.TL_ZONES = {
+    getInteriorKey,
     get active() { return Z.active; },
     dungeons: DUNGEONS,
     enterInterior,
@@ -13040,6 +13069,8 @@ setInterval(() => {
     treePool: new Map(),
     mobPool: new Map(),
     otherPool: new Map(),
+    zoneOtherPool: new Map(),
+    lootPool: new Map(),
     bagPool: new Map(),
     portalPool: new Map(),
     playerMesh: null,
@@ -13071,6 +13102,7 @@ setInterval(() => {
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     const sp = new THREE.Sprite(mat);
     sp.scale.set(2.8, 0.62, 1);
+    sp.renderOrder = 999;
     if (state3d.labelCache.size < 160) state3d.labelCache.set(key, sp);
     return sp.clone();
   }
@@ -13084,8 +13116,11 @@ setInterval(() => {
     const wepMat   = new THREE.MeshLambertMaterial({ color: opts.weaponColor || 0xd4dbe6 });
     const shdMat   = new THREE.MeshLambertMaterial({ color: opts.shieldColor || 0xc9a24a });
 
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.24), new THREE.MeshLambertMaterial({ color: 0x2c3240 }));
-    legs.position.y = 0.21; g.add(legs);
+    const legMat = new THREE.MeshLambertMaterial({ color: 0x2c3240 });
+    const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.22), legMat);
+    leftLeg.position.set(-0.1, 0.21, 0); g.add(leftLeg);
+    const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.22), legMat);
+    rightLeg.position.set(0.1, 0.21, 0); g.add(rightLeg);
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.52, 0.28), torsoMat);
     torso.position.y = 0.68; torso.name = 'torso'; g.add(torso);
     const cloak = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.08), cloakMat);
@@ -13097,8 +13132,36 @@ setInterval(() => {
     const shield = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.34), shdMat);
     shield.position.set(-0.32, 0.68, 0.08); shield.name = 'shield'; g.add(shield);
 
-    g.userData = { torsoMat, cloakMat, wepMat, shdMat };
+    g.userData = { torsoMat, cloakMat, wepMat, shdMat, leftLeg, rightLeg, weapon, shield };
     return g;
+  }
+
+  function applyHeroGear(mesh, gear) {
+    if (!mesh || !mesh.userData || !gear) return;
+    try {
+      if (gear.armor && mesh.userData.torsoMat) mesh.userData.torsoMat.color.set(gear.armor);
+      if (gear.cloak && mesh.userData.cloakMat) mesh.userData.cloakMat.color.set(gear.cloak);
+      if (gear.weapon && mesh.userData.wepMat) mesh.userData.wepMat.color.set(gear.weapon);
+      if (gear.shield && mesh.userData.shdMat) mesh.userData.shdMat.color.set(gear.shield);
+    } catch (_) {}
+  }
+
+  function animateHeroMesh(mesh, moving, facing, nowMs) {
+    if (!mesh || !mesh.userData) return;
+    if (Number.isFinite(facing)) mesh.rotation.y = facing;
+    const u = mesh.userData;
+    if (moving) {
+      const sw = Math.sin(nowMs * 0.014) * 0.55;
+      if (u.leftLeg) u.leftLeg.rotation.x = sw;
+      if (u.rightLeg) u.rightLeg.rotation.x = -sw;
+      if (u.weapon) u.weapon.rotation.x = 0.45 - sw * 0.35;
+      if (u.shield) u.shield.rotation.x = sw * 0.2;
+    } else {
+      if (u.leftLeg) u.leftLeg.rotation.x = 0;
+      if (u.rightLeg) u.rightLeg.rotation.x = 0;
+      if (u.weapon) u.weapon.rotation.x = 0.45;
+      if (u.shield) u.shield.rotation.x = 0;
+    }
   }
 
   function makeMountMesh(THREE, colorHex) {
@@ -13249,20 +13312,30 @@ setInterval(() => {
         if (!state3d.bldgPool.has(b.id)) {
           const g = new THREE.Group();
           const bw = Math.max(1.8, b.w || 2), bd = Math.max(1.8, b.d || 2), bh = 1.85;
-          const wall = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), new THREE.MeshLambertMaterial({ color: 0x9c8e7a }));
+          const wallMat = new THREE.MeshLambertMaterial({ color: 0x9c8e7a, transparent: true, opacity: 1 });
+          const roofMat = new THREE.MeshLambertMaterial({ color: BLDG_ROOF[b.type] || 0x8c5230, flatShading: true, transparent: true, opacity: 1 });
+          const doorMat = new THREE.MeshLambertMaterial({ color: 0x3a2414, transparent: true, opacity: 1 });
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), wallMat);
           wall.position.y = bh / 2; g.add(wall);
           const roof = new THREE.Mesh(
             new THREE.ConeGeometry(Math.max(bw, bd) * 0.78, 1.15, 4),
-            new THREE.MeshLambertMaterial({ color: BLDG_ROOF[b.type] || 0x8c5230, flatShading: true })
+            roofMat
           );
           roof.rotation.y = Math.PI / 4;
           roof.position.y = bh + 0.55; g.add(roof);
-          const door = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.95, 0.12), new THREE.MeshLambertMaterial({ color: 0x3a2414 }));
+          const door = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.95, 0.12), doorMat);
           door.position.set(0, 0.48, bd / 2 + 0.04); g.add(door);
           const bLabel = (typeof BNAME !== 'undefined' && BNAME[b.type]) ? BNAME[b.type] : b.type;
           const sp = makeTextSprite(THREE, bLabel);
           sp.position.y = bh + 1.55; g.add(sp);
           g.position.set(b.x + bw / 2, 0, b.y + bd / 2);
+          g.userData = {
+            mats: [wallMat, roofMat, doorMat],
+            minX: b.x - 0.35, maxX: b.x + bw + 0.35,
+            minZ: b.y - 0.35, maxZ: b.y + bd + 0.35,
+            maxY: bh + 1.25,
+            faded: false
+          };
           state3d.overworldGroup.add(g);
           state3d.bldgPool.set(b.id, g);
         }
@@ -13358,21 +13431,24 @@ setInterval(() => {
       if (!seenM.has(id)) { state3d.overworldGroup.remove(g); state3d.mobPool.delete(id); }
     }
 
-    // Online Players & World Loot Bags
+    // Online Players (overworld only; hide players currently inside buildings/dungeons)
+    const nowMs = performance.now();
     const seenO = new Set();
     if (typeof S !== 'undefined' && Array.isArray(S.others)) {
       for (const o of S.others) {
-        if (!o || !o.name || Math.abs(o.x - px) > R || Math.abs(o.y - py) > R) continue;
+        if (!o || !o.name || o.interior || Math.abs(o.x - px) > R || Math.abs(o.y - py) > R) continue;
         const oKey = o.pid || o.name;
         seenO.add(oKey);
         let mesh = state3d.otherPool.get(oKey);
         if (!mesh) {
           mesh = makeHeroMesh(THREE, { armorColor: 0x2f855a, cloakColor: 0x2b6cb0 });
-          const sp = makeTextSprite(THREE, o.name);
-          sp.position.y = 1.8; mesh.add(sp);
+          const sp = makeTextSprite(THREE, o.name, 'rgba(10,18,34,0.86)', '#7de8ff');
+          sp.position.y = 1.85; sp.renderOrder = 999; mesh.add(sp);
           state3d.overworldGroup.add(mesh);
           state3d.otherPool.set(oKey, mesh);
         }
+        if (o.gear) applyHeroGear(mesh, o.gear);
+        animateHeroMesh(mesh, !!o.moving, o.facing, nowMs);
         // Same tile as you (both just spawned): step the other player slightly aside so both are visible.
         let ox = o.x, oy = o.y;
         try { if (Math.hypot(o.x - P.x, o.y - P.y) < 0.45) { ox = o.x + 0.75; oy = o.y + 0.15; } } catch (_) {}
@@ -13382,6 +13458,34 @@ setInterval(() => {
     for (const [id, g] of state3d.otherPool) {
       if (!seenO.has(id)) { state3d.overworldGroup.remove(g); state3d.otherPool.delete(id); }
     }
+
+    // Authoritative Ground Loot Bags (3D glowing pouches)
+    const seenL = new Set();
+    const authLoot = Array.isArray(window.TL_AUTH_LOOT) ? window.TL_AUTH_LOOT : [];
+    for (const l of authLoot) {
+      if (!l || !l.id || l.interior || Math.abs(l.x - px) > R || Math.abs(l.y - py) > R) continue;
+      seenL.add(l.id);
+      let lg = state3d.lootPool.get(l.id);
+      if (!lg) {
+        lg = new THREE.Group();
+        const col = l.rar === 'epic' ? 0xc56cf0 : (l.rar === 'rare' ? 0x4aa3ff : 0xffd25a);
+        const pouch = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.28, 0),
+          new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.35 })
+        );
+        pouch.position.y = 0.3; lg.add(pouch);
+        const sp = makeTextSprite(THREE, '💰 ' + (l.label || 'Loot'), 'rgba(26,18,6,0.88)', '#ffe38a');
+        sp.position.y = 0.95; sp.scale.set(2.1, 0.46, 1); lg.add(sp);
+        lg.userData = { lootId: l.id };
+        state3d.overworldGroup.add(lg);
+        state3d.lootPool.set(l.id, lg);
+      }
+      lg.position.set(l.x, Math.sin(nowMs * 0.006) * 0.08, l.y);
+      lg.rotation.y += 0.025;
+    }
+    for (const [id, g] of state3d.lootPool) {
+      if (!seenL.has(id)) { state3d.overworldGroup.remove(g); state3d.lootPool.delete(id); }
+    }
   }
 
   // --- BUILD 3D INTERIOR / UNDERGROUND DUNGEON SCENE ---
@@ -13390,6 +13494,7 @@ setInterval(() => {
     const key = z.kind + '_' + z.id + '_' + z.floor;
     if (state3d.lastZoneKey !== key) {
       while (state3d.zoneGroup.children.length) state3d.zoneGroup.remove(state3d.zoneGroup.children[0]);
+      state3d.zoneOtherPool.clear();
       // Floor
       const floor = new THREE.Mesh(
         new THREE.PlaneGeometry(z.roomW, z.roomH),
@@ -13446,6 +13551,95 @@ setInterval(() => {
       mesh.userData._zmob = true;
       state3d.zoneGroup.add(mesh);
     }
+    // Sync remote online players inside this exact interior/dungeon
+    const curKey = window.TL_ZONES && window.TL_ZONES.getInteriorKey ? window.TL_ZONES.getInteriorKey() : null;
+    const seenZO = new Set();
+    const nowMsZ = performance.now();
+    if (curKey && typeof S !== 'undefined' && Array.isArray(S.others)) {
+      for (const o of S.others) {
+        if (!o || !o.name || o.interior !== curKey) continue;
+        const oKey = o.pid || o.name;
+        seenZO.add(oKey);
+        let mesh = state3d.zoneOtherPool.get(oKey);
+        if (!mesh) {
+          mesh = makeHeroMesh(THREE, { armorColor: 0x2f855a, cloakColor: 0x2b6cb0 });
+          const sp = makeTextSprite(THREE, o.name, 'rgba(10,18,34,0.88)', '#7de8ff');
+          sp.position.y = 1.85; sp.renderOrder = 999; mesh.add(sp);
+          mesh.userData._zother = true;
+          state3d.zoneGroup.add(mesh);
+          state3d.zoneOtherPool.set(oKey, mesh);
+        } else if (mesh.parent !== state3d.zoneGroup) {
+          state3d.zoneGroup.add(mesh);
+        }
+        if (o.gear) applyHeroGear(mesh, o.gear);
+        animateHeroMesh(mesh, !!o.moving, o.facing, nowMsZ);
+        let ox = o.ix != null ? o.ix : z.roomW / 2;
+        let oy = o.iy != null ? o.iy : z.roomH / 2;
+        if (Math.hypot(ox - z.px, oy - z.py) < 0.45) { ox += 0.75; oy += 0.15; }
+        mesh.position.set(ox, 0, oy);
+      }
+    }
+    for (const [id, g] of state3d.zoneOtherPool) {
+      if (!seenZO.has(id)) { state3d.zoneGroup.remove(g); state3d.zoneOtherPool.delete(id); }
+    }
+  }
+
+  function segIntersectsBox(ax, ay, az, bx, by, bz, minX, maxX, minY, maxY, minZ, maxZ) {
+    let tmin = 0, tmax = 1;
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const axes = [
+      [ax, dx, minX, maxX],
+      [ay, dy, minY, maxY],
+      [az, dz, minZ, maxZ]
+    ];
+    for (const [o, d, lo, hi] of axes) {
+      if (Math.abs(d) < 1e-6) {
+        if (o < lo || o > hi) return false;
+      } else {
+        let t1 = (lo - o) / d, t2 = (hi - o) / d;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) return false;
+      }
+    }
+    return tmin < 0.98 && tmax > 0.02;
+  }
+
+  function updateBuildingOcclusion(cx, cy, cz, px, py) {
+    const targets = [[px, 0.9, py]];
+    if (typeof S !== 'undefined' && Array.isArray(S.others)) {
+      for (const o of S.others) {
+        if (!o || o.interior) continue;
+        if (Math.hypot(o.x - px, o.y - py) <= 20) targets.push([o.x, 0.9, o.y]);
+      }
+    }
+    for (const g of state3d.bldgPool.values()) {
+      const u = g.userData;
+      if (!u || !u.mats) continue;
+      let blocked = false;
+      for (const [tx, ty, tz] of targets) {
+        if (segIntersectsBox(cx, cy, cz, tx, ty, tz, u.minX, u.maxX, 0, u.maxY, u.minZ, u.maxZ)) {
+          blocked = true;
+          break;
+        }
+      }
+      u.faded = blocked;
+      const targetOp = blocked ? 0.22 : 1.0;
+      g.traverse(ch => {
+        if (!ch || !ch.isMesh || !ch.material) return;
+        const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          if (blocked && !mat.transparent) { mat.transparent = true; mat.needsUpdate = true; }
+          const cur = Number.isFinite(mat.opacity) ? mat.opacity : 1.0;
+          let next = cur + (targetOp - cur) * 0.35;
+          if (Math.abs(next - targetOp) < 0.02) next = targetOp;
+          mat.opacity = next;
+          mat.depthWrite = next > 0.85;
+        }
+      });
+    }
   }
 
   // --- 3D RAYCASTING & 360° ORBIT CONTROLS ---
@@ -13491,6 +13685,15 @@ setInterval(() => {
     if (window.TL_ZONES && window.TL_ZONES.dungeons) {
       const dp = window.TL_ZONES.dungeons.find(d => Math.hypot(d.x - hit.x, d.y - hit.z) < 1.8);
       if (dp) { window.TL_ZONES.enterDungeon(dp); return; }
+    }
+    // Check authoritative ground loot bags
+    if (Array.isArray(window.TL_AUTH_LOOT) && window.TL_AUTH_SIM) {
+      const bag = window.TL_AUTH_LOOT.find(l => l && !l.interior && Math.hypot(l.x - hit.x, l.y - hit.z) < 1.3);
+      if (bag) {
+        if (Math.hypot(P.x - bag.x, P.y - bag.y) <= 2.4) window.TL_AUTH_SIM.pickupLoot(bag.id);
+        else if (typeof walkTo === 'function') walkTo(P, bag.x, bag.y, () => window.TL_AUTH_SIM.pickupLoot(bag.id));
+        return;
+      }
     }
     // Check mobs
     if (typeof W !== 'undefined' && W.mobs) {
@@ -13599,6 +13802,12 @@ setInterval(() => {
     const cz = py + Math.cos(state3d.yaw) * Math.cos(state3d.pitch) * radius;
     state3d.camera.position.set(cx, cy, cz);
     state3d.camera.lookAt(px, 0.8, py);
+    if (!z) updateBuildingOcclusion(cx, cy, cz, px, py);
+    try {
+      const localMoving = !!(typeof P !== 'undefined' && P && P.moving);
+      const localFacing = (typeof P !== 'undefined' && P && Number.isFinite(P.facing)) ? P.facing : 0;
+      animateHeroMesh(state3d.playerMesh, localMoving, localFacing, performance.now());
+    } catch (_) {}
     window.__tl3dCam = state3d.camera; window.__tl3dScene = state3d.scene; state3d.renderer.render(state3d.scene, state3d.camera);
   }
   requestAnimationFrame(tick3D);
@@ -13646,7 +13855,21 @@ setInterval(() => {
       state3d.enabled = !!on;
       try { localStorage.tlOpts = JSON.stringify(window.opt); } catch (_) {}
     },
-    initThree
+    initThree,
+    getDebugState() {
+      const fadedBldgs = [];
+      for (const [id, g] of state3d.bldgPool) {
+        if (g.userData && g.userData.faded) fadedBldgs.push(id);
+      }
+      return {
+        bldgCount: state3d.bldgPool.size,
+        fadedBldgs,
+        otherCount: state3d.otherPool.size,
+        zoneOtherCount: state3d.zoneOtherPool.size,
+        lootCount: state3d.lootPool.size,
+        mobCount: state3d.mobPool.size
+      };
+    }
   };
 })();
 
@@ -40122,7 +40345,24 @@ setInterval(() => {
       o.pid = m.pid || o.pid || null;
       o.did = m.did || o.did || null;
       o.name = m.name || o.name;
-      o.x = m.x; o.y = m.y; o.level = m.level || o.level;
+      const nx = Number(m.x), ny = Number(m.y);
+      if (Number.isFinite(nx) && Number.isFinite(ny)) {
+        if (o.tx == null || Math.hypot(nx - o.x, ny - o.y) > 10) { o.x = nx; o.y = ny; }
+        o.tx = nx; o.ty = ny;
+      }
+      o.level = m.level || o.level;
+      if (m.facing != null) o.facing = Number(m.facing) || 0;
+      if (m.moving !== undefined) o.moving = !!m.moving;
+      if (m.interior !== undefined) o.interior = m.interior || null;
+      if (m.interiorX != null) {
+        const nix = Number(m.interiorX), niy = Number(m.interiorY);
+        if (o.tix == null || Math.hypot(nix - (o.ix || nix), niy - (o.iy || niy)) > 6) { o.ix = nix; o.iy = niy; }
+        o.tix = nix; o.tiy = niy;
+      }
+      if (m.hp != null) o.hp = Number(m.hp);
+      if (m.maxHp != null) o.maxHp = Number(m.maxHp);
+      if (m.gear !== undefined) o.gear = m.gear || o.gear || null;
+      if (m.isSupporter !== undefined) o.isSupporter = !!m.isSupporter;
       if (m.skull) { o.skull = m.skull; o.frags = m.frags || 0; }
       o.last = performance.now();
       if (m.k === 'hello') {
@@ -40199,6 +40439,581 @@ setInterval(() => {
   }
   setInterval(refreshPill, 700);
   window.TL_ONLINE_PILL = { refresh: refreshPill, deviceId: DID };
+})();
+
+</script>
+<script>
+/* tony juice 420 — Module 52: Full Server-Authoritative Multiplayer Simulation Client
+ * Keeps Single Player 100% local & untouched. When connected to Join Realm, switches
+ * overworld & dungeon monsters, PvE combat, ground loot, resource node depletion,
+ * weather, and world clock to server-authoritative state with 60 FPS smooth interpolation.
+ */
+(() => {
+  'use strict';
+
+  window.TL_AUTH_ONLINE = false;
+  window.TL_AUTH_LOOT = [];
+  const lootMap = new Map();       // lootId -> lootObj
+  const pickupCooldown = new Map(); // lootId -> timestamp
+  const pendingHarvest = new Map(); // nodeKey -> { kind, node }
+  let lastClock = null;
+  let lastSentKey = '';
+  let lastSentAt = 0;
+  let prevPx = null, prevPy = null, prevIx = null, prevIy = null;
+
+  function isOnlineAuth() {
+    try {
+      return !!(typeof S !== 'undefined' && S && S.running && S.net && S.net.mode !== 'single' && S.net.ready && S.net.ws && S.net.ws.readyState === 1);
+    } catch (_) { return false; }
+  }
+
+  function getCurInterior() {
+    try {
+      if (window.TL_ZONES && typeof window.TL_ZONES.getInteriorKey === 'function') {
+        return window.TL_ZONES.getInteriorKey();
+      }
+      const z = window.TL_ZONES && window.TL_ZONES.active;
+      if (!z) return null;
+      return z.kind + ':' + z.id + (z.kind === 'dungeon' ? ':' + (z.floor || 1) : '');
+    } catch (_) { return null; }
+  }
+
+  function collectGear() {
+    try {
+      if (typeof P === 'undefined' || !P) return null;
+      const d = P.dyes || {};
+      const eq = P.equip || {};
+      const out = {
+        armor: d.armor || '#3b6cb7',
+        cloak: d.cloak || '#7c2d2d',
+        weapon: d.weapon || '#d4dbe6',
+        shield: d.shield || '#c9a24a'
+      };
+      if (eq.weapon) out.weaponId = String(eq.weapon);
+      if (eq.armor) out.armorId = String(eq.armor);
+      if (P.mount) out.mount = String(P.mount);
+      if (P.mountColor) out.mountColor = String(P.mountColor);
+      return out;
+    } catch (_) { return null; }
+  }
+
+  function buildPlayerPayload(base) {
+    const z = window.TL_ZONES && window.TL_ZONES.active;
+    const interior = getCurInterior();
+    const out = Object.assign({}, base || {}, {
+      name: (typeof P !== 'undefined' && P && P.name) || (base && base.name) || 'Wanderer',
+      x: (typeof P !== 'undefined' && P && Number.isFinite(P.x)) ? +P.x.toFixed(2) : 72,
+      y: (typeof P !== 'undefined' && P && Number.isFinite(P.y)) ? +P.y.toFixed(2) : 78,
+      facing: (typeof P !== 'undefined' && P && Number.isFinite(P.facing)) ? +P.facing.toFixed(2) : 0,
+      moving: !!(typeof P !== 'undefined' && P && P.moving),
+      interior: interior || null,
+      interiorX: z && Number.isFinite(z.px) ? +z.px.toFixed(2) : 0,
+      interiorY: z && Number.isFinite(z.py) ? +z.py.toFixed(2) : 0,
+      hp: (typeof P !== 'undefined' && P) ? Math.round(P.hp || 0) : 100,
+      maxHp: (typeof P !== 'undefined' && P) ? Math.round(P.maxhp || 100) : 100,
+      level: (typeof P !== 'undefined' && P) ? (P.level || 1) : 1,
+      kind: (base && base.kind) || 'adventurer',
+      gear: collectGear(),
+      isSupporter: !!(window.TL_SUPPORTER || (typeof P !== 'undefined' && P && P.isSupporter))
+    });
+    if (typeof P !== 'undefined' && P && P.skull) { out.skull = P.skull; out.frags = P.frags || 0; }
+    return out;
+  }
+
+  function syncLootArray() {
+    window.TL_AUTH_LOOT = Array.from(lootMap.values());
+  }
+
+  function applyClock(clock) {
+    if (!clock || typeof clock !== 'object') return;
+    lastClock = clock;
+    try {
+      if (typeof S !== 'undefined' && S) {
+        if (Number.isFinite(clock.hour)) S.hour = clock.hour;
+        if (Number.isFinite(clock.day)) S.day = clock.day;
+      }
+      if (window.TL_WORLD_FX) {
+        if (Number.isFinite(clock.phase) && typeof window.TL_WORLD_FX.setPhase === 'function') {
+          window.TL_WORLD_FX.setPhase(clock.phase);
+        }
+        if (clock.weather && typeof window.TL_WORLD_FX.getWeather === 'function' && window.TL_WORLD_FX.getWeather() !== clock.weather) {
+          window.TL_WORLD_FX.setWeather(clock.weather);
+        }
+      }
+    } catch (_) {}
+  }
+
+  function applyNodeState(nodeKey, kind, x, y, depleted, respawnAt) {
+    if (typeof W === 'undefined' || !W) return;
+    const remSec = depleted ? Math.max(1, ((respawnAt || (Date.now() + 45000)) - Date.now()) / 1000) : 0;
+    const list = kind === 'tree' ? (W.trees || []) : (W.nodes || []);
+    for (const n of list) {
+      if (!n) continue;
+      if (Math.abs(Math.round(n.x) - Math.round(x)) <= 0 && Math.abs(Math.round(n.y) - Math.round(y)) <= 0) {
+        n.respawn = remSec;
+        n.hp = depleted ? 0 : 3;
+      }
+    }
+  }
+
+  function reconcileMobList(targetArr, snapMobs, interior) {
+    if (!Array.isArray(targetArr)) return;
+    const byId = new Map();
+    for (const m of targetArr) {
+      if (m && m._auth && m.id) byId.set(m.id, m);
+    }
+    const seen = new Set();
+    for (const sm of snapMobs) {
+      if (!sm || !sm.id) continue;
+      seen.add(sm.id);
+      let m = byId.get(sm.id);
+      if (!m) {
+        m = {
+          _auth: true,
+          id: sm.id,
+          kind: sm.k || 'rat',
+          name: sm.n || sm.k || 'Creature',
+          x: sm.x, y: sm.y,
+          _tx: sm.x, _ty: sm.y,
+          hx: sm.x, hy: sm.y,
+          hp: sm.hp, maxhp: sm.mh,
+          aggro: !!sm.a,
+          moving: !!sm.mv,
+          facing: sm.f || 0,
+          level: sm.lv || 1,
+          sz: sm.sz || 1,
+          color: sm.c || '#8a7a6a',
+          isDungeonBoss: !!sm.boss,
+          interior: interior || null,
+          t: Math.random() * 6,
+          cd: 0
+        };
+        targetArr.push(m);
+      } else {
+        if (Math.hypot(sm.x - m.x, sm.y - m.y) > 8) { m.x = sm.x; m.y = sm.y; }
+        m._tx = sm.x; m._ty = sm.y;
+        m.hp = sm.hp; m.maxhp = sm.mh;
+        m.aggro = !!sm.a;
+        m.moving = !!sm.mv;
+        m.facing = sm.f || 0;
+        m.name = sm.n || m.name;
+      }
+    }
+    for (let i = targetArr.length - 1; i >= 0; i--) {
+      const m = targetArr[i];
+      if (!m) { targetArr.splice(i, 1); continue; }
+      // Preserve special world boss / raid event mobs; drop stale _auth mobs and any local wild mobs while online
+      if (m.isWorldBoss || m.raid) continue;
+      if (m._auth) {
+        if (!seen.has(m.id) || m.hp <= 0) targetArr.splice(i, 1);
+      } else {
+        targetArr.splice(i, 1);
+      }
+    }
+  }
+
+  function reconcileLoot(snapLoot, interior) {
+    const seen = new Set();
+    for (const l of (snapLoot || [])) {
+      if (!l || !l.id) continue;
+      seen.add(l.id);
+      lootMap.set(l.id, l);
+    }
+    for (const [id, l] of lootMap) {
+      if ((l.interior || null) !== (interior || null) || !seen.has(id)) {
+        lootMap.delete(id);
+      }
+    }
+    syncLootArray();
+  }
+
+  function findMobById(mobId, interior) {
+    if (interior && window.TL_ZONES && window.TL_ZONES.active && Array.isArray(window.TL_ZONES.active.mobs)) {
+      const dm = window.TL_ZONES.active.mobs.find(x => x && x.id === mobId);
+      if (dm) return dm;
+    }
+    if (typeof W !== 'undefined' && W && Array.isArray(W.mobs)) {
+      return W.mobs.find(x => x && x.id === mobId) || null;
+    }
+    return null;
+  }
+
+  // ---- Hook Net.prototype.send and Net.prototype.recv ----
+  if (typeof Net !== 'undefined' && Net.prototype) {
+    const origSend = Net.prototype.send;
+    Net.prototype.send = function (msg) {
+      try {
+        if (msg && (msg.k === 'hello' || msg.k === 'pos')) {
+          msg = buildPlayerPayload(msg);
+        }
+      } catch (_) {}
+      return origSend.call(this, msg);
+    };
+
+    const origRecv = Net.prototype.recv;
+    Net.prototype.recv = function (m) {
+      if (!m || !m.k) return origRecv.call(this, m);
+
+      if (m.k === 'sim_clock' && m.clock) {
+        applyClock(m.clock);
+        return;
+      }
+
+      if (m.k === 'sim_snap') {
+        window.TL_AUTH_ONLINE = true;
+        if (m.clock) applyClock(m.clock);
+        const curInt = getCurInterior();
+        if ((m.interior || null) === (curInt || null)) {
+          if (!curInt && typeof W !== 'undefined' && W && Array.isArray(W.mobs)) {
+            reconcileMobList(W.mobs, m.mobs || [], null);
+          } else if (curInt && curInt.startsWith('dungeon:') && window.TL_ZONES && window.TL_ZONES.active) {
+            reconcileMobList(window.TL_ZONES.active.mobs, m.mobs || [], curInt);
+          }
+          reconcileLoot(m.loot || [], curInt);
+        }
+        return;
+      }
+
+      if (m.k === 'mob_dmg') {
+        const mob = findMobById(m.mobId, m.interior);
+        if (mob) {
+          mob.hp = m.hp;
+          mob.maxhp = m.maxhp || mob.maxhp;
+          mob.aggro = true;
+        }
+        if (typeof floatText === 'function') {
+          floatText(m.x, m.y, (m.crit ? '✦' : '') + '-' + m.dmg, m.crit ? '#ffd27a' : '#ece5d4');
+        }
+        if (m.byPid && this.pid && m.byPid === this.pid && typeof P !== 'undefined' && P) {
+          P.dmgDealt = (P.dmgDealt || 0) + (Number(m.dmg) || 0);
+        }
+        return;
+      }
+
+      if (m.k === 'mob_die') {
+        const mob = findMobById(m.mobId, m.interior);
+        if (mob) mob.hp = 0;
+        if (typeof P !== 'undefined' && P && P.target && P.target.id === m.mobId) P.target = null;
+        if (m.byPid && this.pid && m.byPid === this.pid) {
+          if (typeof P !== 'undefined' && P) P.kills = (P.kills || 0) + 1;
+          if (typeof gainXP === 'function' && m.xp) gainXP(m.xp);
+          if (typeof toast === 'function') toast('Slew ' + (m.name || 'Creature') + '. +' + (m.xp || 0) + ' XP', 'good');
+        }
+        return;
+      }
+
+      if (m.k === 'mob_hit_player') {
+        if (typeof damagePlayer === 'function' && typeof P !== 'undefined' && P && P.hp > 0) {
+          damagePlayer(Number(m.dmg) || 4);
+        }
+        return;
+      }
+
+      if (m.k === 'world_loot_spawn' && m.loot && m.loot.id) {
+        if ((m.loot.interior || null) === (getCurInterior() || null)) {
+          lootMap.set(m.loot.id, m.loot);
+          syncLootArray();
+        }
+        return;
+      }
+
+      if (m.k === 'world_loot_remove' && m.lootId) {
+        lootMap.delete(m.lootId);
+        pickupCooldown.delete(m.lootId);
+        syncLootArray();
+        return;
+      }
+
+      if (m.k === 'pickup_loot_ok') {
+        lootMap.delete(m.lootId);
+        pickupCooldown.delete(m.lootId);
+        syncLootArray();
+        const got = [];
+        if (Array.isArray(m.items)) {
+          for (const it of m.items) {
+            if (it && it.id && typeof addItem === 'function') {
+              addItem(it.id, it.qty || 1);
+              const nm = (typeof ITEMS !== 'undefined' && ITEMS[it.id] && ITEMS[it.id].n) || it.id;
+              got.push((it.qty || 1) + '× ' + nm);
+            }
+          }
+        }
+        if (m.gold > 0 && typeof P !== 'undefined' && P) {
+          P.gold = (P.gold || 0) + Number(m.gold);
+          got.push('+' + m.gold + 'g');
+        }
+        if (typeof floatText === 'function' && m.x != null) {
+          floatText(m.x, m.y, '💰 ' + (got[0] || 'Looted'), '#ffd868');
+        }
+        if (typeof toast === 'function' && got.length) {
+          toast('Looted ' + got.join(', '), 'good');
+        }
+        if (typeof updHUD === 'function') updHUD();
+        return;
+      }
+
+      if (m.k === 'node_sync' && Array.isArray(m.nodes)) {
+        for (const n of m.nodes) applyNodeState(n.nodeKey, n.kind, n.x, n.y, true, n.respawnAt);
+        return;
+      }
+
+      if (m.k === 'node_state') {
+        applyNodeState(m.nodeKey, m.kind, m.x, m.y, !!m.depleted, m.respawnAt);
+        return;
+      }
+
+      if (m.k === 'harvest_node_ok') {
+        const pend = pendingHarvest.get(m.nodeKey);
+        pendingHarvest.delete(m.nodeKey);
+        if (pend && pend.node) {
+          if (pend.kind === 'tree' && origChopTree) origChopTree(pend.node);
+          else if (origGatherNode) origGatherNode(pend.node);
+        }
+        applyNodeState(m.nodeKey, m.kind, m.x, m.y, true, m.respawnAt);
+        return;
+      }
+
+      if (m.k === 'harvest_node_denied') {
+        pendingHarvest.delete(m.nodeKey);
+        if (typeof toast === 'function') toast('That resource was already harvested.', 'bad');
+        return;
+      }
+
+      return origRecv.call(this, m);
+    };
+  }
+
+  // ---- Wrap combat & gathering intents when online (Single Player untouched) ----
+  let origAttackMob = null;
+  let origGatherNode = null;
+  let origChopTree = null;
+
+  function installActionWrappers() {
+    if (typeof window.attackMob === 'function' && !window.attackMob.__tlAuthSim) {
+      origAttackMob = window.attackMob;
+      const wrappedAtk = function (m) {
+        if (isOnlineAuth() && m && m._auth && m.id) {
+          if (m.hp <= 0) return;
+          const st = typeof itemStats === 'function' ? itemStats() : { atk: (P && P.atk) || 12 };
+          const base = (st.atk || 12) * (0.85 + Math.random() * 0.3);
+          const crit = Math.random() < 0.12;
+          const dmg = Math.max(1, Math.round(base * (crit ? 1.9 : 1)));
+          try { S.net.send({ k: 'mob_attack', mobId: m.id, dmg, crit }); } catch (_) {}
+          return;
+        }
+        return origAttackMob.apply(this, arguments);
+      };
+      wrappedAtk.__tlAuthSim = true;
+      window.attackMob = wrappedAtk;
+    }
+
+    if (typeof window.gatherNode === 'function' && !window.gatherNode.__tlAuthSim) {
+      origGatherNode = window.gatherNode;
+      const wrappedGather = function (n) {
+        if (isOnlineAuth() && n) {
+          if (n.respawn > 0) return;
+          if (n.tool && typeof hasTool === 'function' && !hasTool(n.tool)) {
+            return origGatherNode.call(this, n);
+          }
+          const nodeKey = 'node:' + Math.round(n.x) + ',' + Math.round(n.y);
+          if (pendingHarvest.has(nodeKey)) return;
+          pendingHarvest.set(nodeKey, { kind: 'node', node: n });
+          try { S.net.send({ k: 'harvest_node', nodeKey, kind: 'node', x: Math.round(n.x), y: Math.round(n.y), item: n.item || 'stone', respawnSec: 45 }); } catch (_) {}
+          setTimeout(() => pendingHarvest.delete(nodeKey), 4000);
+          return;
+        }
+        return origGatherNode.apply(this, arguments);
+      };
+      wrappedGather.__tlAuthSim = true;
+      window.gatherNode = wrappedGather;
+    }
+
+    if (typeof window.chopTree === 'function' && !window.chopTree.__tlAuthSim) {
+      origChopTree = window.chopTree;
+      const wrappedChop = function (tr) {
+        if (isOnlineAuth() && tr) {
+          if (tr.respawn > 0) return;
+          if (typeof hasTool === 'function' && !hasTool('axe')) {
+            return origChopTree.call(this, tr);
+          }
+          const nodeKey = 'tree:' + Math.round(tr.x) + ',' + Math.round(tr.y);
+          if (pendingHarvest.has(nodeKey)) return;
+          pendingHarvest.set(nodeKey, { kind: 'tree', node: tr });
+          try { S.net.send({ k: 'harvest_node', nodeKey, kind: 'tree', x: Math.round(tr.x), y: Math.round(tr.y), item: tr.kind || 'oak', respawnSec: 75 }); } catch (_) {}
+          setTimeout(() => pendingHarvest.delete(nodeKey), 4000);
+          return;
+        }
+        return origChopTree.apply(this, arguments);
+      };
+      wrappedChop.__tlAuthSim = true;
+      window.chopTree = wrappedChop;
+    }
+
+    // Prevent local wild mob spawners (e.g. mod21) from pushing duplicate non-_auth mobs while online
+    if (typeof W !== 'undefined' && W && Array.isArray(W.mobs) && !W.mobs.push.__tlAuthGuard) {
+      const prevPush = W.mobs.push.bind(W.mobs);
+      const guardedPush = function () {
+        if (!window.TL_AUTH_ONLINE) return prevPush.apply(W.mobs, arguments);
+        const kept = [];
+        for (let i = 0; i < arguments.length; i++) {
+          const m = arguments[i];
+          if (m && (m._auth || m.isWorldBoss || m.raid)) kept.push(m);
+        }
+        return kept.length ? prevPush.apply(W.mobs, kept) : W.mobs.length;
+      };
+      guardedPush.__tlAuthGuard = true;
+      W.mobs.push = guardedPush;
+    }
+  }
+
+  // Draw authoritative ground loot bags in 2D overworld view too
+  function hookExtraObjs() {
+    if (typeof window.extraObjs !== 'function' || window.extraObjs.__tlAuthLoot) return;
+    const prevExtra = window.extraObjs;
+    const wrapped = function (objs) {
+      prevExtra(objs);
+      if (!Array.isArray(window.TL_AUTH_LOOT) || !window.TL_AUTH_LOOT.length) return;
+      for (const l of window.TL_AUTH_LOOT) {
+        if (!l || l.interior) continue;
+        const p = typeof worldToScreen === 'function' ? worldToScreen(l.x, l.y, 0) : null;
+        if (!p) continue;
+        objs.push({
+          d: l.x + l.y + 0.4,
+          f: () => {
+            if (typeof ctx === 'undefined') return;
+            ctx.save();
+            ctx.fillStyle = '#ffd868';
+            ctx.beginPath(); ctx.arc(p[0], p[1] - 6, 7, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#3b2408'; ctx.lineWidth = 1.5; ctx.stroke();
+            ctx.fillStyle = '#fff5cc'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText(l.label || 'Loot', p[0], p[1] - 16);
+            ctx.restore();
+          }
+        });
+      }
+    };
+    wrapped.__tlAuthLoot = true;
+    window.extraObjs = wrapped;
+  }
+
+  function pickupLoot(lootId) {
+    if (!isOnlineAuth() || !lootId) return false;
+    const now = Date.now();
+    if (now - (pickupCooldown.get(lootId) || 0) < 600) return false;
+    pickupCooldown.set(lootId, now);
+    try { S.net.send({ k: 'pickup_loot', lootId }); return true; } catch (_) { return false; }
+  }
+
+  // ---- 60 FPS Smooth Interpolation & Local Facing Tracker ----
+  let lastFrameMs = performance.now();
+  function animFrame(now) {
+    requestAnimationFrame(animFrame);
+    const dt = Math.min(0.1, Math.max(0.004, (now - lastFrameMs) / 1000));
+    lastFrameMs = now;
+
+    const online = isOnlineAuth();
+    window.TL_AUTH_ONLINE = online;
+
+    // Track local facing smoothly
+    try {
+      const z = window.TL_ZONES && window.TL_ZONES.active;
+      if (z) {
+        if (prevIx != null && Math.hypot(z.px - prevIx, z.py - prevIy) > 0.02) {
+          P.facing = Math.atan2(z.px - prevIx, z.py - prevIy);
+          P.moving = true;
+        }
+        prevIx = z.px; prevIy = z.py;
+      } else if (typeof P !== 'undefined' && P) {
+        if (prevPx != null && Math.hypot(P.x - prevPx, P.y - prevPy) > 0.02) {
+          P.facing = Math.atan2(P.x - prevPx, P.y - prevPy);
+        }
+        prevPx = P.x; prevPy = P.y;
+      }
+    } catch (_) {}
+
+    const k = 1 - Math.pow(0.0005, dt);
+
+    // Smoothly interpolate remote players
+    if (typeof S !== 'undefined' && Array.isArray(S.others)) {
+      for (const o of S.others) {
+        if (!o) continue;
+        if (o.tx != null && o.ty != null) {
+          o.x += (o.tx - o.x) * k;
+          o.y += (o.ty - o.y) * k;
+        }
+        if (o.tix != null && o.tiy != null) {
+          o.ix = (o.ix != null ? o.ix : o.tix) + (o.tix - (o.ix != null ? o.ix : o.tix)) * k;
+          o.iy = (o.iy != null ? o.iy : o.tiy) + (o.tiy - (o.iy != null ? o.iy : o.tiy)) * k;
+        }
+      }
+    }
+
+    // Smoothly interpolate authoritative mobs
+    if (online && typeof W !== 'undefined' && W && Array.isArray(W.mobs)) {
+      for (const m of W.mobs) {
+        if (!m || !m._auth || m._tx == null) continue;
+        m.x += (m._tx - m.x) * k;
+        m.y += (m._ty - m.y) * k;
+      }
+    }
+    if (online && window.TL_ZONES && window.TL_ZONES.active && Array.isArray(window.TL_ZONES.active.mobs)) {
+      for (const m of window.TL_ZONES.active.mobs) {
+        if (!m || !m._auth || m._tx == null) continue;
+        m.x += (m._tx - m.x) * k;
+        m.y += (m._ty - m.y) * k;
+      }
+    }
+  }
+  requestAnimationFrame(animFrame);
+
+  // ---- 10 Hz Enriched Player State Sender + Auto Loot Pickup ----
+  setInterval(() => {
+    installActionWrappers();
+    hookExtraObjs();
+    if (!isOnlineAuth()) {
+      if (lootMap.size) { lootMap.clear(); syncLootArray(); }
+      return;
+    }
+    const now = Date.now();
+    const payload = buildPlayerPayload({ k: 'pos' });
+    const key = [
+      payload.x, payload.y, payload.facing, payload.moving ? 1 : 0,
+      payload.interior || '', payload.interiorX, payload.interiorY,
+      payload.hp, payload.level,
+      payload.gear ? (payload.gear.armor + payload.gear.cloak + payload.gear.weapon + payload.gear.shield) : ''
+    ].join('|');
+
+    if (key !== lastSentKey || now - lastSentAt >= 500) {
+      lastSentKey = key;
+      lastSentAt = now;
+      try { S.net.send(payload); } catch (_) {}
+    }
+
+    // Auto-pickup nearby authoritative ground loot bags
+    const curInt = getCurInterior();
+    const z = window.TL_ZONES && window.TL_ZONES.active;
+    const px = z ? z.px : (P && P.x) || 0;
+    const py = z ? z.py : (P && P.y) || 0;
+    for (const l of lootMap.values()) {
+      if ((l.interior || null) !== (curInt || null)) continue;
+      if (Math.hypot(px - l.x, py - l.y) <= 1.8) {
+        pickupLoot(l.id);
+      }
+    }
+  }, 100);
+
+  window.TL_AUTH_SIM = {
+    isOnline: isOnlineAuth,
+    getClock: () => lastClock,
+    getLoot: () => window.TL_AUTH_LOOT.slice(),
+    pickupLoot,
+    getInteriorKey: getCurInterior,
+    resync() {
+      if (isOnlineAuth()) {
+        try { S.net.send({ k: 'sim_resync' }); } catch (_) {}
+      }
+    }
+  };
 })();
 
 </script>

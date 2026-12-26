@@ -10,6 +10,23 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Saturday, December 26, 2026 — 3:45 AM EST
+### 🌐 Full Server-Authoritative Multiplayer Simulation & 3D Visibility Overhaul
+- **Server-Authoritative World Simulation (`server.js`):**
+  - **Region-Aware 5 Hz Tick Loop:** Runs authoritative simulation only around active online players (38-tile active radius) and automatically sleeps at 0% idle CPU when 0 players are online.
+  - **Authoritative Overworld & Dungeon Monsters:** Server spawns and drives monster patrol, aggro, chase, town safe-zone exclusion (no monsters entering or rubber-banding near towns), attack, HP, death, XP credit, and 45s respawns.
+  - **Authoritative PvE Combat & Atomic Ground Loot:** Online attacks route through `mob_attack` / `mob_skill` intents with range, cooldown, and damage validation. Defeated monsters drop shared 3D/2D ground loot bags (`world_loot`) that any nearby player can see and pick up atomically (`pickup_loot`) with zero duplicate pickups.
+  - **Authoritative Resource Nodes:** Harvesting trees and ore/forage nodes (`harvest_node`) syncs depletion and respawn timers across all nearby players.
+  - **Shared World Clock & 8–16h Weather:** Server-authoritative time-of-day and weather (changing only every 8–16 hours) synced to all online players and persisted in PostgreSQL `world_state`.
+  - **Spatial Interest Management (AOI):** Monsters, loot, resource nodes, and player updates are filtered to a 34-tile overworld AOI or exact matching interior/dungeon ID so phones stay smooth.
+- **3D Visibility, Interiors & Full Remote Player Visuals (`mod52-auth-sim.js`, `mod10-threejs-3d.js`, `mod9-interiors-dungeons.js`, `mod51-online-presence.js`):**
+  - **3D Building/Roof Occlusion Fix:** Buildings and HD roofs now smoothly fade see-through whenever they sit between the camera and either your character or a nearby remote player, with nameplates always rendered cleanly on top.
+  - **Interior & Dungeon Multiplayer:** Remote players inside the same building or dungeon floor now render together in both 3D and 2D views, while players in other interiors are hidden from the overworld.
+  - **Smooth 60 FPS Interpolation & Full Gear Sync:** Remote players smoothly glide between ticks, face their movement direction, animate walking limbs, and display their actual equipped 3D armor/cloak/weapon/shield colors.
+  - **Single Player Untouched:** Single Player mode stays 100% local and offline with zero regressions.
+
+---
+
 ## Saturday, December 26, 2026 — 2:04 AM EST
 ### 🌐 Online Players Can See Each Other (Same Character on Two Devices)
 - **Fixed:** when the same character name was online on two devices (for example one account opened on two phones), the realm server treated the second login as a reconnect and disconnected the first. The disconnected phone reconnected automatically and disconnected the other one, so the two phones kept kicking each other off and neither ever saw the other player. Both phones still said "Online", which made it look like online play was broken.
