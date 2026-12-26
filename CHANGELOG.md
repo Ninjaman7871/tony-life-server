@@ -10,6 +10,18 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Friday, December 25, 2026 — 10:25 PM EST
+### iPhone & iOS Safari fix pass
+- **Pop-out map on phones:** the map window was stretched to 316×158 on iPhones because the canvas width followed its own bitmap size inside the shrink-to-fit window, and it covered the player card and sat under the top-right HUD pill. On phones the map is now a compact square (about 160×158) docked at the top-right, just below the HUD pill, with 0 px overlap with the player card, the HUD pill, and (in landscape) the skill bar. Side gaps inside the map stay 0 px, and drag-to-resize, zoom, pan, recenter, and waypoints still work with no idle redraws.
+- **Map no longer hides on phones:** once the skill-bar tabs grew for touch, the skill bar passed 120 px tall and was mistaken for an open window, which hid the map. The skill bar is no longer treated as a window.
+- **No Safari auto-zoom:** text fields, dropdowns, and other inputs use 16 px text on touch devices, including the character name, login, chat, settings, insignia search, and pub wager fields.
+- **Bigger touch targets:** minimap **+** / **−** / **⌖** buttons are 32×32, map header buttons 30×34, window minimize/close/grip controls at least 32 px, the HUD pill 34 px tall, and the Resize checkbox 24 px.
+- **Chat and skill bar:** on portrait phones the chat is wider, the "Realm chat · everyone here" header is no longer cut to "REA…" / "every…", the tab strip scrolls sideways as one row of pills, and the chat sits above the skill bar with 0 px overlap. In landscape the chat docks under the player card on the left, clear of the skill bar. The skill bar shows a right-edge fade and › cue when more buttons are off-screen.
+- **Landscape safe areas:** left and right notch / Dynamic Island insets are applied to the player card, HUD pill, chat, map, and bars.
+- **Backgrounding:** signed-in cloud saves flush when the page is hidden or closed (pagehide), only when the character changed since the last save. Lost 3D graphics contexts are recovered when returning from the background, and suspended game audio resumes on return and on the next touch.
+- **Full-Screen on iPhone Safari:** when the browser has no page fullscreen, Camera → Full-Screen toggles an immersive view with an **Exit Full-Screen** pill. The on-screen keyboard keeps the active chat or login field visible, long-press no longer opens the iOS callout menu on the game canvas and HUD controls, and Settings has bottom padding so the last rows scroll above the Close bar.
+- Verified in headless Chrome with an iOS 18.2 Safari user agent on iPhone SE (375×667), iPhone 15 (390×844), iPhone 15 landscape (844×390), and iPhone 15 Pro Max (430×932), plus desktop (1280×800), with zero console errors.
+
 ## Friday, December 25, 2026 — 9:49 PM EST
 ### Stable interactive minimap
 - **Stopped the minimap reload/flicker:** the pop-out map was being painted by several loops at once. The older pop-out drawer redrew the whole terrain every animation frame as a square on the left side, while the later fill drawer stretched the world across the rectangle every 250 ms, so the two projections fought and left a seam. Custom map markers were also painted on top with the square projection. The pop-out layout also reset the map size every frame, fighting the drag-resize size, which made the map jump between sizes.

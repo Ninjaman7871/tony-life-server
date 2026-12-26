@@ -98,6 +98,7 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 
 ## 8. UI, Controls, Audio & Settings
 - Plays in the browser on **PC, Android, and iPhone**.
+- **iPhone & iOS Safari support:** compact square pop-out map docked below the HUD pill on phones, 16 px text fields so Safari does not zoom in, larger touch targets, readable chat with a sideways-scrolling tab strip above the skill bar, a skill-bar scroll cue, landscape notch / Dynamic Island clearance, cloud-save flush and 3D/audio recovery when returning from the background, an immersive Full-Screen mode for iPhone Safari, and keyboard-aware chat and login fields.
 - **PC movement:** W / Up, S / Down, A / Left, D / Right, plus arrow keys.
 - Touch controls and **two-finger pinch-to-zoom**.
 - **Windows and HUD widgets can be moved, minimized, and closed**, and reopened from the 🧩 HUD drawer or Settings. Display modes: Full-Screen, Windowed, Minimized.

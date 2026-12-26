@@ -6824,6 +6824,13 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -22304,7 +22311,7 @@ setInterval(() => {
     for (const s of settingsBoxes()) { if (isShown(s)) out.push(s); }
     // Any other fixed dialog that carries a close control (future windows)
     for (const d of document.body.children) {
-      if (out.includes(d) || d.id === 'tlHudMiniWrap' || d.id === 'boot' || d.id === 'hud' || /^tl35/.test(d.id || '') || d.id === 'tlHudDrawer' || d.id === 'tlHudPill' || d.id === 'tl39CamPop' || d.id === 'tl38Pop') continue;
+      if (out.includes(d) || d.id === 'tlHudMiniWrap' || d.id === 'boot' || d.id === 'hud' || /^tl35/.test(d.id || '') || d.id === 'tlHudDrawer' || d.id === 'tlHudPill' || d.id === 'tlSkillItemBar' || d.id === 'tl46RestorePill' || d.id === 'tl39CamPop' || d.id === 'tl38Pop') continue;
       const cs = getComputedStyle(d);
       if (cs.position !== 'fixed' || !isShown(d)) continue;
       const r = d.getBoundingClientRect();
@@ -37286,6 +37293,427 @@ setInterval(() => {
     panned: () => panX != null,
     pan: () => ({ x: panX, y: panY }),
     err: () => window.__tl45Err || null
+  };
+})();
+
+</script>
+<script>
+/* tony juice 420 — Module 46: iPhone & iOS Safari fix pass (map sizing, 16px inputs, tap targets, chat, safe areas, lifecycle, fullscreen, keyboard) */
+(function () {
+  'use strict';
+  if (window.__tlMod46) return;
+  window.__tlMod46 = true;
+
+  const PHONE_MQ = '(max-width: 600px), (max-height: 500px) and (max-width: 960px)';
+  const TOUCH_MQ = '(pointer: coarse)';
+  const isPhone = () => { try { return matchMedia(PHONE_MQ).matches; } catch (_) { return window.innerWidth <= 600; } };
+  const isTouch = () => { try { return matchMedia(TOUCH_MQ).matches || ('ontouchstart' in window); } catch (_) { return false; } };
+  const isPortraitPhone = () => isPhone() && window.innerHeight >= window.innerWidth;
+
+  const css = document.createElement('style');
+  css.id = 'tlMod46Css';
+  css.textContent = [
+    '/* ---- 1. Pop-out map: compact square docked top-right on phones ---- */',
+    '@media ' + PHONE_MQ + '{',
+    '  #tlHudMiniWrap.tl-popmap{width:calc(var(--tl-popmap-size,158px) + 2px)!important;max-width:calc(100vw - 16px)!important}',
+    '  #tlHudMiniWrap.tl-popmap #tlPopMapBody{width:100%!important;padding:0!important;box-sizing:border-box!important}',
+    '  #tlHudMiniWrap.tl-popmap #tlPopMapBody > canvas#tlHudMini{width:100%!important;height:var(--tl-popmap-size,158px)!important}',
+    '  #tlPopMapBar{padding:3px 3px 3px 5px!important;gap:2px!important;height:40px!important}',
+    '  #tlPopMapTitle{flex:1 1 auto!important;min-width:0!important;overflow:hidden!important;padding-right:0!important;font-size:0!important}',
+    '  #tlPopMapTitle::before{content:"🗺️";font-size:13px}',
+    '  #tlPopMapBar button{min-width:30px!important;width:30px!important;height:34px!important;padding:0!important}',
+    '  #tl37MapFoot{min-height:30px;display:flex;align-items:center;justify-content:center;gap:4px;font-size:12px}',
+    '}',
+    '/* ---- 2. No iOS Safari auto-zoom: 16px text fields on touch devices ---- */',
+    '@media (pointer: coarse){',
+    '  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select{font-size:16px!important;line-height:1.25!important}',
+    '  input[type=checkbox],input[type=radio],input[type=range],input[type=color],input[type=file],input[type=hidden]{font-size:16px!important}',
+    '  select{min-height:34px}',
+    '}',
+    '@supports (-webkit-touch-callout: none){',
+    '  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select{font-size:16px!important;line-height:1.25!important}',
+    '  input[type=checkbox],input[type=radio],input[type=range],input[type=color],input[type=file],input[type=hidden]{font-size:16px!important}',
+    '}',
+    '/* ---- 3. Comfortable tap targets on touch ---- */',
+    '@media (pointer: coarse){',
+    '  #tl45MiniTools{gap:4px!important}',
+    '  #tl45MiniTools button{width:32px!important;height:32px!important;font-size:16px!important;border-radius:8px!important}',
+    '  #tl45Readout{max-width:calc(100% - 44px)!important}',
+    '  .tl33-btn{min-width:32px!important;min-height:32px!important}',
+    '  .tl33-grip{min-width:32px!important;min-height:32px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important}',
+    '  .tl33-tools{align-items:center!important}',
+    '  #tlHudPill{min-height:34px!important;padding:4px 10px 4px 4px!important}',
+    '  #tlHudPill .tl33-grip,#tlHudPill button{min-height:28px!important}',
+    '  #tl37MapFoot{min-height:32px!important;padding:2px 8px!important}',
+    '  #tl37MapResizeCb{width:24px!important;height:24px!important}',
+    '  #tlSkillItemBar .sib-head button,#tlSkillItemBar .sib-pill,#tlSkillItemBar .sib-tab{min-height:32px!important;min-width:36px!important}',
+    '  #tlVitalsToggle{min-width:32px!important;min-height:32px!important}',
+    '  .chatwin .cw-clear,.chatwin .cw-more{min-height:32px!important;min-width:32px!important}',
+    '  .chatwin .cw-tab{min-height:32px!important}',
+    '}',
+    '@media (pointer: coarse) and ' + PHONE_MQ + '{',
+    '  #tlPopMapBar button{min-width:30px!important;width:30px!important;height:34px!important}',
+    '}',
+    '/* ---- 4. Portrait chat: readable header, scrollable tab strip, above the skill bar ---- */',
+    '@media (max-width: 600px){',
+    '  .chatwin .cw-head{gap:5px!important;padding-right:4px!important}',
+    '  .chatwin .cw-t{flex:1 1 auto!important;min-width:0!important;overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:none;-webkit-overflow-scrolling:touch}',
+    '  .chatwin .cw-t::-webkit-scrollbar{display:none}',
+    '  .chatwin .cw-t b,.chatwin .cw-t span{flex:0 0 auto!important;overflow:visible!important;text-overflow:clip!important;max-width:none!important}',
+    '  .chatwin .cw-tabs{flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;scrollbar-width:thin;gap:4px!important;padding:4px 6px!important}',
+    '  .chatwin .cw-tab{flex:0 0 auto!important;width:auto!important;white-space:nowrap!important;padding:4px 12px!important;border-radius:999px!important;overflow:visible!important;text-overflow:clip!important}',
+    '  #tlSkillItemBar .sib-viewport{position:relative}',
+    '}',
+    '@media (max-height: 500px) and (orientation: landscape){',
+    '  .chatwin.tl46-landchat .cw-head{flex-wrap:wrap!important;gap:3px!important;padding:4px 3px 4px 6px!important}',
+    '  .chatwin.tl46-landchat .cw-t{flex:1 0 100%!important;min-width:100%!important}',
+    '  .chatwin.tl46-landchat .cw-t{overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:none}',
+    '  .chatwin.tl46-landchat .cw-t b,.chatwin.tl46-landchat .cw-t span{flex:0 0 auto!important;overflow:visible!important;text-overflow:clip!important}',
+    '  .chatwin.tl46-landchat .cw-tabs{flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;gap:4px!important}',
+    '  .chatwin.tl46-landchat .cw-tab{flex:0 0 auto!important;white-space:nowrap!important;border-radius:999px!important}',
+    '  .chatwin.tl46-landchat .cw-body{max-height:90px!important}',
+    '}',
+    '#tlSkillItemBar .sib-viewport.tl46-more::after{content:"";position:absolute;top:0;right:0;bottom:0;width:34px;pointer-events:none;border-radius:0 12px 12px 0;background:linear-gradient(90deg,rgba(12,15,24,0),rgba(12,15,24,.88) 70%);z-index:3}',
+    '#tlSkillItemBar .sib-viewport.tl46-more::before{content:"›";position:absolute;right:5px;top:50%;transform:translateY(-50%);pointer-events:none;color:#ffe9a8;font:800 20px/1 Inter,system-ui,sans-serif;text-shadow:0 1px 3px #000;z-index:4;opacity:.9}',
+    '/* ---- 5. Landscape notch / Dynamic Island: left & right safe areas ---- */',
+    '#hud .tl{left:calc(10px + env(safe-area-inset-left))!important}',
+    '#tlHudPill{right:calc(6px + env(safe-area-inset-right))!important}',
+    '#chatDock{left:calc(10px + env(safe-area-inset-left))!important}',
+    '@media (orientation: landscape){',
+    '  #actionbar{margin-left:env(safe-area-inset-left)!important;margin-right:env(safe-area-inset-right)!important}',
+    '  #tlSkillItemBar{margin-left:env(safe-area-inset-left)!important;margin-right:env(safe-area-inset-right)!important}',
+    '}',
+    '/* ---- 7. Touch callout suppression, immersive fallback, settings bottom padding ---- */',
+    'canvas,button,#tlHudMiniWrap,.chatwin,#tlSkillItemBar,#actionbar,#hud,.tl33-grip{-webkit-touch-callout:none}',
+    'canvas,#tlHudMiniWrap .tl37-rs,.tl33-grip{-webkit-user-select:none;user-select:none}',
+    'body.tl46-immersive #tlSkillItemBar .sib-head,body.tl46-immersive #loc,body.tl46-immersive #tlHudPill{opacity:.0;pointer-events:none;transition:opacity .2s}',
+    '#tl46RestorePill{position:fixed;top:calc(6px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:10080;display:none;align-items:center;gap:6px;min-height:36px;padding:6px 14px;border-radius:999px;border:1px solid rgba(255,233,168,.6);background:rgba(12,14,20,.86);color:#ffe9a8;font:800 12px Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.5)}',
+    'body.tl46-immersive #tl46RestorePill{display:inline-flex}',
+    '@media (pointer: coarse){ div.tlSettingsBox{padding-bottom:calc(84px + env(safe-area-inset-bottom))!important;scroll-padding-bottom:84px} }'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  // ---------------- helpers ----------------
+  const vis = (el) => { if (!el) return false; const s = getComputedStyle(el); if (s.display === 'none' || s.visibility === 'hidden') return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  function vvBox() {
+    const vv = window.visualViewport;
+    if (vv && vv.width && vv.height) return { x: vv.offsetLeft || 0, y: vv.offsetTop || 0, w: vv.width, h: vv.height };
+    return { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+  }
+  function safeInset(side) {
+    try {
+      const v = getComputedStyle(document.documentElement).getPropertyValue('env(safe-area-inset-' + side + ')');
+      return parseFloat(v) || 0;
+    } catch (_) { return 0; }
+  }
+  // env() can't be read directly everywhere; use a probe element.
+  let probe = null;
+  function inset(side) {
+    try {
+      if (!probe) {
+        probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;left:0;top:0;width:0;height:0;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
+        document.body.appendChild(probe);
+      }
+      const s = getComputedStyle(probe);
+      return parseFloat(side === 'left' ? s.paddingLeft : side === 'right' ? s.paddingRight : side === 'top' ? s.paddingTop : s.paddingBottom) || 0;
+    } catch (_) { return 0; }
+  }
+
+  // ---------------- 1. Map placement on phones ----------------
+  function popSaved() { try { return JSON.parse(localStorage.getItem('tlPopMapV5') || 'null'); } catch (_) { return null; } }
+  let userDragged = false;
+  document.addEventListener('pointerdown', (e) => {
+    const bar = e.target && e.target.closest ? e.target.closest('#tlPopMapBar') : null;
+    if (bar && !(e.target.closest && e.target.closest('button'))) userDragged = true;
+  }, true);
+
+  function placeMap() {
+    if (!isPhone()) return;
+    const wrap = document.getElementById('tlHudMiniWrap');
+    if (!wrap || !wrap.classList.contains('tl-popmap') || !vis(wrap)) return;
+    const s = popSaved();
+    const moved = userDragged || (s && Number.isFinite(s.left) && Number.isFinite(s.top));
+    const v = vvBox();
+    const r = wrap.getBoundingClientRect();
+    const right = inset('right');
+    let L, T;
+    if (moved) {
+      // Respect the player's own placement, only keep it inside the safe area.
+      L = Math.max(r.left, v.x + 4 + inset('left'));
+      L = Math.min(L, v.x + v.w - right - 4 - r.width);
+      T = r.top;
+    } else {
+      L = v.x + v.w - right - 8 - r.width;
+      const pill = document.getElementById('tlHudPill');
+      let top = v.y + 8 + inset('top');
+      if (vis(pill)) {
+        const pr = pill.getBoundingClientRect();
+        // Dock the map just below the HUD pill so the pill never covers the title bar.
+        if (pr.right > L - 4) top = Math.max(top, pr.bottom + 6);
+      }
+      T = top;
+      // Keep above the skill bar / action bar when possible (landscape).
+      let limit = v.y + v.h - 6;
+      for (const id of ['tlSkillItemBar', 'actionbar']) {
+        const el = document.getElementById(id);
+        if (!vis(el)) continue;
+        const er = el.getBoundingClientRect();
+        const overlapX = er.right > L && er.left < L + r.width;
+        if (overlapX && er.top > v.y + v.h * 0.35) limit = Math.min(limit, er.top - 6);
+      }
+      if (T + r.height > limit) {
+        // Try sliding left of the skill bar? Prefer shrinking vertical conflict by moving up but never under the pill.
+        T = Math.max(v.y + 4, Math.min(T, limit - r.height));
+        if (T + r.height > limit) {
+          // Still conflicting: move the map left so it clears the skill bar horizontally if there is room.
+        }
+      }
+    }
+    const ls = Math.round(L) + 'px', ts = Math.round(T) + 'px';
+    if (wrap.style.getPropertyValue('left') !== ls) wrap.style.setProperty('left', ls, 'important');
+    if (wrap.style.getPropertyValue('top') !== ts) wrap.style.setProperty('top', ts, 'important');
+  }
+
+  // ---------------- 4. Chat placement & skill bar scroll cue ----------------
+  function chatWins() { return Array.from(document.querySelectorAll('.chatwin')); }
+  function placeChat() {
+    if (!isPhone()) return;
+    const sib = document.getElementById('tlSkillItemBar');
+    const ab = document.getElementById('actionbar');
+    for (const w of chatWins()) {
+      if (!vis(w) || w.classList.contains('tl33-moved') || w.classList.contains('tl33-min')) continue;
+      if (w.dataset.tl46Dragged) continue;
+      const v = vvBox();
+      let limit = v.y + v.h - 6;
+      const wr = w.getBoundingClientRect();
+      for (const el of [sib, ab]) {
+        if (!vis(el)) continue;
+        const er = el.getBoundingClientRect();
+        if (er.right > wr.left && er.left < wr.right && er.top > v.y + v.h * 0.3) limit = Math.min(limit, er.top - 6);
+      }
+      // keyboard: keep above keyboard
+      const kbTop = v.y + v.h;
+      limit = Math.min(limit, kbTop - 6);
+      let h = wr.height;
+      const landscapePhone = !isPortraitPhone();
+      if (landscapePhone) {
+        // Landscape: dock chat in the narrow left column under the player card, left of the skill bar.
+        const sb = sib && vis(sib) ? sib.getBoundingClientRect() : null;
+        const wantW = Math.max(150, Math.floor((sb ? sb.left : v.x + 200) - (v.x + 8 + inset('left')) - 6));
+        if (Math.abs(wr.width - wantW) > 1) w.style.setProperty('width', wantW + 'px', 'important');
+        const pc = document.querySelector('#hud .tl');
+        const top0 = pc && vis(pc) ? pc.getBoundingClientRect().bottom + 6 : v.y + 110;
+        const left = Math.round(v.x + 8 + inset('left')) + 'px';
+        if (w.style.getPropertyValue('left') !== left) w.style.setProperty('left', left, 'important');
+        if (w.style.position !== 'fixed') w.style.setProperty('position', 'fixed', 'important');
+        // shrink message area if needed so the input stays on screen
+        const ts0 = Math.round(top0) + 'px';
+        if (w.style.getPropertyValue('top') !== ts0) w.style.setProperty('top', ts0, 'important');
+        w.classList.add('tl46-landchat');
+        continue;
+      } else w.classList.remove('tl46-landchat');
+      if (isPortraitPhone()) {
+        const wantW = Math.min(v.w - 20 - inset('left') - inset('right'), 420);
+        if (Math.abs(wr.width - wantW) > 1 && w.classList.contains('tl33-chatlift')) w.style.setProperty('width', Math.round(wantW) + 'px', 'important');
+        h = w.getBoundingClientRect().height;
+      }
+      let T = limit - h;
+      T = Math.max(v.y + inset('top') + 4, T);
+      const ts = Math.round(T) + 'px';
+      if (w.style.position !== 'fixed' && w.classList.contains('tl33-chatlift')) w.style.setProperty('position', 'fixed', 'important');
+      if (w.classList.contains('tl33-chatlift') || getComputedStyle(w).position === 'fixed') {
+        if (w.style.getPropertyValue('top') !== ts) w.style.setProperty('top', ts, 'important');
+        const left = Math.round(v.x + 8 + inset('left')) + 'px';
+        if (isPortraitPhone() && w.style.getPropertyValue('left') !== left) w.style.setProperty('left', left, 'important');
+      }
+    }
+  }
+  document.addEventListener('pointerdown', (e) => {
+    const g = e.target && e.target.closest ? e.target.closest('.chatwin .tl33-grip') : null;
+    if (g) { const w = g.closest('.chatwin'); if (w) w.dataset.tl46Dragged = '1'; }
+  }, true);
+
+  function skillCue() {
+    const sib = document.getElementById('tlSkillItemBar');
+    if (!sib) return;
+    const vpEl = sib.querySelector('.sib-viewport');
+    if (!vpEl) return;
+    let more = false;
+    if (vis(sib)) {
+      const vr = vpEl.getBoundingClientRect();
+      const pages = vpEl.querySelectorAll('.sib-page');
+      for (const p of pages) {
+        if (!vis(p)) continue;
+        const pr = p.getBoundingClientRect();
+        // page partly off to the right, or children extending past the viewport's right edge
+        if (pr.right > vr.right + 2 && pr.left < vr.right) {
+          for (const c of p.children) {
+            const cr = c.getBoundingClientRect();
+            if (cr.left < vr.right - 4 && cr.right > vr.right + 2) { more = true; break; }
+            if (cr.left >= vr.right - 4 && cr.width > 0) { more = true; break; }
+          }
+        }
+        if (p.scrollWidth > p.clientWidth + 2 && p.scrollLeft + p.clientWidth < p.scrollWidth - 2) more = true;
+      }
+      if (vpEl.scrollWidth > vpEl.clientWidth + 2 && vpEl.scrollLeft + vpEl.clientWidth < vpEl.scrollWidth - 2) {
+        // viewport holds several pages side by side; check the visible page only (done above)
+      }
+    }
+    vpEl.classList.toggle('tl46-more', more && isPhone());
+  }
+
+  // ---------------- layout loop (runs after mod22's rAF placement) ----------------
+  function layout() {
+    try { placeMap(); } catch (e) { window.__tl46Err = String(e); }
+    try { placeChat(); } catch (e) { window.__tl46Err = String(e); }
+    try { skillCue(); } catch (e) { window.__tl46Err = String(e); }
+    requestAnimationFrame(layout);
+  }
+  requestAnimationFrame(layout);
+
+  // ---------------- 6. Lifecycle: cloud save flush, WebGL restore, audio resume ----------------
+  let lastSig = null;
+  function stateSig() {
+    try {
+      const P = window.P; if (!P) return '';
+      return JSON.stringify([P.name, Math.round(P.x), Math.round(P.y), P.hp, P.mp, P.gold, P.level, P.xp, P.inv, P.equip, P.skills, P.bank, P.vault, P.kills, P.spells]);
+    } catch (_) { return String(Date.now()); }
+  }
+  function apiBase() {
+    if (window.TL_API_BASE) return String(window.TL_API_BASE).replace(/\/$/, '');
+    if ((location.protocol === 'http:' || location.protocol === 'https:') && location.hostname) return location.origin;
+    return 'https://tony-life-server.onrender.com';
+  }
+  const life = { flushes: 0, skipped: 0 };
+  function flushSave(reason) {
+    try {
+      const acc = window.TL_ACCOUNTS;
+      if (!acc || !acc.getToken || !acc.getToken()) return;
+      if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+      const sig = stateSig();
+      if (sig === lastSig) { life.skipped++; return; }
+      lastSig = sig;
+      life.flushes++;
+      // Prefer the game's own save (updates its status badge); beacon as a belt-and-braces for page teardown.
+      try { if (typeof acc.saveCloudNow === 'function' && reason !== 'pagehide') acc.saveCloudNow(true); } catch (_) {}
+      if (navigator.sendBeacon) {
+        const snap = { name: P.name, x: P.x, y: P.y, hp: P.hp, maxhp: P.maxhp, mp: P.mp, maxmp: P.maxmp, gold: P.gold, level: P.level, xp: P.xp, xpNext: P.xpNext, atk: P.atk, def: P.def, inv: P.inv, equip: P.equip, spells: P.spells, skills: P.skills, vault: P.vault, bank: P.bank, clan: P.clan, kills: P.kills, savedAt: new Date().toISOString() };
+        const blob = new Blob([JSON.stringify({ token: acc.getToken(), charName: P.name, data: snap })], { type: 'application/json' });
+        navigator.sendBeacon(apiBase() + '/api/characters/save', blob);
+      }
+    } catch (_) {}
+  }
+  setTimeout(() => { lastSig = stateSig(); }, 6000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushSave('hidden');
+    else resumeAudio();
+  });
+  window.addEventListener('pagehide', () => flushSave('pagehide'));
+
+  // WebGL context loss recovery (iOS reclaims GPU memory while backgrounded)
+  const gl = { lost: 0, restored: 0 };
+  function wireGL() {
+    const c = document.getElementById('tl3dCanvas');
+    if (!c || c.dataset.tl46gl) return;
+    c.dataset.tl46gl = '1';
+    c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); gl.lost++; window.__tl46GLLost = true; }, false);
+    c.addEventListener('webglcontextrestored', () => {
+      gl.restored++; window.__tl46GLLost = false;
+      try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+      try { const r = window.__tl3dRenderer; if (r && r.resetState) r.resetState(); } catch (_) {}
+    }, false);
+  }
+  setInterval(wireGL, 1000);
+  wireGL();
+
+  // Track AudioContexts so suspended ones can be resumed
+  const ctxs = new Set();
+  try {
+    for (const name of ['AudioContext', 'webkitAudioContext']) {
+      const Orig = window[name];
+      if (typeof Orig !== 'function' || Orig.__tl46) continue;
+      const Wrapped = function (...args) { const c = new Orig(...args); ctxs.add(c); return c; };
+      Wrapped.prototype = Orig.prototype;
+      Wrapped.__tl46 = true;
+      try { Object.setPrototypeOf(Wrapped, Orig); } catch (_) {}
+      window[name] = Wrapped;
+    }
+  } catch (_) {}
+  let audioPending = false;
+  function resumeAudio() {
+    let any = false;
+    ctxs.forEach((c) => { try { if (c.state === 'suspended' || c.state === 'interrupted') { any = true; c.resume().catch(() => {}); } } catch (_) {} });
+    audioPending = false;
+    return any;
+  }
+  function armAudio() { if (document.visibilityState === 'visible') resumeAudio(); }
+  document.addEventListener('touchstart', armAudio, { passive: true, capture: true });
+  document.addEventListener('pointerdown', armAudio, { passive: true, capture: true });
+
+  // ---------------- 7. Fullscreen fallback for iPhone Safari ----------------
+  const fsSupported = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen) && document.fullscreenEnabled !== false;
+  const restore = document.createElement('button');
+  restore.type = 'button';
+  restore.id = 'tl46RestorePill';
+  restore.textContent = '⤢ Exit Full-Screen';
+  restore.title = 'Show the full HUD again';
+  document.body.appendChild(restore);
+  function setImmersive(on) {
+    document.body.classList.toggle('tl46-immersive', !!on);
+    try { window.scrollTo(0, 1); } catch (_) {}
+  }
+  restore.addEventListener('click', (e) => { e.stopPropagation(); setImmersive(false); });
+  if (!fsSupported) {
+    document.addEventListener('click', (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('#abTopFull, #tlBtnFull, [data-wm="fullscreen"], #tl39CamMenu [data-act="full"], [data-act="full"]') : null;
+      if (!t) return;
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      setImmersive(!document.body.classList.contains('tl46-immersive'));
+    }, true);
+    const label = () => {
+      document.querySelectorAll('#abTopFull, #tlBtnFull, [data-wm="fullscreen"], [data-act="full"]').forEach((b) => {
+        if (!b.dataset.tl46fs) { b.dataset.tl46fs = '1'; b.title = 'Full-Screen (immersive view — hides extra HUD; tap again or use Exit Full-Screen to restore)'; }
+      });
+    };
+    setInterval(label, 1500);
+  }
+
+  // ---------------- 7. Keyboard alignment via visualViewport ----------------
+  function keyboardAdjust() {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const root = document.documentElement;
+    root.style.setProperty('--tl46-vv-top', (vv.offsetTop || 0) + 'px');
+    root.style.setProperty('--tl46-vv-left', (vv.offsetLeft || 0) + 'px');
+    const kb = Math.max(0, window.innerHeight - (vv.height + (vv.offsetTop || 0)));
+    document.body.classList.toggle('tl46-keyboard', kb > 80);
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) {
+      const r = a.getBoundingClientRect();
+      const top = vv.offsetTop || 0, bot = top + vv.height;
+      if (r.bottom > bot - 6 || r.top < top + 6) {
+        const chat = a.closest('.chatwin');
+        if (chat && getComputedStyle(chat).position === 'fixed') {
+          const shift = r.bottom - (bot - 10);
+          if (shift > 0) chat.style.setProperty('top', Math.round(chat.getBoundingClientRect().top - shift) + 'px', 'important');
+        } else {
+          try { a.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (_) {}
+        }
+      }
+    }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => setTimeout(keyboardAdjust, 30));
+    window.visualViewport.addEventListener('scroll', () => setTimeout(keyboardAdjust, 30));
+  }
+  document.addEventListener('focusin', () => setTimeout(keyboardAdjust, 250));
+
+  window.TL_IPHONE46 = {
+    isPhone, life: () => Object.assign({}, life), gl: () => Object.assign({}, gl),
+    audioCtxCount: () => ctxs.size, fsSupported: () => fsSupported,
+    immersive: () => document.body.classList.contains('tl46-immersive'),
+    err: () => window.__tl46Err || null
   };
 })();
 
