@@ -6870,6 +6870,8 @@ setInterval(() => {
 
 
 
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -9691,6 +9693,8 @@ setInterval(() => {
   let lastAutoPvpAt = 0;
   setInterval(() => {
     if (!autoState.on || typeof S === 'undefined' || !S || !S.running || !P || P.jailed > 0) return;
+    // mod53: Auto-Attack needs an equipped weapon (the gate turns it off + warns in the Combat log)
+    if (window.TL_WEAPON_GATE && !window.TL_WEAPON_GATE.allowAuto()) return;
     if (!autoState.monsters && !autoState.players) return;
 
     // 1. Auto-Attack Players (PvP)
@@ -28531,8 +28535,10 @@ setInterval(() => {
           const t = currentTarget();
           if (t && D(x, y, t.ref.x, t.ref.y) < 1.8) {
             const d = D(p.x, p.y, t.ref.x, t.ref.y);
-            if (cfg.distance) {
-              if (d <= cfg.range + 0.6) { stats.blockedWalks++; return; } // hold / kite handled by controller
+            const wgDist = window.TL_WEAPON_GATE ? window.TL_WEAPON_GATE.usesDistance() : cfg.distance;
+            if (wgDist) {
+              const wgR = window.TL_WEAPON_GATE ? window.TL_WEAPON_GATE.distanceRange(cfg.range, cfg.distance) : cfg.range;
+              if (d <= wgR + 0.6) { stats.blockedWalks++; return; } // hold / kite handled by controller
             } else if (!cfg.follow) {
               stats.blockedWalks++; return;
             }
@@ -28579,6 +28585,8 @@ setInterval(() => {
     return atk;
   }
   function rangedAttack(t) {
+    // mod53: distance shots only with a distance weapon equipped
+    if (window.TL_WEAPON_GATE && !window.TL_WEAPON_GATE.hasRanged()) { window.TL_WEAPON_GATE.warn('ranged'); return; }
     const now = Date.now();
     if (now - lastRangedAt < 950) return;
     lastRangedAt = now;
@@ -28602,14 +28610,17 @@ setInterval(() => {
     try {
       wrapWalkTo(); hookManualTap();
       if (!running() || !autoActive()) return;
+      // mod53: weapon-aware Auto-Attack — no weapon: do nothing; stance follows the equipped weapon
+      if (window.TL_WEAPON_GATE && !window.TL_WEAPON_GATE.allowAuto()) return;
       const t = currentTarget();
       if (!t) return;
       const manual = Date.now() < manualUntil;
       const d = D(P.x, P.y, t.ref.x, t.ref.y);
       const reach = (t.kind === 'player') ? (P.reach || 1.8) + 0.5 : (P.reach || 1.7);
 
-      if (cfg.distance) {
-        const R = cfg.range;
+      const wgDist = window.TL_WEAPON_GATE ? window.TL_WEAPON_GATE.usesDistance() : cfg.distance;
+      if (wgDist) {
+        const R = window.TL_WEAPON_GATE ? window.TL_WEAPON_GATE.distanceRange(cfg.range, cfg.distance) : cfg.range;
         if (t.kind === 'mob' && P.target !== t.ref) P.target = t.ref;
         if (t.kind === 'player' && P.foe !== t.name) P.foe = t.name;
         if (!manual) {
@@ -38995,7 +39006,7 @@ setInterval(() => {
       ['👁️ Look', 'Highlights up to the 14 closest interactive objects within 12 tiles with a cyan ring and a name tag showing what it is and what you can do (for example "Birch Tree · Chop"). Fades after 7 seconds or when tapped again. Runs on your device only.', 'look highlight tags nearby interactive'],
       ['🎽 Loadouts', 'Save and switch gear loadouts.', 'loadouts gear'],
       ['🗡️ Attack', 'Attacks with your equipped weapon. Hotkey Space on PC.', 'attack fight space'],
-      ['⚔️ Auto-Attack', 'Turns on automatic attacking. Auto-Attack Pro adds Follow Creatures, Distance Auto-Attack with a 2–10 tile range slider, and a 🔔 alarm for low HP, PvP or bosses.', 'auto attack follow alarm'],
+      ['⚔️ Auto-Attack', 'Auto-Attack works with any equipped weapon: a melee weapon closes in and swings, while a distance weapon (bow, crossbow, wand, staff) fires at range. 🏹 Auto Distance Attack needs a distance weapon and holds the distance you set. The small distance pill beside it cycles 3t → 5t → 7t → Max (also a slider in Settings), saved on your device and never farther than the weapon can reach. With no weapon equipped, Auto-Attack stays off and a warning appears in the Combat log and ⚔️ Game Log; Auto Distance Attack also warns if you only hold a melee weapon. Options also include Follow Creatures and a 🔔 alarm for low HP, PvP or bosses.', 'auto attack follow alarm'],
       ['✨ Skills (menu)', 'Opens the Skills / Arts window.', 'skills arts'],
       ['🐾 Summons', 'Opens your captured creatures and summons.', 'summons taming'],
       ['🧭 Quests', 'Shows your quests and the Starter Guide.', 'quests'],
@@ -41013,6 +41024,384 @@ setInterval(() => {
         try { S.net.send({ k: 'sim_resync' }); } catch (_) {}
       }
     }
+  };
+})();
+
+</script>
+<script>
+/* mod53-weapon-gate.js — tony juice 420 — Weapon-aware Auto-Attack + Auto Distance Attack with a compact distance setter.
+   Inspired by OSRS / Albion Online / WoW / Diablo auto-attack & attack-range styles.
+   • Auto-Attack: works with ANY equipped weapon. Melee weapon → closes in and swings. Distance weapon (bow, crossbow,
+     wand, staff, rod, sling, throwing...) → fires at range with that weapon's projectiles. No weapon → will not turn on /
+     turns off, warning posted to the Combat log + ⚔️ Game Log (rate-limited, once when unequipped mid-fight).
+   • Auto Distance Attack: needs a DISTANCE weapon. Unarmed or melee-only → refuses / turns off + Combat chat warning.
+     Turning it on also starts Auto-Attack. Holds the chosen distance (approach if farther, kite if closer), clamped to
+     the weapon's max range.
+   • Distance setter: compact "Nt" pill beside the Auto Distance control cycles 3t → 5t → 7t → Max; the existing range
+     slider (options + Settings) stays in sync. Saved in localStorage (tl_auto_pro_v1 + tl_auto_dist_v1).
+   Single Player and Online Realm share the same client attack paths (online hits go through mod52 → server mob_attack). */
+(() => {
+  'use strict';
+  if (window.TL_WEAPON_GATE) return;
+
+  const NO_WEAPON_WARN = '⚠️ You need to equip a weapon to use Auto-Attack.';
+  const NO_RANGED_WARN = '⚠️ You need to equip a distance weapon (bow, crossbow, staff, etc.) to use Auto Distance Attack.';
+  const WARN_GAP_MS = 4000;
+  const lastWarn = { weapon: 0, ranged: 0 };
+  const stats = { blocked: 0, rangedBlocked: 0, disabledMid: 0, distanceDisabledMid: 0, warnings: 0, distanceChanges: 0 };
+  const log = [];
+  const PRESETS = [3, 5, 7, 'max'];
+  const DIST_KEY = 'tl_auto_dist_v1';
+
+  const RANGED_NAME = /bow|crossbow|arbalest|wand|staff|stave|scepter|sceptre|\borb\b|\brod\b|sling|throw|javelin|shuriken|chakram|dart/i;
+
+  function items() { try { return (typeof ITEMS !== 'undefined' && ITEMS) ? ITEMS : {}; } catch (_) { return {}; } }
+  function player() { try { return (typeof P !== 'undefined' && P) ? P : null; } catch (_) { return null; } }
+
+  function describe(id, it, slot) {
+    const label = String(id) + ' ' + String(it.n || '');
+    const range = isFinite(it.range) ? Number(it.range) : null;
+    let kind = 'melee';
+    if (it.ranged === true || it.kind === 'ranged') kind = 'ranged';
+    else if (RANGED_NAME.test(label)) kind = 'ranged';
+    else if (range != null && range > 3.4) kind = 'ranged';
+    if (/scythe/i.test(label) && !(range != null && range > 3.4)) kind = 'melee'; // reaping scythes are melee
+    return { id, name: it.n || id, kind, atk: it.atk || 0, range: range != null ? range : (kind === 'ranged' ? 4.5 : 1.7), slot };
+  }
+  // Equipped weapon: main weapon slot first, then any other slot holding a weapon (secondary / ranged slots).
+  function equippedWeapon() {
+    const p = player(); if (!p || !p.equip) return null;
+    const IT = items();
+    const slots = Object.keys(p.equip).sort((a, b) => (a === 'weapon' ? -1 : 0) - (b === 'weapon' ? -1 : 0));
+    let fallback = null;
+    for (const slot of slots) {
+      const id = p.equip[slot];
+      if (!id) continue;
+      const it = IT[id];
+      if (!it) continue;
+      const isWeapon = it.t === 'weapon' || it.slot === 'weapon' || slot === 'weapon' || slot === 'ranged' || slot === 'weapon2';
+      if (!isWeapon) continue;
+      const info = describe(id, it, slot);
+      if (slot === 'weapon') return info;
+      if (!fallback) fallback = info;
+    }
+    return fallback;
+  }
+  function hasWeapon() { return !!equippedWeapon(); }
+  function hasRanged() { const w = equippedWeapon(); return !!(w && w.kind === 'ranged'); }
+  function mode() { const w = equippedWeapon(); return !w ? 'none' : (w.kind === 'ranged' ? 'ranged' : 'melee'); }
+  function weaponMax() { const w = equippedWeapon(); return (w && w.kind === 'ranged' && isFinite(w.range)) ? w.range : 10; }
+
+  function autoState() { return (window.TL_AUTO && window.TL_AUTO.state) ? window.TL_AUTO.state : null; }
+  function autoOn() { const s = autoState(); return !!(s && s.on && (s.monsters || s.players)); }
+  function proCfg() { return (window.TL_AUTO_PRO && window.TL_AUTO_PRO.cfg) ? window.TL_AUTO_PRO.cfg : null; }
+  function distanceOn() { const c = proCfg(); return !!(c && c.distance); }
+
+  // Distance preset: 3 | 5 | 7 | 'max'
+  let preset = 5;
+  try { const v = JSON.parse(localStorage.getItem(DIST_KEY) || 'null'); if (v === 'max' || [3, 5, 7].indexOf(v) >= 0) preset = v; } catch (_) {}
+  function saveDist() { try { localStorage.setItem(DIST_KEY, JSON.stringify(preset)); } catch (_) {} }
+  function savePro() { try { const c = proCfg(); if (c) localStorage.setItem('tl_auto_pro_v1', JSON.stringify(c)); } catch (_) {} }
+  function presetTiles() { return preset === 'max' ? weaponMax() : preset; }
+  function presetLabel() { return preset === 'max' ? 'Max' : preset + 't'; }
+
+  function setPreset(v, fromSlider) {
+    preset = (v === 'max') ? 'max' : Math.max(2, Math.min(10, Math.round(Number(v) || 5)));
+    if (!fromSlider && preset !== 'max' && PRESETS.indexOf(preset) < 0) { /* slider values allowed */ }
+    saveDist();
+    const c = proCfg();
+    if (c) { c.range = preset === 'max' ? 10 : preset; savePro(); }
+    stats.distanceChanges++;
+    refreshUI();
+  }
+  function cyclePreset() {
+    const i = PRESETS.indexOf(preset);
+    const next = PRESETS[(i + 1) % PRESETS.length];
+    setPreset(next);
+  }
+  // Slider moved by the player → remember that exact value
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t && (t.id === 'apRange' || (t.classList && t.classList.contains('tl-ap-set-range')))) {
+      preset = Math.max(2, Math.min(10, Math.round(+t.value || 5)));
+      saveDist();
+      stats.distanceChanges++;
+    }
+  }, true);
+
+  function postCombat(text) {
+    try {
+      if (typeof window.feed === 'function') window.feed('combat', text);
+      else if (typeof feed === 'function') feed('combat', text);
+    } catch (_) {}
+    try {
+      if (window.TL_UI38 && typeof window.TL_UI38.route === 'function') window.TL_UI38.route(text, 'warn', 'game', 'Combat');
+      else if (window.TL_CHAT_EVENTS && typeof window.TL_CHAT_EVENTS.log === 'function') window.TL_CHAT_EVENTS.log('server', text, 'Combat');
+    } catch (_) {}
+  }
+  function warn(kind, force) {
+    kind = kind === 'ranged' ? 'ranged' : 'weapon';
+    const now = Date.now();
+    if (!force && now - lastWarn[kind] < WARN_GAP_MS) return false;
+    lastWarn[kind] = now;
+    stats.warnings++;
+    const text = kind === 'ranged' ? NO_RANGED_WARN : NO_WEAPON_WARN;
+    log.push({ kind, text, t: now }); if (log.length > 40) log.shift();
+    postCombat(text);
+    return true;
+  }
+
+  function syncAutoDom() {
+    try {
+      const s = autoState(); if (!s) return;
+      const active = !!(s.on && (s.monsters || s.players));
+      const ab = document.getElementById('abAuto');
+      if (ab) {
+        ab.classList.toggle('aa-on', active);
+        const sp = ab.querySelector('.tl-dl') || ab.querySelector('span:not(#abAutoGear):not(.tl-wg-mode)');
+        if (sp && !sp.classList.contains('tl-wg-mode')) sp.textContent = active ? 'Auto ON' : 'Auto';
+      }
+      const cm = document.getElementById('aaMonsters'); if (cm) cm.checked = !!s.monsters;
+      const cp = document.getElementById('aaPlayers'); if (cp) cp.checked = !!s.players;
+      const bt = document.getElementById('aaToggle');
+      if (bt) { bt.textContent = active ? 'Turn Auto-Attack OFF' : 'Enable Auto-Attack'; bt.className = active ? 'sm' : 'sm primary'; }
+    } catch (_) {}
+  }
+  function syncDistDom() {
+    try {
+      const on = distanceOn();
+      const d = document.getElementById('apDistance');
+      if (d) { d.classList.toggle('on', on); d.setAttribute('aria-pressed', String(on)); }
+      document.querySelectorAll('.tl-ap-set-dist').forEach(c => { c.checked = on; });
+    } catch (_) {}
+  }
+  function clearAutoTargets() {
+    const p = player(); if (!p) return;
+    try { p.target = null; } catch (_) {}
+    try { if (p.foe) p.foe = null; } catch (_) {}
+    try { p.tx = null; p.ty = null; p.path = null; } catch (_) {}
+  }
+  function disableAuto() {
+    const s = autoState(); if (!s) return;
+    s.on = false;
+    clearAutoTargets();
+    syncAutoDom();
+  }
+  function disableDistance() {
+    const c = proCfg(); if (!c) return;
+    c.distance = false;
+    savePro();
+    syncDistDom();
+  }
+  function enableAuto() {
+    const s = autoState(); if (!s) return;
+    if (!s.monsters && !s.players) s.monsters = true;
+    s.on = true;
+    syncAutoDom();
+  }
+
+  // Loops call this before acting.
+  function allowAuto() { return autoOn() && hasWeapon(); }
+  // Distance stance is used when Auto Distance is on, or when Auto-Attack runs with a distance weapon.
+  function usesDistance() { return hasRanged() && (distanceOn() || autoOn()); }
+
+  // Effective keep/attack distance in tiles.
+  // Auto Distance active → chosen preset, clamped to weapon max. Plain Auto-Attack with a distance weapon → weapon max range.
+  function distanceRange(slider, distFlag) {
+    const max = weaponMax();
+    const useChosen = (distFlag === undefined) ? distanceOn() : !!distFlag;
+    if (useChosen) {
+      const want = preset === 'max' ? max : preset;
+      return Math.max(2, Math.min(want, max));
+    }
+    return Math.max(2, max);
+  }
+  function effectiveDistance() { return distanceRange(null, distanceOn()); }
+
+  // ---------------- Gating (capture phase, before existing toggles) ----------------
+  document.addEventListener('click', (e) => {
+    try {
+      const t = e.target; if (!t || !t.closest) return;
+      if (t.closest('#abAutoGear')) return;
+      if (t.closest('#tlDistPill')) { e.preventDefault(); e.stopImmediatePropagation(); cyclePreset(); return; }
+      const dist = t.closest('#apDistance');
+      if (dist) {
+        if (!distanceOn()) {
+          if (!hasRanged()) {
+            e.preventDefault(); e.stopImmediatePropagation();
+            stats.rangedBlocked++; warn('ranged');
+            return;
+          }
+          // allow the toggle, then make sure Auto-Attack itself is running
+          setTimeout(() => { if (distanceOn() && !autoOn()) enableAuto(); }, 0);
+        }
+        return;
+      }
+      const tog = t.closest('#aaToggle');
+      if (tog && !autoOn() && !hasWeapon()) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        stats.blocked++; warn('weapon');
+      }
+    } catch (_) {}
+  }, true);
+
+  document.addEventListener('change', (e) => {
+    try {
+      const t = e.target; if (!t) return;
+      if ((t.id === 'aaMonsters' || t.id === 'aaPlayers') && t.checked && !hasWeapon()) {
+        t.checked = false;
+        e.stopImmediatePropagation();
+        stats.blocked++; warn('weapon');
+        return;
+      }
+      if (t.classList && t.classList.contains('tl-ap-set-dist')) {
+        if (t.checked && !hasRanged()) {
+          t.checked = false;
+          e.stopImmediatePropagation();
+          stats.rangedBlocked++; warn('ranged');
+        } else if (t.checked) {
+          setTimeout(() => { if (distanceOn() && !autoOn()) enableAuto(); }, 0);
+        }
+      }
+    } catch (_) {}
+  }, true);
+
+  function wrapSet() {
+    const a = window.TL_AUTO;
+    if (!a || typeof a.set !== 'function' || a.set.__tlWeaponGate) return;
+    const orig = a.set;
+    const wrapped = function (opts) {
+      opts = opts || {};
+      const s = a.state || {};
+      const willOn = (opts.on !== undefined ? opts.on : s.on) && ((opts.monsters !== undefined ? opts.monsters : s.monsters) || (opts.players !== undefined ? opts.players : s.players));
+      if (willOn && !hasWeapon()) { stats.blocked++; warn('weapon'); return false; }
+      return orig.apply(this, arguments);
+    };
+    wrapped.__tlWeaponGate = true;
+    a.set = wrapped;
+  }
+
+  // ---------------- UI ----------------
+  const css = document.createElement('style');
+  css.id = 'tlWeaponGateCss';
+  css.textContent = [
+    '#abAuto{position:relative}',
+    '#abAuto .tl-wg-mode{position:absolute;right:-4px;bottom:-4px;min-width:16px;height:16px;padding:0 2px;border-radius:8px;font-size:10px;line-height:16px;text-align:center;background:#1b1a22;border:1px solid #d7b45b;pointer-events:none;z-index:2}',
+    '#abAuto .tl-wg-mode.ranged{border-color:#6cc4ff}',
+    '#abAuto .tl-wg-mode.dist{background:#173a5e;border-color:#6cc4ff;color:#bfe4ff;font-weight:800;font-size:9px}',
+    '#abAuto .tl-wg-mode.none{border-color:#e58a78;opacity:.85}',
+    '#tlAutoProSection .tl-ap-pills{align-items:stretch}',
+    '#tlDistPill{flex:0 0 auto;min-width:44px;min-height:38px;padding:4px 8px;border-radius:9px;border:1.5px solid rgba(108,196,255,.6);background:rgba(28,64,110,.45);color:#bfe4ff;font:800 12px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}',
+    '#tlDistPill:active{transform:translateY(1px)}',
+    '.tl-ap-set-distpill{margin-left:6px;min-width:44px;min-height:30px;padding:3px 8px;border-radius:8px;border:1.5px solid rgba(108,196,255,.6);background:rgba(28,64,110,.45);color:#bfe4ff;font:800 12px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tlAutoWeaponMode{font-size:11.5px;margin-top:6px;padding:5px 8px;border-radius:8px;background:rgba(255,255,255,.05);border:1px solid rgba(201,162,74,.3);line-height:1.35}',
+    '#tlAutoWeaponMode.ranged{border-color:rgba(108,196,255,.55);color:#bfe4ff}',
+    '#tlAutoWeaponMode.melee{border-color:rgba(78,232,122,.5);color:#a6ffbe}',
+    '#tlAutoWeaponMode.none{border-color:rgba(229,138,120,.6);color:#ffb3a3}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  function modeText() {
+    const w = equippedWeapon();
+    const eff = Math.round(effectiveDistance() * 10) / 10;
+    if (!w) return '⚠️ No weapon equipped — equip a weapon to use Auto-Attack.';
+    if (w.kind === 'ranged') {
+      if (distanceOn() && autoOn()) return '🏹 Auto Distance Attack · ' + w.name + ' — holds about ' + eff + ' tiles (set ' + presetLabel() + ', weapon max ' + (Math.round(w.range * 10) / 10) + ').';
+      return '🏹 Ranged mode · ' + w.name + ' — Auto-Attack fires from up to ' + (Math.round(w.range * 10) / 10) + ' tiles. Auto Distance Attack holds your set distance (' + presetLabel() + ').';
+    }
+    return '🗡️ Melee mode · ' + w.name + ' — closes in and strikes with your equipped weapon. Auto Distance Attack needs a distance weapon.';
+  }
+
+  function ensureDistPill() {
+    const d = document.getElementById('apDistance');
+    if (d && !document.getElementById('tlDistPill')) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.id = 'tlDistPill';
+      b.title = 'Set Auto Distance Attack distance (tap to cycle 3t → 5t → 7t → Max)';
+      b.setAttribute('aria-label', 'Set attack distance');
+      b.textContent = presetLabel();
+      d.insertAdjacentElement('afterend', b);
+    }
+    document.querySelectorAll('.tl-ap-set-dist').forEach(c => {
+      const lab = c.closest('label');
+      if (lab && !lab.parentElement.querySelector('.tl-ap-set-distpill')) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'tl-ap-set-distpill';
+        b.title = 'Set Auto Distance Attack distance (tap to cycle 3t → 5t → 7t → Max)';
+        b.textContent = presetLabel();
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); cyclePreset(); });
+        lab.insertAdjacentElement('afterend', b);
+      }
+    });
+  }
+
+  function refreshUI() {
+    ensureDistPill();
+    const m = mode();
+    const lbl = presetLabel();
+    const pill = document.getElementById('tlDistPill'); if (pill && pill.textContent !== lbl) pill.textContent = lbl;
+    document.querySelectorAll('.tl-ap-set-distpill').forEach(b => { if (b.textContent !== lbl) b.textContent = lbl; });
+
+    const ab = document.getElementById('abAuto');
+    if (ab) {
+      let b = ab.querySelector('.tl-wg-mode');
+      if (!b) { b = document.createElement('span'); b.className = 'tl-wg-mode'; ab.appendChild(b); }
+      const distActive = distanceOn() && autoOn() && m === 'ranged';
+      const icon = distActive ? lbl : m === 'ranged' ? '🏹' : m === 'melee' ? '🗡️' : '⚠️';
+      if (b.textContent !== icon) b.textContent = icon;
+      b.classList.toggle('ranged', m === 'ranged' && !distActive);
+      b.classList.toggle('dist', distActive);
+      b.classList.toggle('none', m === 'none');
+      const w = equippedWeapon();
+      ab.title = 'Auto-Attack — ' + (w ? ((m === 'ranged' ? 'Ranged' : 'Melee') + ' mode: ' + w.name) : 'no weapon equipped') + (distActive ? ' · Auto Distance ' + lbl : '');
+    }
+    const hint = document.getElementById('apStanceHint');
+    if (hint) {
+      let line = document.getElementById('tlAutoWeaponMode');
+      if (!line) { line = document.createElement('div'); line.id = 'tlAutoWeaponMode'; hint.parentElement.insertBefore(line, hint); }
+      const txt = modeText();
+      if (line.textContent !== txt) line.textContent = txt;
+      line.className = m;
+    }
+  }
+
+  let wasRunning = false;
+  function tick() {
+    try {
+      wrapSet();
+      const p = player();
+      const running = !!(typeof S !== 'undefined' && S && S.running && p);
+      if (running) {
+        if (!wasRunning) {
+          wasRunning = true;
+          // restore saved preset into the pro range
+          const c = proCfg();
+          if (c) { const r = preset === 'max' ? 10 : preset; if (c.range !== r) { c.range = r; savePro(); } }
+          if (distanceOn() && !hasRanged() && !autoOn()) disableDistance();
+        }
+        if (distanceOn() && !hasRanged()) {
+          disableDistance();
+          stats.distanceDisabledMid++;
+          warn('ranged', true);
+        }
+        if (autoOn() && !hasWeapon()) {
+          disableAuto();
+          stats.disabledMid++;
+          warn('weapon', true);
+        }
+      } else wasRunning = false;
+      refreshUI();
+    } catch (e) { if (!window.__tlWeaponGateErr) window.__tlWeaponGateErr = String(e && e.stack || e); }
+  }
+  setInterval(tick, 150);
+
+  window.TL_WEAPON_GATE = {
+    equippedWeapon, hasWeapon, hasRanged, mode, allowAuto, usesDistance, distanceRange, effectiveDistance, warn,
+    preset: () => preset, setPreset, cyclePreset, presetLabel,
+    distanceOn,
+    warnings: () => log.slice(), stats,
+    messages: { weapon: NO_WEAPON_WARN, ranged: NO_RANGED_WARN },
+    err: () => window.__tlWeaponGateErr || null
   };
 })();
 

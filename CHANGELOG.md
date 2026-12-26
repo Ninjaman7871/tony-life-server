@@ -10,6 +10,16 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Saturday, December 26, 2026 — 5:00 AM EST
+### ⚔️ Weapon-Aware Auto-Attack, Auto Distance Attack & Distance Selector
+- **Equipped Weapon Requirement (`mod53-weapon-gate.js`):**
+  - **Auto-Attack** now checks for any equipped weapon and uses that weapon's stats and style—melee weapons close in and swing, while distance weapons (bows, crossbows, wands, staffs, slings, throwing weapons) automatically fire at range.
+  - **Auto Distance Attack** requires an equipped distance weapon and holds the player's chosen attack distance (approaching if farther, kiting if closer, clamped to the weapon's max range).
+  - **Combat Chat Warnings:** Trying to use Auto-Attack unarmed—or Auto Distance Attack without a distance weapon—keeps auto-attack off (or cleanly disables it if unequipped mid-fight) and posts a clear, rate-limited warning in the Combat log and ⚔️ Game Log.
+- **Compact Distance Preset Control:** Added a compact distance pill beside Auto Distance Attack that cycles `3t → 5t → 7t → Max` (synced with the range slider in Settings and saved in `localStorage`).
+- **Help Glossary Updated (`mod49-help-glossary.js`):** Updated the Auto-Attack and Auto Distance Attack entries to match the new weapon checks and distance selector.
+- **Verified:** 81/81 automated Playwright checks passed across desktop, iPhone viewport, and Online Realm (unarmed, melee, bow/stave distance, distance preset cycling, and mid-fight unequip) with 0 JS/console errors.
+
 ## Saturday, December 26, 2026 — 3:45 AM EST
 ### 🌐 Full Server-Authoritative Multiplayer Simulation & 3D Visibility Overhaul
 - **Server-Authoritative World Simulation (`server.js`):**

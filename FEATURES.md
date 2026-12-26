@@ -9,6 +9,8 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 ---
 
 ## 1. World, Exploration & Settlements
+
+- **Weapon-Aware Auto-Attack & Auto Distance Attack:** Auto-Attack uses any equipped weapon (melee up close or distance weapon at range); Auto Distance Attack requires a distance weapon and holds a configurable tile distance (`3t`, `5t`, `7t`, or `Max` pill, synced with Settings slider). Unarmed or mismatched attempts warn cleanly in the Combat log.
 - **360×360 tile world** in a gritty Tibia-style HD-2.5D view, with an optional 3D view.
 - Many biomes, including Green Plains, Whispering Forest, Ironpeak Mountains, Frostpeak Tundra, Sunscorched Desert, Emerald Jungle, Farmland, Murky Bog, Ember Badlands, Crystal Ruins, Cursed Shadowlands, Coastal Harbor, Golden Savanna, Astral Highlands, and Ancient Catacombs.
 - **3 towns spread across the map:** Eden, Hades, and Patmos (at least 213 tiles apart).
