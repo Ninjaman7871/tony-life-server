@@ -10,6 +10,15 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Sunday, December 27, 2026 — 3:45 PM EST
+### ⚡ Actions Bar: Tab Visibility Fix, Split (2 Bars) Mode, and Renames
+- **Fixed the tab offset bug:** selecting **⚡ Skills** showed the Items buttons, and selecting **🎒 Items** showed the Actions buttons. The Easy Gathering module adds its 3-page sliding CSS (track 300% wide, Items at −33.33%, Actions at −66.67%) only after the bar exists, which is later than the 5-page CSS from the customizable bars module. With equal CSS priority, the older 3-page track width and slide distances won, while the 5-page 20% page width stayed, so each page was only about 60% of the bar and the slide positions no longer lined up.
+- **Root fix:** every page is now sized to exactly one bar width, and the bar slides by whole bar widths in pixels, so the position no longer depends on the track width or on which stylesheet loads last. In **Single** mode, each tab — ⚡ Skills, 🎒 Items, ✨ Actions, 🤖 Auto, 🤝 Friends/Group — shows only its own buttons. Swiping still slides between tabs.
+- **◫ Split (2 Bars):** a **◫ Split** / **▬ Single** button on the bar's top row, plus a matching **Split (2 Bars)** toggle in **Settings → 🧩 HUD Layout** and the **🧩 HUD Layout** drawer. Split shows two independent sliding bars at once: side by side on desktop, stacked on iPhone so both stay full width and touch-friendly. Each split bar has its own numbered tab row (1 and 2) and can be swiped separately, and can show any of the five tabs (starts as Skills + Items, then remembers your pair). Buttons, ×N item counters, highlights, and each bar's **⚙️ Edit** Customize button work in both split bars. Switching back to Single keeps all custom slot layouts.
+- **Saved per character** on the device and in cloud character saves.
+- **Renamed:** the sliding Skills / Items / Actions bar is now the **Actions Bar** (its five tabs keep their names), and the bottom action toolbar is now the **Toolbar**, in the 🧩 HUD Layout drawer, Settings → HUD Layout, and the Help glossary. Help also gained entries for the Actions Bar, Split (2 Bars), and the Toolbar.
+- **Verified:** automated Chrome checks on desktop (1280×800) and iPhone (390×844) measured each tab's buttons against the visible bar area, plus the existing customizable bars regression checks, with 0 page/console errors.
+
 ## Sunday, December 27, 2026 — 1:40 PM EST
 ### 🎒 Items Bar: Any Usable or Equippable Backpack Item Can Go in a Quick Slot
 - **Fixed:** the Items bar **⚙️ Customize** picker only listed consumables (items with a use effect) and the utility kit, so **Taming Snare**, **Soul Crystal**, **Druid's Binding Orb**, traps, tools, dyes, runes, and gear could not be put on a quick slot.

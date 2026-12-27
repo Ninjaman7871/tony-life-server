@@ -6885,6 +6885,13 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -28974,7 +28981,7 @@ setInterval(() => {
     { id: 'map', label: 'Pop-out Map', el: () => document.getElementById('tlHudMiniWrap'), external: true },
     { id: 'guide', label: 'Starter Guide', el: () => document.getElementById('tlStarterGuide'), min: true },
     { id: 'pvp', label: 'PvP / PZ Status', el: () => document.getElementById('joinbar'), min: true },
-    { id: 'skills', label: 'Skills & Items Bar', el: () => document.getElementById('tlSkillItemBar'), min: true }
+    { id: 'skills', label: 'Actions Bar', el: () => document.getElementById('tlSkillItemBar'), min: true }
   ];
   const byId = (id) => WIDGETS.find(w => w.id === id);
 
@@ -30455,10 +30462,10 @@ setInterval(() => {
     { id: 'map', label: '🗺️ Pop-out Minimap' },
     { id: 'guide', label: '🧭 Starter Guide' },
     { id: 'pvp', label: '⚔️ PvP / PZ Status' },
-    { id: 'skills', label: '⚡ Skills / Items / Actions Bar' }
+    { id: 'skills', label: '⚡ Actions Bar' }
   ];
   const EXTRA = [
-    { id: 'actionbar', label: '🧰 Bottom Action Toolbar', el: () => document.getElementById('actionbar'), pill: false },
+    { id: 'actionbar', label: '🧰 Toolbar', el: () => document.getElementById('actionbar'), pill: false },
     { id: 'chat', label: '💬 Chat Window', el: () => document.querySelector('.chatwin[data-key="main"]') || document.querySelector('#chatDock .chatwin'), chat: true },
     { id: 'loc', label: '🌦️ Location / Day-Night / Time', el: () => document.getElementById('loc') },
     { id: 'gatherNear', label: '🪓 Gather Proximity Pill', el: () => document.getElementById('tlGatherNear'), pill: true },
@@ -39791,21 +39798,24 @@ setInterval(() => {
 
   function buildButtons() {
     const B = [
-      ['❓ Help (toolbar)', 'Opens this Help window: a searchable glossary of every button, creature, item, recipe, quest, town and activity in Tony\'s Life. Type in the search bar or tap a category, and close with ×, Esc, or by tapping outside.', 'help glossary search'],
-      ['🎒 Bag (toolbar)', 'Opens your inventory. The small ▾ caret opens Bag & Inventory options: Inventory / Bag, Equipment / Character, Gear Loadouts, Crafting, Skills / Arts and Summons.', 'bag inventory toolbar'],
-      ['⚔️ Adventures (toolbar)', 'Opens adventure options: Quests, Daily Goals, Slayer Contracts, Bestiary, Endless Rifts, Bounty Board, World Bosses / Raids, Attack, Auto-Attack, Mounts & Pets, Fishing & Hunting, School, Class Masters, Combat & Ledger and Encyclopedia.', 'adventures toolbar quests'],
-      ['🛡️ Social (toolbar)', 'Opens social options: Clans, Friends & Group, Trade, Duel Arena, Chat and Court & Skulls.', 'social toolbar clan friends'],
-      ['🏪 Economy (toolbar)', 'Opens economy options: Shops / Store, Global Auction, Houses & Real Estate, Bank / Depot, Employees, Honing & Gems, Realm Ledger and Council & Evictions.', 'economy toolbar shop bank'],
-      ['🗺️ Map (toolbar)', 'Opens the full world map.', 'map toolbar world map'],
-      ['🎥 Camera (toolbar)', 'Opens camera controls: Rotate Left, Tilt / Angle, Rotate Right, Zoom Out, Reset Camera, Zoom In, and display modes Window, Minimize and Full-Screen.', 'camera toolbar zoom rotate'],
-      ['⚙️ Settings (toolbar)', 'Opens Settings with 5 tabs: 🎮 Gameplay, ✨ Visual Effects, 🧩 HUD Layout, 🎵 Audio & Music and 👤 Account. The ▾ caret opens Saves, Save Now and Game Menu.', 'settings toolbar options'],
-      ['⋮⋮ Drag handle (toolbar)', 'Drag to move the bottom toolbar. The – button minimizes it and × hides it (reopen from Settings → HUD Layout & Widgets).', 'move minimize hide toolbar'],
-      ['⚡ Skills (skill bar tab)', 'Shows the Skills page of the bar above the toolbar: 💚 Heal, ✋ Interact, and active skills Dash, Whirlwind, Arcane Nova, Aegis Heal and Frenzy. Tap ⚙️ Customize on the bar to put any learned School skill or known spell into a slot, swap slots, or reorder them with ◀ ▶. Unlearned skills are shown as locked and cannot be assigned. Keys 1–5 use the slots.', 'skills bar tab customize learned known spells'],
-      ['🎒 Items (skill bar tab)', 'Shows the Items page: quick-use items such as potions, Lockpick, Torch, Town Recall Scroll and Bandages. Tap ⚙️ Customize on the bar to assign any usable item from your backpack to a slot. Each button shows a ×N counter of how many you carry (how many times you can use it); at ×0 the slot dims and stays assigned, and it refills when you get the item again.', 'items bar quick use tab customize backpack counter'],
-      ['✨ Actions (skill bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look and ✋ Interact. Tap ⚙️ Customize on the bar to add other actions (Quick Heal, Backpack, Character, Craft, World Map, Waystones, Market Board, Summons, Social, Clans, Slayer, Daily Goals, Help, Menu, Switch Character and more), remove actions, or reorder them.', 'actions gather bar tab customize'],
+      ['❓ Help (Toolbar)', 'Opens this Help window: a searchable glossary of every button, creature, item, recipe, quest, town and activity in Tony\'s Life. Type in the search bar or tap a category, and close with ×, Esc, or by tapping outside.', 'help glossary search'],
+      ['🎒 Bag (Toolbar)', 'Opens your inventory. The small ▾ caret opens Bag & Inventory options: Inventory / Bag, Equipment / Character, Gear Loadouts, Crafting, Skills / Arts and Summons.', 'bag inventory toolbar'],
+      ['⚔️ Adventures (Toolbar)', 'Opens adventure options: Quests, Daily Goals, Slayer Contracts, Bestiary, Endless Rifts, Bounty Board, World Bosses / Raids, Attack, Auto-Attack, Mounts & Pets, Fishing & Hunting, School, Class Masters, Combat & Ledger and Encyclopedia.', 'adventures toolbar quests'],
+      ['🛡️ Social (Toolbar)', 'Opens social options: Clans, Friends & Group, Trade, Duel Arena, Chat and Court & Skulls.', 'social toolbar clan friends'],
+      ['🏪 Economy (Toolbar)', 'Opens economy options: Shops / Store, Global Auction, Houses & Real Estate, Bank / Depot, Employees, Honing & Gems, Realm Ledger and Council & Evictions.', 'economy toolbar shop bank'],
+      ['🗺️ Map (Toolbar)', 'Opens the full world map.', 'map toolbar world map'],
+      ['🎥 Camera (Toolbar)', 'Opens camera controls: Rotate Left, Tilt / Angle, Rotate Right, Zoom Out, Reset Camera, Zoom In, and display modes Window, Minimize and Full-Screen.', 'camera toolbar zoom rotate'],
+      ['⚙️ Settings (Toolbar)', 'Opens Settings with 5 tabs: 🎮 Gameplay, ✨ Visual Effects, 🧩 HUD Layout, 🎵 Audio & Music and 👤 Account. The ▾ caret opens Saves, Save Now and Game Menu.', 'settings toolbar options'],
+      ['⋮⋮ Drag handle (Toolbar)', 'Drag to move the Toolbar. The – button minimizes it and × hides it (reopen from Settings → HUD Layout & Widgets).', 'move minimize hide toolbar'],
+      ['⚡ Actions Bar', 'The sliding bar above the Toolbar with five tabs: ⚡ Skills, 🎒 Items, ✨ Actions, 🤖 Auto and 🤝 Friends/Group. Tap a tab (or swipe the bar left or right) and that tab shows only its own buttons. Tap ◫ Split on the tab row, or turn on Split (2 Bars) in Settings → HUD Layout or the 🧩 HUD drawer, to see two sliding bars at once. Each split bar has its own tab row, so you can pair any two tabs (for example Skills + Items, or Auto + Friends/Group). ▬ Single switches back to one bar. Your choice and pair are saved per character, including in cloud saves.', 'actions bar split two bars single sliding tabs skills items auto friends group'],
+      ['◫ Split (2 Bars)', 'Shows two independent sliding bars of the Actions Bar at the same time: side by side on desktop, and stacked on iPhone so both stay readable. Each bar has its own numbered tab row (1 and 2) and can be swiped separately. Tap ▬ Single to go back to one bar. Split mode is saved per character.', 'split bars two panes actions bar'],
+      ['🧰 Toolbar', 'The bottom Toolbar (Bag · Adventures · Social · Economy · Map · Camera · Settings · Help). Drag it by ⋮⋮, minimize it with –, or hide it with × and reopen it from Settings → HUD Layout or the 🧩 HUD drawer.', 'toolbar bottom hub bag adventures social economy map settings help'],
+      ['⚡ Skills (Actions bar tab)', 'Shows the Skills page of the Actions bar above the Toolbar: 💚 Heal, ✋ Interact, and active skills Dash, Whirlwind, Arcane Nova, Aegis Heal and Frenzy. Tap ⚙️ Customize on the bar to put any learned School skill or known spell into a slot, swap slots, or reorder them with ◀ ▶. Unlearned skills are shown as locked and cannot be assigned. Keys 1–5 use the slots.', 'skills bar tab customize learned known spells'],
+      ['🎒 Items (Actions bar tab)', 'Shows the Items page: quick-use items such as potions, Lockpick, Torch, Town Recall Scroll and Bandages. Tap ⚙️ Customize on the bar to assign any usable item from your backpack to a slot. Each button shows a ×N counter of how many you carry (how many times you can use it); at ×0 the slot dims and stays assigned, and it refills when you get the item again.', 'items bar quick use tab customize backpack counter'],
+      ['✨ Actions (Actions bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look and ✋ Interact. Tap ⚙️ Customize on the bar to add other actions (Quick Heal, Backpack, Character, Craft, World Map, Waystones, Market Board, Summons, Social, Clans, Slayer, Daily Goals, Help, Menu, Switch Character and more), remove actions, or reorder them.', 'actions gather bar tab customize'],
       ['⚙️ Customize (on each bar)', 'Every bar — Skills, Items, Actions, Auto and Friends/Group — has its own ⚙️ Customize button. Pick a slot, tap an option to assign it, use ◀ ▶ to move it, ✕ to remove it, and ↺ Reset to Default to restore the original layout. Layouts are saved per character on your device.', 'customize skill bar slots reorder reset'],
-      ['🤖 Auto (skill bar tab)', 'Shows the Auto bar: ⚔️ Auto Attack, 🏹 Auto Distance (with the 3t / 5t / 7t / Max distance pill), 💰 Auto Loot, ⚒️ Auto Craft, 🔁 Auto Gather and 🏃 Follow Creatures. ⚙️ Customize can also add 👹 Creatures and ☠️ PvP Players targets and ⚙️ Auto Setup. Buttons highlight while their auto option is on.', 'auto bar auto attack loot craft gather customize'],
-      ['🤝 Friends/Group (skill bar tab)', 'Shows the Friends/Group bar: 🤝 Friends, 🟢 Group, 👣 Follow, ➕ Add Friend, 📨 Invite, 💬 Whisper and ⚖️ Trade. ⚙️ Customize can also add 📍 Nearby, 🛑 Stop Follow, 🏪 Market Board, 🛡️ Clans, 👥 Social Window and 🚪 Leave Group. Friends shows how many friends are nearby, and Group shows pending invites or member count.', 'friends group bar social customize clans'],
+      ['🤖 Auto (Actions bar tab)', 'Shows the Auto bar: ⚔️ Auto Attack, 🏹 Auto Distance (with the 3t / 5t / 7t / Max distance pill), 💰 Auto Loot, ⚒️ Auto Craft, 🔁 Auto Gather and 🏃 Follow Creatures. ⚙️ Customize can also add 👹 Creatures and ☠️ PvP Players targets and ⚙️ Auto Setup. Buttons highlight while their auto option is on.', 'auto bar auto attack loot craft gather customize'],
+      ['🤝 Friends/Group (Actions bar tab)', 'Shows the Friends/Group bar: 🤝 Friends, 🟢 Group, 👣 Follow, ➕ Add Friend, 📨 Invite, 💬 Whisper and ⚖️ Trade. ⚙️ Customize can also add 📍 Nearby, 🛑 Stop Follow, 🏪 Market Board, 🛡️ Clans, 👥 Social Window and 🚪 Leave Group. Friends shows how many friends are nearby, and Group shows pending invites or member count.', 'friends group bar social customize clans'],
       ['👣 Follow Player', 'Follow any nearby player — a friend, a group member, or someone who is not a friend or group member (in Single Player, nearby adventurers). Open 👣 Follow on the Friends/Group bar and pick from Friends nearby, Group members nearby, or Other nearby players. Your character trails about 1 tile behind the target. Follow stops when you move manually, tap Stop on the 👣 Following pill, or when the target leaves, disconnects, enters a building, changes area, goes out of range, or you get stuck.', 'follow player friends group stranger trail stop'],
       ['💚 Heal [Q]', 'Quick-Heal: uses your best healing potion or food. Hotkey Q.', 'heal quick heal potion'],
       ['✋ Interact', 'Uses the nearest interactive object: enters buildings, talks to NPCs and totems, makes a wish at the Aubboom Wishing Fountain, fishes, chops, mines, forages, opens loot or plays a pub table. It is on both the Skills page and the Actions page, and its label changes to show what is in range (for example Chop or Enter).', 'interact use enter'],
@@ -42653,7 +42663,7 @@ setInterval(() => {
 
   // ---------------- State (per character) ----------------
   function defaults() {
-    return { v: 1, skills: DEFAULT_SKILLS.slice(), items: DEFAULT_ITEMS.slice(), actions: DEFAULT_ACTIONS.slice(), auto: DEFAULT_AUTO.slice(), social: DEFAULT_SOCIAL.slice(), autoLoot: true };
+    return { v: 1, skills: DEFAULT_SKILLS.slice(), items: DEFAULT_ITEMS.slice(), actions: DEFAULT_ACTIONS.slice(), auto: DEFAULT_AUTO.slice(), social: DEFAULT_SOCIAL.slice(), autoLoot: true, split: false, pane1: 'skills', pane2: 'items', splitSet: false };
   }
   let cfg = defaults();
   let cfgChar = null;
@@ -42669,6 +42679,10 @@ setInterval(() => {
     if (Array.isArray(d.auto)) out.auto = d.auto.filter(x => typeof x === 'string' && AUTO_CATALOG.some(a => a.id === x)).filter((x, i, a) => a.indexOf(x) === i);
     if (Array.isArray(d.social)) out.social = d.social.filter(x => typeof x === 'string' && SOCIAL_CATALOG.some(a => a.id === x)).filter((x, i, a) => a.indexOf(x) === i);
     if (typeof d.autoLoot === 'boolean') out.autoLoot = d.autoLoot;
+    if (typeof d.split === 'boolean') out.split = d.split;
+    if (PAGES.includes(d.pane1)) out.pane1 = d.pane1;
+    if (PAGES.includes(d.pane2)) out.pane2 = d.pane2;
+    if (typeof d.splitSet === 'boolean') out.splitSet = d.splitSet;
     return out;
   }
   function loadFor(name) {
@@ -43091,7 +43105,7 @@ setInterval(() => {
     '#tl54SocCard .tip{font-size:11.5px;opacity:.85;line-height:1.35}',
     '#tl54SocCard .f{display:flex;justify-content:flex-end;padding:8px 12px;border-top:1px solid rgba(215,180,91,.3)}',
     '#tl54SocCard .f button{min-height:36px;padding:5px 14px;border-radius:8px;border:1px solid rgba(215,180,91,.45);background:linear-gradient(180deg,#503e1a,#2e230d);color:#ffe9a8;font:700 12px Inter,system-ui,sans-serif;cursor:pointer}',
-    '#tlSkillItemBar .sib-page.skills-page,#tlSkillItemBar .sib-page.items-page,#tlSkillItemBar #tlSibGather.gather-page.sib-page,#tlSkillItemBar .sib-page.auto-page{display:flex!important;gap:4px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;touch-action:pan-x;align-items:stretch}',
+    '#tlSkillItemBar .sib-page.skills-page,#tlSkillItemBar .sib-page.items-page,#tlSkillItemBar #tlSibGather.gather-page.sib-page,#tlSkillItemBar .sib-page.auto-page,#tlSkillItemBar .sib-page.social-page{display:flex!important;gap:4px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;touch-action:pan-x;align-items:stretch}',
     '#tlSkillItemBar .sib-page::-webkit-scrollbar{display:none}',
     '#tlSkillItemBar .sib-page > .sib-btn,#tlSkillItemBar .sib-page > .sib-edit{flex:1 0 52px;min-width:52px}',
     '#tlSkillItemBar #tlSibGather #tl48InteractBtn{grid-column:auto!important;flex-direction:column!important;gap:0!important;min-height:46px!important}',
@@ -43716,10 +43730,312 @@ setInterval(() => {
       lootCount: () => autoLootCount,
       craftMade: () => autoCraftMade
     },
+    split: { get: () => ({ split: !!cfg.split, pane1: cfg.pane1, pane2: cfg.pane2 }), set: setSplit, setPane },
     follow: { start: startFollow, stop: stopFollow, target: () => FOLLOW.target, arm: () => { FOLLOW.armed = true; } },
     catalogs: () => ({ actions: ACTION_CATALOG.map(a => a.id), auto: AUTO_CATALOG.map(a => a.id) }),
     err: () => window.__tl54Err || null
   };
+
+
+  // ================= GB-44: Actions bar layout fix + Split (2 Bars) mode =================
+  // Root cause of the offset tabs: mod32 (Easy Gathering) injects its 3-page track CSS
+  // (track 300%, pages 33.33%, items -33.33%, gather -66.67%) lazily, AFTER mod54's 5-page
+  // CSS, so with equal specificity + !important the 3-page track width and the Items/Actions
+  // offsets won, while mod54's 20% page widths stayed -> every page was ~60% of the viewport
+  // and the offsets no longer lined up (Skills showed Items, Items showed Actions...).
+  // Fix: size every page to exactly one viewport (pixels) and slide by whole viewports,
+  // independent of how wide the track is or which stylesheet loads last.
+  const PAGE_LABEL = { skills: '⚡ Skills', items: '🎒 Items', actions: '✨ Actions', auto: '🤖 Auto', social: '🤝 Friends/Group' };
+  const PAGE_SHORT = { skills: '⚡ Skills', items: '🎒 Items', actions: '✨ Actions', auto: '🤖 Auto', social: '🤝 Friends' };
+  const PAGE_EL = { skills: 'tlSibSkills', items: 'tlSibItems', actions: 'tlSibGather', auto: 'tlSibAuto', social: 'tlSibSocial' };
+  const fixCss = document.createElement('style');
+  fixCss.id = 'tlMod54LayoutCss';
+  fixCss.textContent = [
+    '#tlSkillItemBar#tlSkillItemBar .sib-track{width:max-content!important;min-width:100%!important}',
+    '#tlSkillItemBar#tlSkillItemBar .sib-viewport > .sib-track > .sib-page{flex-grow:0!important;flex-shrink:0!important;min-width:0!important;max-width:none!important}',
+    '#tlSkillItemBar#tlSkillItemBar .sib-viewport:not(.tl54-vp2) > .sib-track{transform:translateX(calc(-1 * var(--tl54-off, 0px)))!important}',
+    '#tlSkillItemBar .sib-viewport{position:relative}',
+    '#tlSkillItemBar .tl54-split-toggle{border:1px solid rgba(215,180,91,.5)!important;background:rgba(215,180,91,.12)!important;color:#ffe9a8!important;white-space:nowrap;flex:0 0 auto}',
+    '#tlSkillItemBar .tl54-split-toggle.on{background:linear-gradient(180deg,#503e1a,#2e230d)!important;box-shadow:0 0 0 1px rgba(215,180,91,.7) inset}',
+    '#tlSkillItemBar .tl54-splitwrap{display:flex;flex-direction:column;width:100%;align-items:stretch}',
+    '#tlSkillItemBar .tl54-pane{display:flex;flex-direction:column;gap:3px;min-width:0;align-items:stretch}',
+    '#tlSkillItemBar .tl54-pane[data-pane="1"]{width:100%}',
+    '#tlSkillItemBar .tl54-pane > .sib-viewport{width:100%!important;margin:0!important}',
+    '#tlSkillItemBar .tl54-paneswitch,#tlSkillItemBar .tl54-pane2{display:none}',
+    '#tlSkillItemBar.tl54-split{width:min(900px,calc(100vw - 14px))!important}',
+    '#tlSkillItemBar.tl54-split > .sib-head .sib-pill{display:none!important}',
+    '#tlSkillItemBar.tl54-split > .sib-head .sib-hint{display:none!important}',
+    '#tlSkillItemBar.tl54-split .tl54-splitwrap{flex-direction:row;gap:8px}',
+    '#tlSkillItemBar.tl54-split .tl54-pane{flex:1 1 0}',
+    '#tlSkillItemBar.tl54-split .tl54-pane2{display:flex}',
+    '#tlSkillItemBar.tl54-split .tl54-paneswitch{display:flex;align-items:center;gap:3px;justify-content:flex-start;background:rgba(12,15,24,var(--tl-hud-opacity,.84));border:1px solid rgba(215,180,91,.38);border-radius:999px;padding:2px 4px;overflow-x:auto;scrollbar-width:none}',
+    '#tlSkillItemBar .tl54-paneswitch::-webkit-scrollbar{display:none}',
+    '#tlSkillItemBar .tl54-split-toggle{border:1px solid rgba(215,180,91,.5);background:rgba(215,180,91,.12);color:#ffe9a8;font:700 10.5px Inter,system-ui,sans-serif;padding:2px 9px;border-radius:999px;cursor:pointer;line-height:1.3}',
+    '#tlSkillItemBar .tl54-paneswitch .tl54-ptab{border:0;background:transparent;color:#c9bfa4;font:700 10.5px Inter,system-ui,sans-serif;padding:2px 9px;border-radius:999px;cursor:pointer;line-height:1.3}',
+    '#tlSkillItemBar .tl54-paneswitch .tl54-ptab.on{background:linear-gradient(180deg,#503e1a,#2e230d);color:#ffe9a8;box-shadow:0 0 0 1px rgba(215,180,91,.65) inset}',
+    '#tlSkillItemBar .tl54-paneswitch .pn{flex:0 0 auto;font:800 9px Inter,system-ui,sans-serif;color:#d7b45b;padding:0 3px}',
+    '#tlSkillItemBar .tl54-paneswitch .tl54-ptab{flex:0 0 auto;white-space:nowrap}',
+    '#tlSkillItemBar .tl54-pane2 .sib-viewport{overflow:hidden;border-radius:12px;background:rgba(12,15,24,var(--tl-hud-opacity,.82));border:1px solid rgba(215,180,91,.42);box-shadow:0 4px 16px rgba(0,0,0,.5)}',
+    '#tlSkillItemBar#tlSkillItemBar .tl54-pane2 .sib-viewport > .sib-track{display:flex;transition:transform .22s cubic-bezier(.22,1,.36,1);transform:translateX(calc(-1 * var(--tl54-off2, 0px)))!important}',
+    '#tlSkillItemBar .tl54-pane2 .sib-page{flex:0 0 auto;box-sizing:border-box;display:flex!important;gap:4px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;align-items:stretch;padding:4px 5px}',
+    '#tlSkillItemBar .tl54-pane2 .sib-page > *{flex:1 0 52px;min-width:52px}',
+    '#tlSkillItemBar .tl54-pane2 .sib-page > .tl54-cust{flex:0 0 34px!important;min-width:34px!important;order:9999!important}',
+    '#tlSkillItemBar .tl54-pane2 .sib-page > .tl54-hide{display:none!important}',
+    '@media (max-width:700px){#tlSkillItemBar.tl54-split{width:calc(100vw - 10px)!important}#tlSkillItemBar.tl54-split .tl54-splitwrap{flex-direction:column;gap:4px}#tlSkillItemBar .tl54-paneswitch .tl54-ptab{padding:2px 6px!important;font-size:10px!important}#tlSkillItemBar.tl54-split .sib-page > *{flex-basis:46px;min-width:46px}#tlSkillItemBar.tl54-split .sib-page > .tl54-cust{flex-basis:34px!important;min-width:34px!important}}',
+    '#tlSkillItemBar.tl-hw-min .tl54-splitwrap{display:none!important}',
+    '.tl54-splitrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 4px;font:700 12.5px Inter,system-ui,sans-serif;color:#f3ead2;cursor:pointer}',
+    '.tl54-splitrow input{width:18px;height:18px;accent-color:#d7b45b}'
+  ].join('\n');
+  (document.head || document.documentElement).appendChild(fixCss);
+
+  function pageIdx(p) { const i = PAGES.indexOf(p); return i < 0 ? 0 : i; }
+  function isSplit() { return !!cfg.split; }
+
+  function mkPaneTabs(n) {
+    const t = document.createElement('div');
+    t.className = 'tl54-paneswitch';
+    t.dataset.pane = String(n);
+    t.innerHTML = '<span class="pn">' + n + '</span>' + PAGES.map(p => '<button type="button" class="tl54-ptab" data-pane-page="' + p + '" title="' + PAGE_LABEL[p].replace(/^\S+\s/, '') + '">' + PAGE_SHORT[p] + '</button>').join('');
+    t.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-pane-page]'); if (!b) return;
+      e.stopPropagation();
+      setPane(n, b.dataset.panePage);
+    });
+    return t;
+  }
+
+  function sizePages(vp) {
+    if (!vp) return;
+    const w = vp.clientWidth;
+    if (w <= 0) return;
+    const px = w + 'px';
+    vp.querySelectorAll('.sib-track > .sib-page').forEach(pg => {
+      if (pg.style.getPropertyValue('flex-basis') !== px || pg.style.getPropertyPriority('flex-basis') !== 'important') pg.style.setProperty('flex-basis', px, 'important');
+      if (pg.style.getPropertyValue('width') !== px || pg.style.getPropertyPriority('width') !== 'important') pg.style.setProperty('width', px, 'important');
+    });
+  }
+
+  function ensureSplitDom() {
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar) return;
+    const head = bar.querySelector('.sib-head');
+    const vp = bar.querySelector('.sib-viewport:not(.tl54-vp2)');
+    if (!head || !vp) return;
+    if (!document.getElementById('tl54SplitToggle')) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.id = 'tl54SplitToggle'; b.className = 'tl54-split-toggle';
+      b.addEventListener('click', (e) => { e.stopPropagation(); setSplit(!cfg.split); });
+      const tools = head.querySelector('.tl-hw-tools');
+      if (tools) tools.insertAdjacentElement('afterend', b); else head.insertBefore(b, head.firstChild);
+    }
+    const tgEl = document.getElementById('tl54SplitToggle');
+    const toolsEl = head.querySelector('.tl-hw-tools');
+    if (tgEl && toolsEl && toolsEl.nextElementSibling !== tgEl) toolsEl.insertAdjacentElement('afterend', tgEl);
+    let wrap = bar.querySelector('.tl54-splitwrap');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.className = 'tl54-splitwrap';
+      const p1 = document.createElement('div');
+      p1.className = 'tl54-pane'; p1.dataset.pane = '1';
+      bar.insertBefore(wrap, vp);
+      wrap.appendChild(p1);
+      p1.appendChild(mkPaneTabs(1));
+      p1.appendChild(vp);
+      const p2 = document.createElement('div');
+      p2.className = 'tl54-pane tl54-pane2'; p2.dataset.pane = '2';
+      p2.appendChild(mkPaneTabs(2));
+      const vp2 = document.createElement('div');
+      vp2.className = 'sib-viewport tl54-vp2';
+      const tr2 = document.createElement('div');
+      tr2.className = 'sib-track';
+      for (const p of PAGES) {
+        const pg = document.createElement('div');
+        pg.className = 'sib-page tl54-clone';
+        pg.dataset.clonePage = p;
+        tr2.appendChild(pg);
+      }
+      vp2.appendChild(tr2);
+      p2.appendChild(vp2);
+      wrap.appendChild(p2);
+      wireCloneClicks(vp2);
+      wireCloneSwipe(vp2);
+      wirePane1Swipe(vp);
+    }
+    const lo = document.getElementById('tl35SibLoadout');
+    if (lo && lo.parentNode !== head) head.appendChild(lo);
+    sizePages(vp);
+    sizePages(bar.querySelector('.tl54-vp2'));
+  }
+
+  function syncOffsets() {
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar) return;
+    const vp = bar.querySelector('.sib-viewport:not(.tl54-vp2)');
+    if (!vp) return;
+    const p1 = isSplit() ? cfg.pane1 : currentPage();
+    const v = (pageIdx(p1) * vp.clientWidth) + 'px';
+    if (bar.style.getPropertyValue('--tl54-off') !== v) bar.style.setProperty('--tl54-off', v);
+    const vp2 = bar.querySelector('.tl54-vp2');
+    if (vp2) {
+      const v2 = (pageIdx(cfg.pane2) * vp2.clientWidth) + 'px';
+      if (bar.style.getPropertyValue('--tl54-off2') !== v2) bar.style.setProperty('--tl54-off2', v2);
+    }
+  }
+
+  function syncSplitUi() {
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar) return;
+    const split = isSplit();
+    bar.classList.toggle('tl54-split', split);
+    const tg = document.getElementById('tl54SplitToggle');
+    if (tg) {
+      const txt = split ? '▬ Single' : '◫ Split';
+      if (tg.textContent !== txt) tg.textContent = txt;
+      tg.classList.toggle('on', split);
+      tg.title = split ? 'Switch back to a single sliding bar' : 'Split (2 Bars): show two sliding bars at once';
+      tg.setAttribute('aria-pressed', String(split));
+    }
+    if (split) {
+      bar.querySelectorAll('.tl54-paneswitch').forEach(t => {
+        const cur = t.dataset.pane === '2' ? cfg.pane2 : cfg.pane1;
+        t.querySelectorAll('button[data-pane-page]').forEach(b => b.classList.toggle('on', b.dataset.panePage === cur));
+      });
+    }
+    document.querySelectorAll('input[data-tl54-split-setting]').forEach(c => { if (c.checked !== split) c.checked = split; });
+  }
+
+  function setPane(n, p) {
+    if (!PAGES.includes(p)) return;
+    ensureChar();
+    if (Number(n) === 2) cfg.pane2 = p; else cfg.pane1 = p;
+    cfg.splitSet = true;
+    save();
+    syncSplitUi(); syncOffsets(); syncClones();
+  }
+  function setSplit(on) {
+    ensureChar();
+    on = !!on;
+    if (on && !cfg.split && !cfg.splitSet) { cfg.pane1 = 'skills'; cfg.pane2 = 'items'; }
+    if (!on && cfg.split) { try { setPage(cfg.pane1); } catch (_) {} }
+    cfg.split = on;
+    save();
+    ensureSplitDom(); syncSplitUi(); syncOffsets(); syncClones();
+    setTimeout(() => { ensureSplitDom(); syncOffsets(); syncClones(); }, 80);
+  }
+
+  const cloneSig = {};
+  function syncClones() {
+    if (!isSplit()) return;
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar) return;
+    for (const p of PAGES) {
+      const src = document.getElementById(PAGE_EL[p]);
+      const dst = bar.querySelector('.tl54-clone[data-clone-page="' + p + '"]');
+      if (!src || !dst) continue;
+      const html = src.innerHTML;
+      if (cloneSig[p] === html && dst.childNodes.length) continue;
+      cloneSig[p] = html;
+      const sl = dst.scrollLeft;
+      dst.innerHTML = html;
+      dst.querySelectorAll('[id]').forEach(el => { el.dataset.tl54Srcid = el.id; el.removeAttribute('id'); });
+      Array.from(src.children).forEach((c, i) => { if (dst.children[i]) dst.children[i].dataset.tl54Idx = String(i); });
+      dst.scrollLeft = sl;
+    }
+  }
+  function originalFor(target, clonePage) {
+    const src = document.getElementById(PAGE_EL[clonePage]);
+    if (!src) return null;
+    const pill = target.closest('.tl54-distpill');
+    if (pill) return src.querySelector('.tl54-distpill');
+    const top = target.closest('.sib-page > *');
+    if (!top) return null;
+    if (top.dataset.tl54Srcid) return document.getElementById(top.dataset.tl54Srcid);
+    if (top.dataset.tl54Action) return src.querySelector('[data-tl54-action="' + top.dataset.tl54Action + '"]');
+    if (top.dataset.tl54Auto) return src.querySelector('[data-tl54-auto="' + top.dataset.tl54Auto + '"]');
+    if (top.dataset.tl54Social) return src.querySelector('[data-tl54-social="' + top.dataset.tl54Social + '"]');
+    if (top.dataset.gather) return src.querySelector('[data-gather="' + top.dataset.gather + '"]');
+    const idx = Number(top.dataset.tl54Idx);
+    if (Number.isFinite(idx) && src.children[idx]) return src.children[idx];
+    return null;
+  }
+  function wireCloneClicks(vp2) {
+    vp2.addEventListener('click', (e) => {
+      const page = e.target.closest('.tl54-clone'); if (!page) return;
+      const btn = e.target.closest('.sib-page > *, .tl54-distpill');
+      if (!btn) return;
+      e.preventDefault(); e.stopPropagation();
+      const orig = originalFor(e.target, page.dataset.clonePage);
+      if (orig) { try { orig.click(); } catch (err) { window.__tl54Err = String(err); } }
+      setTimeout(() => { refreshBars(); syncClones(); }, 40);
+    });
+  }
+  function wireCloneSwipe(vp2) {
+    let sx = null;
+    vp2.addEventListener('pointerdown', (e) => { sx = e.clientX; });
+    vp2.addEventListener('pointerup', (e) => {
+      if (sx === null) return;
+      const dx = e.clientX - sx; sx = null;
+      if (Math.abs(dx) <= 36 || !isSplit()) return;
+      let i = pageIdx(cfg.pane2);
+      i = dx < 0 ? Math.min(PAGES.length - 1, i + 1) : Math.max(0, i - 1);
+      setPane(2, PAGES[i]);
+    });
+    vp2.addEventListener('pointercancel', () => { sx = null; });
+  }
+  function wirePane1Swipe(vp) {
+    let sx = null;
+    vp.addEventListener('pointerdown', (e) => { sx = isSplit() ? e.clientX : null; }, true);
+    vp.addEventListener('pointerup', (e) => {
+      if (sx === null || !isSplit()) { sx = null; return; }
+      const dx = e.clientX - sx; sx = null;
+      if (Math.abs(dx) <= 36) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      let i = pageIdx(cfg.pane1);
+      i = dx < 0 ? Math.min(PAGES.length - 1, i + 1) : Math.max(0, i - 1);
+      setPane(1, PAGES[i]);
+    }, true);
+  }
+
+  function ensureSplitSettings() {
+    const mk = (id) => {
+      const l = document.createElement('label');
+      l.className = 'tl54-splitrow'; l.id = id;
+      l.innerHTML = '<span>◫ Actions Bar: Split (2 Bars) — show two sliding bars at once</span><input type="checkbox" data-tl54-split-setting="1">';
+      l.querySelector('input').addEventListener('change', (e) => setSplit(e.target.checked));
+      return l;
+    };
+    const drawer = document.getElementById('tlHudDrawer');
+    if (drawer && !document.getElementById('tl54SplitSettingDrawer')) {
+      const list = drawer.querySelector('.hd-list');
+      if (list) list.insertAdjacentElement('afterend', mk('tl54SplitSettingDrawer'));
+    }
+    const sec = document.getElementById('tlHudWidgetsSection');
+    if (sec && !document.getElementById('tl54SplitSettingHud')) {
+      const list = sec.querySelector('.tl33-extra-list');
+      const row = mk('tl54SplitSettingHud');
+      if (list) list.insertAdjacentElement('afterend', row); else sec.appendChild(row);
+    }
+  }
+
+  function layoutTick() {
+    try {
+      ensureChar();
+      ensureSplitDom();
+      syncSplitUi();
+      syncOffsets();
+      syncClones();
+      ensureSplitSettings();
+    } catch (e) { window.__tl54Err = String(e && e.stack || e); }
+  }
+  setInterval(layoutTick, 200);
+  // React immediately to tab changes (class changes on the bar) instead of waiting for the tick
+  document.addEventListener('click', () => { layoutTick(); setTimeout(layoutTick, 30); }, true);
+  (function watchBarClass() {
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar) { setTimeout(watchBarClass, 300); return; }
+    try { new MutationObserver(() => layoutTick()).observe(bar, { attributes: true, attributeFilter: ['class'] }); } catch (_) {}
+  })();
+  window.addEventListener('resize', () => setTimeout(layoutTick, 50));
 
   setInterval(() => { hookCraft(); refreshBars(); }, 250);
   setInterval(() => { try { autoLootTick(); } catch (e) { window.__tl54Err = String(e); } }, 400);
