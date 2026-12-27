@@ -6882,6 +6882,9 @@ setInterval(() => {
 
 
 
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -40793,6 +40796,12 @@ setInterval(() => {
       return;
     }
     bodyEl.innerHTML = '<div class="tl50-legal">' +
+      '<h3>Credits</h3>' +
+      '<ul class="tl50-credits-people">' +
+        '<li><b>Owner:</b> TonyJuice420 &quot;A.V&quot;</li>' +
+        '<li><b>Co-Owner:</b> Aubboom &quot;A.V&quot;</li>' +
+        '<li><b>Contributor · 20% S.H.:</b> Logak (Jeff.S)</li>' +
+      '</ul>' +
       '<h3>Open-Source Credits</h3>' +
       '<p>All game world design, gameplay modules, original procedural graphics, sound effects, items, creatures, crests, and quests in <b>Tony&#39;s Life v5.0 — AUBBOOM</b> are original works. The client and server gratefully use the following open-source libraries:</p>' +
       '<ul>' +
@@ -42780,16 +42789,30 @@ setInterval(() => {
     if (d.t === 'consume') return /potion|elixir|draught|tonic|vial/.test(s) ? '🧪' : '🍖';
     return '🎒';
   }
+  // Which backpack action an item has. Mirrors the Backpack item panel:
+  // Consume (consume / use effect), Equip (weapon/armor/shield/accessory), Study Rune (spell),
+  // Use on Target (capture items such as the Taming Snare), Apply Dye, plus tools that do something
+  // when used (Game Snare / Bear Trap placement, Fishing Rod cast, Axe chop, Pick mining).
+  // Passive raw materials, gems, bait and class job tools have no action and stay out of the picker.
+  const TOOL_ACTIONS = { game_snare: 'trap', bear_trap: 'trap', fishing_rod: 'fish', axe: 'chop', pickaxe: 'mine' };
   function itemUseKind(id) {
     const d = itemDef(id);
     if (!d) return null;
-    if (UTILITY.includes(id)) return 'use';
-    if (d.use && typeof d.use === 'object') return 'use';
+    if (UTILITY.includes(id) || d.t === 'use') return 'use';
+    if (d.capture || d.t === 'capture') return 'capture';
+    if (d.t === 'dye' || d.dyeColor) return 'dye';
+    if (TOOL_ACTIONS[id]) return TOOL_ACTIONS[id];
+    if (d.t === 'consume' || (d.use && typeof d.use === 'object' && !d.capture)) return 'use';
     if (d.t === 'spell' && d.spell) return 'learn';
-    if (['weapon', 'armor', 'shield', 'accessory'].includes(d.t) || d.slot) return 'equip';
+    if (['weapon', 'armor', 'shield', 'accessory'].includes(d.t)) return 'equip';
+    if (d.slot && ['weapon', 'armor', 'shield', 'accessory', 'cloak', 'head', 'legs', 'boots'].includes(d.slot) && d.t !== 'pack') return 'equip';
     return null;
   }
-  function itemKindLabel(k) { return k === 'equip' ? 'Equip' : k === 'learn' ? 'Learn' : 'Use'; }
+  function itemKindLabel(k) {
+    return ({ equip: 'Equip', learn: 'Learn', capture: 'Tame', dye: 'Dye', trap: 'Place', fish: 'Fish', chop: 'Chop', mine: 'Mine' })[k] || 'Use';
+  }
+  // Kinds handled by mod24's quick-slot logic (utility kit + consumables). Everything else is routed here.
+  function mod24Handles(kind) { return kind === 'use'; }
   function applyItemsToMod24() {
     try {
       if (window.TL_SKILLBAR && TL_SKILLBAR.setQuickItems) {
@@ -42820,17 +42843,32 @@ setInterval(() => {
     const qty = itemCount(id);
     const nm = (itemDef(id) || {}).n || id;
     if (qty <= 0) { toast('Out of ' + nm + ' — the slot is remembered and lights up again when you get more. Tap ⚙ to swap it.', 'bad'); return; }
-    if (kind === 'use' || !kind) { try { TL_SKILLBAR.useQuickSlot(slot); } catch (_) {} return; }
+    if (mod24Handles(kind) || !kind) { try { TL_SKILLBAR.useQuickSlot(slot); } catch (_) {} return; }
     const now = Date.now();
     if (now < itemCdUntil) return;
     itemCdUntil = now + 500;
-    if (kind === 'equip') {
-      try { if (typeof ACT !== 'undefined' && ACT.equipItem) ACT.equipItem({ id }); } catch (_) {}
-      try { if (typeof closePanel === 'function') closePanel(); } catch (_) {}
-    } else if (kind === 'learn') {
-      try { if (typeof ACT !== 'undefined' && ACT.learnSpell) ACT.learnSpell({ id }); } catch (_) {}
-      try { if (typeof closePanel === 'function') closePanel(); } catch (_) {}
-    }
+    try {
+      if (kind === 'equip') {
+        if (typeof ACT !== 'undefined' && ACT.equipItem) ACT.equipItem({ id });
+      } else if (kind === 'learn') {
+        if (typeof ACT !== 'undefined' && ACT.learnSpell) ACT.learnSpell({ id });
+      } else if (kind === 'capture') {
+        // Same as Backpack → item → "Use <capture item> on Target"
+        if (window.TL_TAME && TL_TAME.capture) TL_TAME.capture(id);
+        else toast('Taming is not ready yet.', 'bad');
+      } else if (kind === 'dye') {
+        // Same choices as the Backpack dye buttons: open this item's panel.
+        if (typeof openPanel === 'function') openPanel('item', { id, back: 'bag' });
+        return;
+      } else if (kind === 'trap') {
+        if (window.TL_WORLD && TL_WORLD.placeTrap) TL_WORLD.placeTrap(id);
+      } else if (kind === 'fish') {
+        if (window.TL_WORLD && TL_WORLD.startFishing) TL_WORLD.startFishing();
+      } else if (kind === 'chop' || kind === 'mine') {
+        if (window.TL_GATHER && TL_GATHER.start) TL_GATHER.start(kind);
+      }
+    } catch (err) { window.__tl54Err = String(err); }
+    try { if (kind !== 'learn' && typeof closePanel === 'function') closePanel(); } catch (_) {}
     refreshBars();
   }
 
@@ -43472,7 +43510,7 @@ setInterval(() => {
         const slot = Number(ib.dataset.slot);
         const id = cfg.items[slot];
         const kind = id ? itemUseKind(id) : null;
-        if (!id || kind === 'equip' || kind === 'learn') { e.preventDefault(); e.stopImmediatePropagation(); useItemSlotCustom(slot); }
+        if (!id || !mod24Handles(kind)) { e.preventDefault(); e.stopImmediatePropagation(); useItemSlotCustom(slot); }
         else if (id && itemCount(id) <= 0) { e.preventDefault(); e.stopImmediatePropagation(); useItemSlotCustom(slot); }
         // otherwise let mod24 use the item (utility items, potions, food)
       }
@@ -43494,7 +43532,7 @@ setInterval(() => {
       } else if (pg === 'items') {
         const id = cfg.items[slot];
         const kind = id ? itemUseKind(id) : null;
-        if (!id || kind === 'equip' || kind === 'learn' || itemCount(id) <= 0) { e.preventDefault(); e.stopImmediatePropagation(); useItemSlotCustom(slot); }
+        if (!id || !mod24Handles(kind) || itemCount(id) <= 0) { e.preventDefault(); e.stopImmediatePropagation(); useItemSlotCustom(slot); }
       }
     } catch (err) { window.__tl54Err = String(err); }
   }, true);
@@ -43621,10 +43659,10 @@ setInterval(() => {
     } else if (modalPage === 'items') {
       const list = backpackItems();
       const cur = cfg.items[selSlot];
-      html += '<div class="tip">Tap a slot, then tap an item from your backpack. Each Items bar button shows how many you have (×N). At ×0 the slot stays remembered and dims until you get more.</div>';
+      html += '<div class="tip">Tap a slot, then tap any usable or equippable item from your backpack — potions, food, snares, traps, tools, runes, dyes, weapons and armor. Each Items bar button shows how many you have (×N). At ×0 the slot stays remembered and dims until you get more.</div>';
       html += slotStrip('items');
       html += '<div class="slotacts"><button type="button" data-act="left"' + (selSlot === 0 ? ' disabled' : '') + '>◀ Move Left</button><button type="button" data-act="right"' + (selSlot === 4 ? ' disabled' : '') + '>Move Right ▶</button><button type="button" data-act="clear">✖ Clear Slot</button></div>';
-      html += '<div class="grp">🎒 Backpack — usable items</div>';
+      html += '<div class="grp">🎒 Backpack — usable &amp; equippable items</div>';
       html += '<div class="list">' + (list.map(c => '<button type="button" class="opt' + (c.id === cur ? ' cur' : '') + '" data-assign="' + esc(c.id) + '"><span class="ic">' + c.icon + '</span><span><b>' + esc(c.name) + '</b><small>' + itemKindLabel(c.kind) + ' · Owned: ' + c.qty + '</small></span>' +
         (cfg.items.includes(c.id) ? '<span class="tag">Slot ' + (cfg.items.indexOf(c.id) + 1) + '</span>' : '') + '</button>').join('') || '<div class="tip">No usable items in your backpack yet.</div>') + '</div>';
     } else {

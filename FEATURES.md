@@ -112,7 +112,7 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 - **Skills & Items bar** above the bottom toolbar, with **Interact**, **Customize**, quick-use items, and **Aegis Heal**.
 - **Customizable bars:** each of the five bar tabs — ⚡ **Skills**, 🎒 **Items**, ✨ **Actions**, 🤖 **Auto**, and 🤝 **Friends/Group** — has its own **⚙️ Customize** button to assign, swap, add, remove, and reorder buttons (◀ ▶, ✕, ↺ Reset to Default), saved per character.
   - **Skills:** assign any learned School skill or known spell to a slot; unlearned skills show as locked.
-  - **Items:** assign usable items from the backpack; each button shows a **×N** counter of how many you carry, and dims at ×0 until you get the item again.
+  - **Items:** assign any usable or equippable item from the backpack — potions, food, bandages, utility items, scrolls, Taming Snare, Soul Crystal, Druid's Binding Orb, traps, tools, spell runes, dyes, and weapons, armor, shields, and accessories. Tapping the quick slot runs the same action as the Backpack (use, tame, study, dye, place, or equip/swap). Each button shows a **×N** counter of how many you carry, and dims at ×0 until you get the item again.
   - **Actions:** add actions not on the bar by default (Quick Heal, Backpack, Craft, World Map, Waystones, Market Board, Clans, Help, Switch Character, and more) and organize them.
   - **Auto:** Auto Attack, Auto Distance (3t / 5t / 7t / Max), Auto Loot, Auto Craft, Auto Gather, and Follow Creatures, plus optional Creatures / PvP Players targets and Auto Setup.
   - **Friends/Group:** Friends, Group, Follow, Add Friend, Invite, Whisper, and Trade, plus optional Nearby, Stop Follow, Market Board, Clans, Social Window, and Leave Group.

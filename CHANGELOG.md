@@ -10,6 +10,17 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Sunday, December 27, 2026 — 1:40 PM EST
+### 🎒 Items Bar: Any Usable or Equippable Backpack Item Can Go in a Quick Slot
+- **Fixed:** the Items bar **⚙️ Customize** picker only listed consumables (items with a use effect) and the utility kit, so **Taming Snare**, **Soul Crystal**, **Druid's Binding Orb**, traps, tools, dyes, runes, and gear could not be put on a quick slot.
+- **Now assignable:** every backpack item that has a Use, Tame, Learn, Dye, or Equip action — potions, food, bandages, the utility kit (Lockpick, Torch, Town Recall Scroll, Aether Elixir), Taming Snare, Soul Crystal, Druid's Binding Orb, Game Snare Trap, Bear Trap, Fishing Rod, Woodcutter's Axe, Miner's Pick, spell runes, dyes, and equippable weapons, armor, shields, and accessories. Passive raw materials, gems, bait, and class job tools (which have no Use or Equip action in the Backpack) stay out.
+- **Same action as the Backpack:** tapping a quick slot (or pressing its 1–5 hotkey on the Items bar) runs the item's real Backpack action — capture items try to tame your current target, weapons and armor equip or swap, runes are studied, dyes open that item's dye choices, traps are placed, the fishing rod casts, and the axe and pick start chopping or mining.
+- The **×N counter** still updates live, dims at ×0, and lights back up when you get more.
+- **Verified:** automated Chrome checks on desktop (1280×800) and iPhone (390×844), including assigning and using Taming Snare, Soul Crystal, and Druid's Binding Orb from quick slots.
+
+### 💎 Credits: Logak (Jeff.S)
+- The **Credits** tab of **📜 Terms · Privacy · Credits** now lists **Logak (Jeff.S)** as **Contributor · 20% S.H.**, alongside **Owner:** TonyJuice420 "A.V" and **Co-Owner:** Aubboom "A.V".
+
 ## Sunday, December 27, 2026 — 1:10 AM EST
 ### ⚙️ Customizable Skills, Items & Actions Bars + New Auto and Friends/Group Bars + 👣 Follow Player
 - **Skills bar (`mod54-custom-bars.js`):** a **⚙️ Customize** button on the bar opens a slot-first menu. Pick a slot, then tap any **learned** School skill or **known** spell to assign or swap it; unlearned skills are listed separately as locked and cannot be assigned. ◀ ▶ reorder slots, ✕ clears a slot, and **↺ Reset to Default** restores the original layout. Customized slots keep their hotkeys 1–5, cooldown display, and cast behavior.
