@@ -10,6 +10,19 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Sunday, December 27, 2026 — 1:10 AM EST
+### ⚙️ Customizable Skills, Items & Actions Bars + New Auto and Friends/Group Bars + 👣 Follow Player
+- **Skills bar (`mod54-custom-bars.js`):** a **⚙️ Customize** button on the bar opens a slot-first menu. Pick a slot, then tap any **learned** School skill or **known** spell to assign or swap it; unlearned skills are listed separately as locked and cannot be assigned. ◀ ▶ reorder slots, ✕ clears a slot, and **↺ Reset to Default** restores the original layout. Customized slots keep their hotkeys 1–5, cooldown display, and cast behavior.
+- **Items bar:** **⚙️ Customize** lists usable items from the player's backpack. Each item button shows a **×N counter** of how many the player carries (how many uses are left). At ×0 the slot dims but stays assigned, and it refills automatically when the item is picked up again.
+- **Actions bar:** **⚙️ Customize** lets players add actions that are not on the bar by default (Quick Heal, Auto-Attack, Backpack, Character, Skills & Spells, Craft, Item Cyclopedia, World Map, Waystones, Market Board, Summons, Social, Clans, Slayer, Daily Goals, School, Help & Glossary, Menu, Switch Character), remove actions, and reorder them.
+- **New 🤖 Auto bar:** Auto Attack, Auto Distance (with the 3t / 5t / 7t / Max distance pill), Auto Loot, Auto Craft, Auto Gather, and Follow Creatures, with optional Creatures / PvP Players target toggles and Auto Setup. Buttons highlight while on, and the weapon gates for Auto Attack and Auto Distance still apply. Its own Customize button adds, removes, and reorders options.
+- **New 🤝 Friends/Group bar:** Friends, Group, Follow, Add Friend, Invite, Whisper, and Trade, with optional Nearby, Stop Follow, Market Board, Clans, Social Window, and Leave Group. Friends shows how many friends are nearby; Group shows pending invites or member count.
+- **👣 Follow Player:** follow any nearby player — friends, group members, or players who are not friends or group members (nearby adventurers in Single Player). The picker lists **Friends nearby**, **Group members nearby**, and **Other nearby players**. The follower trails about 1 tile behind the target's path. Follow stops on manual movement, with the **Stop** button on the 👣 Following pill, or automatically when the target leaves, disconnects, enters a building, changes area, moves out of range, or the follower gets stuck.
+- **Saved per character** on the player's device, including across reloads.
+- **Design references:** RS3 / Tibia / FFXIV action bars (slot-first assignment, item counts, per-character layouts), WoW / Minecraft hotbars (stack-count badge, dimmed empty slot that refills), and player feedback on Follow in Tibia, OSRS, and WoW (manual movement should cancel Follow right away; followers getting stuck on obstacles; range limits).
+- **Help glossary:** updated the Skills, Items, and Actions entries and added entries for Customize, the Auto bar, the Friends/Group bar, and Follow Player.
+- **Verified:** 112/112 automated end-to-end Chrome checks passed across desktop (1280×800) and iPhone (390×844) with 0 page/console errors.
+
 ## Saturday, December 26, 2026 — 11:25 PM EST
 ### 👤 Reworked Account Login & 3-Slot Cloud Character Selection
 - **Root Cause Fix (Returning Characters Now Load Properly):**

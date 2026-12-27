@@ -110,6 +110,13 @@ A complete list of the features in the current Tony's Life v5.0 — AUBBOOM game
 - **Windows and HUD widgets can be moved, minimized, and closed**, and reopened from the 🧩 HUD drawer or Settings. Display modes: Full-Screen, Windowed, Minimized.
 - **Minimap** that fills its whole window, including after drag-resizing.
 - **Skills & Items bar** above the bottom toolbar, with **Interact**, **Customize**, quick-use items, and **Aegis Heal**.
+- **Customizable bars:** each of the five bar tabs — ⚡ **Skills**, 🎒 **Items**, ✨ **Actions**, 🤖 **Auto**, and 🤝 **Friends/Group** — has its own **⚙️ Customize** button to assign, swap, add, remove, and reorder buttons (◀ ▶, ✕, ↺ Reset to Default), saved per character.
+  - **Skills:** assign any learned School skill or known spell to a slot; unlearned skills show as locked.
+  - **Items:** assign usable items from the backpack; each button shows a **×N** counter of how many you carry, and dims at ×0 until you get the item again.
+  - **Actions:** add actions not on the bar by default (Quick Heal, Backpack, Craft, World Map, Waystones, Market Board, Clans, Help, Switch Character, and more) and organize them.
+  - **Auto:** Auto Attack, Auto Distance (3t / 5t / 7t / Max), Auto Loot, Auto Craft, Auto Gather, and Follow Creatures, plus optional Creatures / PvP Players targets and Auto Setup.
+  - **Friends/Group:** Friends, Group, Follow, Add Friend, Invite, Whisper, and Trade, plus optional Nearby, Stop Follow, Market Board, Clans, Social Window, and Leave Group.
+- **👣 Follow Player:** follow any nearby player — a friend, a group member, or a non-friend / non-group player (nearby adventurers in Single Player) — trailing about 1 tile behind. Stops on manual movement, with the Stop button on the 👣 Following pill, or automatically when the target leaves, enters a building, changes area, goes out of range, or you get stuck.
 - **Easy Actions tab** (formerly Gather).
 - **❓ Help glossary:** a **❓ Help** button at the end of the bottom toolbar opens a searchable Help & Glossary window with 860 entries covering buttons and controls, creatures and monsters, items and resources, crafting recipes with exact combinations, quests and progression, and towns and activities (including Blackjack, Texas Hold'em, 2-player Chess, and the Aubboom Wishing Fountain). It has category pills, a result count, and closes with ×, Esc, or an outside tap. It runs only on your device.
 - **6-hub bottom toolbar:** 🎒 Bag · ⚔️ Adventures · 🛡️ Social · 🏪 Economy · 🗺️ Map · ⚙️ Settings, plus the **🎥 Camera** menu (camera controls and Window / Minimize / Full-Screen).

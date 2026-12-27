@@ -6874,6 +6874,14 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -14185,6 +14193,9 @@ setInterval(() => {
       classMaster: P.classMaster || null,
       waystones: P.waystones || null,
       supporterPrefs: P.supporterPrefs || null,
+      // mod54: customized Skills / Items / Actions / Auto bars (per character)
+      customBars: (window.TL_CUSTOM_BARS && typeof window.TL_CUSTOM_BARS.exportState === 'function')
+        ? window.TL_CUSTOM_BARS.exportState() : undefined,
       _acSig: (window.TONY_ANTICHEAT && window.TONY_ANTICHEAT.signData)
         ? window.TONY_ANTICHEAT.signData({ name: P.name, gold: P.gold, level: P.level, hp: P.hp, atk: P.atk })
         : undefined,
@@ -14204,6 +14215,9 @@ setInterval(() => {
     if (snap.classMaster) P.classMaster = snap.classMaster;
     if (snap.waystones) P.waystones = snap.waystones;
     if (snap.supporterPrefs) P.supporterPrefs = snap.supporterPrefs;
+    if (snap.customBars && window.TL_CUSTOM_BARS && typeof window.TL_CUSTOM_BARS.importState === 'function') {
+      try { window.TL_CUSTOM_BARS.importState(snap.customBars, snap.name); } catch (_) {}
+    }
     if (snap.mmo && window.TL_MMO && window.TL_MMO.state) {
       Object.assign(window.TL_MMO.state, snap.mmo);
     }
@@ -23324,7 +23338,7 @@ setInterval(() => {
 
   // ---------- Which elements are "windows" ----------
   const WINDOW_IDS = ['tlSchoolModal','tlLootModal','tlPvpModal','tlSocialModal','tlRealmModal','tlCourtModal','tlAuthModal','tlInspectWrap','tlCycModal','tlTameModal','tlClassModal','tlHelpModal','tlMenuDrawer','tlFHModal','tlInvitePrompt','autoAtkPop'];
-  const CARD_OF = { tlAuthModal: '#tlAuthCard', tlInspectWrap: '#tlInspectCard', tlTameModal: '.tm-box', tlClassModal: '.cm-box', tlHelpModal: '#tlHelpCard', tlCosmeticModal: '#tlCosCard', tlInvitePrompt: ':scope > *' };
+  const CARD_OF = { tlAuthModal: '#tlAuthCard', tlInspectWrap: '#tlInspectCard', tlTameModal: '.tm-box', tlClassModal: '.cm-box', tlHelpModal: '#tlHelpCard', tlCosmeticModal: '#tlCosCard', tl54Modal: '#tl54Card', tl54SocModal: '#tl54SocCard', tlInvitePrompt: ':scope > *' };
 
   function isShown(el) {
     if (!el || !el.isConnected) return false;
@@ -25194,14 +25208,16 @@ setInterval(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
       if (raw && Array.isArray(raw.quickItems) && raw.quickItems.length === 5) {
-        state.quickItems = raw.quickItems.map((x, i) => x || DEFAULT_QUICK_ITEMS[i]);
+        // mod54: null = a slot the player deliberately cleared (stays empty instead of refilling with the default)
+        state.quickItems = raw.quickItems.map((x) => (x === null ? null : (x || null)));
+        if (!raw.clearedOk) state.quickItems = state.quickItems.map((x, i) => x || DEFAULT_QUICK_ITEMS[i]);
       }
       if (raw && (raw.mode === 'skills' || raw.mode === 'items')) state.mode = raw.mode;
     } catch (_) {}
   }
   function saveState() {
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify({ mode: state.mode, quickItems: state.quickItems }));
+      localStorage.setItem(LS_KEY, JSON.stringify({ mode: state.mode, quickItems: state.quickItems, clearedOk: true }));
     } catch (_) {}
   }
   loadState();
@@ -25848,6 +25864,7 @@ setInterval(() => {
     if (hq && hq.textContent !== String(hc)) hq.textContent = String(hc);
     healBtn.classList.toggle('empty', hc <= 0);
     skillsEl.querySelectorAll('.sib-btn[data-skill]').forEach((b) => {
+      if (window.TL_CUSTOM_BARS) return; // mod54 renders cooldown for the customized slot contents
       const sk = SKILLS.find(s => s.id === b.dataset.skill);
       if (!sk) return;
       const rem = Math.max(0, (state.cdUntil[sk.id] || 0) - now);
@@ -25861,7 +25878,7 @@ setInterval(() => {
       const nm = (id && ITEMS && ITEMS[id]) ? ITEMS[id].n : 'Empty';
       b.querySelector('.sib-ic').textContent = itemIcon(id);
       b.querySelector('.sib-nm').textContent = nm.length > 9 ? nm.slice(0, 8) + '…' : nm;
-      b.querySelector('.sib-qty').textContent = String(qty);
+      b.querySelector('.sib-qty').textContent = id ? ('×' + qty) : '';
       b.style.opacity = qty > 0 ? '1' : '0.58';
     });
   }
@@ -25943,6 +25960,18 @@ setInterval(() => {
     useQuickSlot,
     setMode,
     openSlotPicker,
+    // mod54 hooks: customizable Items bar
+    getQuickItems: () => state.quickItems.slice(),
+    setQuickItems: (arr) => {
+      if (!Array.isArray(arr)) return false;
+      state.quickItems = [0, 1, 2, 3, 4].map(i => (typeof arr[i] === 'string' && arr[i]) ? arr[i] : null);
+      saveState();
+      try { updateBarUI(); } catch (_) {}
+      return true;
+    },
+    itemCount,
+    itemIcon,
+    refresh: () => { try { updateBarUI(); } catch (_) {} },
     getState: () => ({ mode: state.mode, quickItems: state.quickItems.slice(), cdUntil: Object.assign({}, state.cdUntil) })
   };
 })();
@@ -27999,6 +28028,7 @@ setInterval(() => {
     setPhase: (p) => { weatherState.phase = Number(p) || 0; },
     sellAllJunk,
     spawnGroundLoot,
+    groundLoot, // mod54: Auto Loot reads nearby ground drops
     getConfig: () => Object.assign({}, cfg)
   };
 })();
@@ -30631,7 +30661,7 @@ setInterval(() => {
   const CARD_OF = {
     panel: null, sheetWrap: '#sheet', tlAuthModal: '#tlAuthCard', tlInspectWrap: '#tlInspectCard', tlTameModal: '.tm-box', tlClassModal: '.cm-box',
     tlHelpModal: '#tlHelpCard', tlCosmeticModal: '#tlCosCard', tlQuickItemModal: '#tlQuickItemCard', tlExpModal: '#tlExpCard', tlDuelTradeModal: '#tlDuelTradeCard',
-    tlRulesModal: '#tlRulesCard', tlInvitePrompt: ':scope > *'
+    tlRulesModal: '#tlRulesCard', tl54Modal: '#tl54Card', tl54SocModal: '#tl54SocCard', tlInvitePrompt: ':scope > *'
   };
   function visible(el) {
     if (!el || !el.isConnected) return false;
@@ -39767,10 +39797,13 @@ setInterval(() => {
       ['🎥 Camera (toolbar)', 'Opens camera controls: Rotate Left, Tilt / Angle, Rotate Right, Zoom Out, Reset Camera, Zoom In, and display modes Window, Minimize and Full-Screen.', 'camera toolbar zoom rotate'],
       ['⚙️ Settings (toolbar)', 'Opens Settings with 5 tabs: 🎮 Gameplay, ✨ Visual Effects, 🧩 HUD Layout, 🎵 Audio & Music and 👤 Account. The ▾ caret opens Saves, Save Now and Game Menu.', 'settings toolbar options'],
       ['⋮⋮ Drag handle (toolbar)', 'Drag to move the bottom toolbar. The – button minimizes it and × hides it (reopen from Settings → HUD Layout & Widgets).', 'move minimize hide toolbar'],
-      ['⚡ Skills (skill bar tab)', 'Shows the Skills page of the bar above the toolbar: 💚 Heal, ✋ Interact, and active skills Dash, Whirlwind, Arcane Nova, Aegis Heal and Frenzy.', 'skills bar tab'],
-      ['🎒 Items (skill bar tab)', 'Shows the Items page: quick-use items such as potions, Lockpick, Torch, Town Recall Scroll and Bandages. Tap ⚙ to assign quick-use items.', 'items bar quick use tab'],
-      ['✨ Actions (skill bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look and ✋ Interact.', 'actions gather bar tab'],
-      ['⚙️ Customize Skill Bar', 'Choose which buttons appear on the Skills, Items and Actions pages and their order.', 'customize skill bar'],
+      ['⚡ Skills (skill bar tab)', 'Shows the Skills page of the bar above the toolbar: 💚 Heal, ✋ Interact, and active skills Dash, Whirlwind, Arcane Nova, Aegis Heal and Frenzy. Tap ⚙️ Customize on the bar to put any learned School skill or known spell into a slot, swap slots, or reorder them with ◀ ▶. Unlearned skills are shown as locked and cannot be assigned. Keys 1–5 use the slots.', 'skills bar tab customize learned known spells'],
+      ['🎒 Items (skill bar tab)', 'Shows the Items page: quick-use items such as potions, Lockpick, Torch, Town Recall Scroll and Bandages. Tap ⚙️ Customize on the bar to assign any usable item from your backpack to a slot. Each button shows a ×N counter of how many you carry (how many times you can use it); at ×0 the slot dims and stays assigned, and it refills when you get the item again.', 'items bar quick use tab customize backpack counter'],
+      ['✨ Actions (skill bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look and ✋ Interact. Tap ⚙️ Customize on the bar to add other actions (Quick Heal, Backpack, Character, Craft, World Map, Waystones, Market Board, Summons, Social, Clans, Slayer, Daily Goals, Help, Menu, Switch Character and more), remove actions, or reorder them.', 'actions gather bar tab customize'],
+      ['⚙️ Customize (on each bar)', 'Every bar — Skills, Items, Actions, Auto and Friends/Group — has its own ⚙️ Customize button. Pick a slot, tap an option to assign it, use ◀ ▶ to move it, ✕ to remove it, and ↺ Reset to Default to restore the original layout. Layouts are saved per character on your device.', 'customize skill bar slots reorder reset'],
+      ['🤖 Auto (skill bar tab)', 'Shows the Auto bar: ⚔️ Auto Attack, 🏹 Auto Distance (with the 3t / 5t / 7t / Max distance pill), 💰 Auto Loot, ⚒️ Auto Craft, 🔁 Auto Gather and 🏃 Follow Creatures. ⚙️ Customize can also add 👹 Creatures and ☠️ PvP Players targets and ⚙️ Auto Setup. Buttons highlight while their auto option is on.', 'auto bar auto attack loot craft gather customize'],
+      ['🤝 Friends/Group (skill bar tab)', 'Shows the Friends/Group bar: 🤝 Friends, 🟢 Group, 👣 Follow, ➕ Add Friend, 📨 Invite, 💬 Whisper and ⚖️ Trade. ⚙️ Customize can also add 📍 Nearby, 🛑 Stop Follow, 🏪 Market Board, 🛡️ Clans, 👥 Social Window and 🚪 Leave Group. Friends shows how many friends are nearby, and Group shows pending invites or member count.', 'friends group bar social customize clans'],
+      ['👣 Follow Player', 'Follow any nearby player — a friend, a group member, or someone who is not a friend or group member (in Single Player, nearby adventurers). Open 👣 Follow on the Friends/Group bar and pick from Friends nearby, Group members nearby, or Other nearby players. Your character trails about 1 tile behind the target. Follow stops when you move manually, tap Stop on the 👣 Following pill, or when the target leaves, disconnects, enters a building, changes area, goes out of range, or you get stuck.', 'follow player friends group stranger trail stop'],
       ['💚 Heal [Q]', 'Quick-Heal: uses your best healing potion or food. Hotkey Q.', 'heal quick heal potion'],
       ['✋ Interact', 'Uses the nearest interactive object: enters buildings, talks to NPCs and totems, makes a wish at the Aubboom Wishing Fountain, fishes, chops, mines, forages, opens loot or plays a pub table. It is on both the Skills page and the Actions page, and its label changes to show what is in range (for example Chop or Enter).', 'interact use enter'],
       ['💨 Dash', 'Active skill (key 1): burst dash 3.5 tiles toward your facing or target with brief dodge immunity.', 'dash skill dodge'],
@@ -41781,12 +41814,14 @@ setInterval(() => {
     }
 
     // Auto-pickup nearby authoritative ground loot bags
+    // mod54: the Auto bar's Auto Loot toggle can switch this off (default ON = original behaviour)
     const curInt = getCurInterior();
     const z = window.TL_ZONES && window.TL_ZONES.active;
     const px = z ? z.px : (P && P.x) || 0;
     const py = z ? z.py : (P && P.y) || 0;
     for (const l of lootMap.values()) {
       if ((l.interior || null) !== (curInt || null)) continue;
+      if (window.TL_AUTO_LOOT_ENABLED === false) continue;
       if (Math.hypot(px - l.x, py - l.y) <= 1.8) {
         pickupLoot(l.id);
       }
@@ -42183,6 +42218,1475 @@ setInterval(() => {
     messages: { weapon: NO_WEAPON_WARN, ranged: NO_RANGED_WARN },
     err: () => window.__tlWeaponGateErr || null
   };
+})();
+
+</script>
+<script>
+/* mod54-custom-bars.js — tony juice 420 — Customizable Skills, Items, Actions bars + new Auto bar
+   References: RS3 action bar (slot-first assignment, numbered slots, lockable layout), Tibia action bars
+   (assign spell/object per slot, item counts, per-character presets), FFXIV hotbars (replace on assign,
+   swap), WoW/Minecraft hotbars (stack count badge, dimmed empty slot that refills when re-acquired). */
+(() => {
+  'use strict';
+  if (window.TL_CUSTOM_BARS) return;
+
+  const LS_PREFIX = 'tlCustomBarsV54:';
+  const PAGES = ['skills', 'items', 'actions', 'auto', 'social'];
+  const DEFAULT_SKILLS = ['core:dash', 'core:whirlwind', 'core:fireball', 'core:aegis', 'core:frenzy'];
+  const DEFAULT_ITEMS = ['health_potion', 'lockpick', 'torch', 'recall_scroll', 'bandage'];
+  const DEFAULT_ACTIONS = ['gather:chop', 'gather:mine', 'gather:fish', 'gather:forage', 'gather:auto', 'look', 'interact'];
+  const DEFAULT_AUTO = ['auto:attack', 'auto:distance', 'auto:loot', 'auto:craft', 'auto:gather', 'auto:follow'];
+
+  // ================= Friends/Group bar + Follow Player =================
+  // Design shaped by player feedback: Tibia players like Follow for being carried/lag but note manual
+  // movement is more responsive -> manual input instantly cancels. OSRS: Follow cancels on click-to-walk,
+  // followers get stuck on obstacles -> stuck auto-cancel. WoW: /follow cancels on forward/back movement,
+  // only within range -> range auto-cancel. Trail 1 tile behind to avoid stacking/"dancing".
+  const FOLLOW = { target: null, kind: null, lastSeen: 0, lastPos: null, stuckSince: 0, zoneKey: null, lastWalkAt: 0, armed: false, hist: [] };
+  const isOnlineRealm = () => { try { return !!(S && S.net && S.net.mode !== 'single' && S.net.ready); } catch (_) { return false; } };
+  function zoneKey() {
+    try { const z = window.TL_ZONES && TL_ZONES.active; if (!z) return 'world'; return (z.kind || 'zone') + ':' + (z.id || z.name || z.label || '') + ':' + (z.floor || 0); } catch (_) { return 'world'; }
+  }
+  function onlinePeople() {
+    const out = [];
+    const seen = new Set();
+    try {
+      if (typeof S !== 'undefined' && S && Array.isArray(S.others)) {
+        for (const o of S.others) {
+          if (!o || !o.name || seen.has(o.name) || (running() && o.name === P.name)) continue;
+          seen.add(o.name);
+          out.push({ name: o.name, x: Number(o.x), y: Number(o.y), lv: o.level || 1, ai: false, ref: o, interior: o.interior || null });
+        }
+      }
+    } catch (_) {}
+    try {
+      if (window.TL_PVP && TL_PVP.getAiPlayers) for (const a of TL_PVP.getAiPlayers()) {
+        if (!a || !a.name || a.hp <= 0 || seen.has(a.name)) continue;
+        seen.add(a.name);
+        out.push({ name: a.name, x: a.x, y: a.y, lv: a.lv || 1, ai: true, ref: a, interior: null });
+      }
+    } catch (_) {}
+    return out;
+  }
+  function friendsList() { try { return (window.TL_SOCIAL && Array.isArray(TL_SOCIAL.getFriends())) ? TL_SOCIAL.getFriends().slice() : []; } catch (_) { return []; } }
+  function groupInfo() { try { return (window.TL_SOCIAL && TL_SOCIAL.getGroup()) || null; } catch (_) { return null; } }
+  function invitesList() { try { return (window.TL_SOCIAL && TL_SOCIAL.getInvites()) || []; } catch (_) { return []; } }
+  function relationTags(name) {
+    const t = [];
+    if (friendsList().includes(name)) t.push('🤝 Friend');
+    const g = groupInfo();
+    if (g && Array.isArray(g.members) && g.members.includes(name)) t.push('🟢 Group');
+    return t;
+  }
+  function distTo(p) { return Math.hypot(P.x - p.x, P.y - p.y); }
+
+  function followNotice(t, k) { toast(t, k); chat(t.replace(/^👣 /, '👣 ')); }
+  function stopFollow(reason) {
+    if (!FOLLOW.target) return;
+    const nm = FOLLOW.target;
+    FOLLOW.target = null; FOLLOW.kind = null; FOLLOW.hist = [];
+    try { if (P) { P.path = null; P.tx = null; P.ty = null; } } catch (_) {}
+    followNotice('👣 Stopped following ' + nm + (reason ? ' — ' + reason : '') + '.', reason ? '' : '');
+    updateFollowPill();
+  }
+  function startFollow(name) {
+    if (!running()) return false;
+    const p = onlinePeople().find(x => x.name === name);
+    if (!p) {
+      if (!isOnlineRealm() && !onlinePeople().length) followNotice('👣 Nobody nearby to follow — in Single Player you can follow nearby adventurers. Join the Online Realm to follow other players.', 'bad');
+      else followNotice('👣 ' + name + ' is not nearby right now.', 'bad');
+      return false;
+    }
+    if (zoneKey() !== 'world' && p.ai) { followNotice('👣 You can only follow players outside buildings and dungeons in Single Player.', 'bad'); return false; }
+    const d = distTo(p);
+    if (d > 20) { followNotice('👣 ' + name + ' is too far away to follow (' + d.toFixed(0) + ' tiles). Move closer first.', 'bad'); return false; }
+    FOLLOW.target = name; FOLLOW.kind = p.ai ? 'ai' : 'player';
+    FOLLOW.lastSeen = Date.now(); FOLLOW.stuckSince = 0; FOLLOW.zoneKey = zoneKey(); FOLLOW.hist = [];
+    FOLLOW.lastPos = { x: P.x, y: P.y };
+    const tags = relationTags(name);
+    followNotice('👣 Now following ' + name + (tags.length ? ' (' + tags.join(', ') + ')' : ' (not a friend or group member)') + '. Move manually to stop.', 'good');
+    closeSoc();
+    updateFollowPill();
+    return true;
+  }
+  function followTick() {
+    updateFollowPill();
+    if (!FOLLOW.target) return;
+    if (!running()) { FOLLOW.target = null; return; }
+    if (zoneKey() !== FOLLOW.zoneKey) return stopFollow('you changed area');
+    const p = onlinePeople().find(x => x.name === FOLLOW.target);
+    const now = Date.now();
+    if (!p) {
+      if (now - FOLLOW.lastSeen > 4000) return stopFollow(FOLLOW.target + ' left or disconnected');
+      return;
+    }
+    FOLLOW.lastSeen = now;
+    if (p.interior && zoneKey() === 'world') return stopFollow(p.name + ' entered a building');
+    const d = distTo(p);
+    if (d > 22) return stopFollow(p.name + ' is out of range');
+    // Track the target's trail; aim for a point ~1 tile behind them along their path.
+    const h = FOLLOW.hist;
+    if (!h.length || Math.hypot(h[h.length - 1].x - p.x, h[h.length - 1].y - p.y) > 0.35) h.push({ x: p.x, y: p.y });
+    if (h.length > 40) h.shift();
+    if (d <= 1.35) { FOLLOW.stuckSince = 0; FOLLOW.lastPos = { x: P.x, y: P.y }; return; }
+    let goal = { x: p.x, y: p.y };
+    let acc = 0;
+    for (let i = h.length - 1; i > 0; i--) {
+      acc += Math.hypot(h[i].x - h[i - 1].x, h[i].y - h[i - 1].y);
+      if (acc >= 1.0) { goal = h[i - 1]; break; }
+    }
+    if (goal === h[h.length - 1] || Math.hypot(goal.x - p.x, goal.y - p.y) < 0.5) {
+      // Target hasn't moved enough to leave a trail: stand 1 tile toward our side.
+      const dx = P.x - p.x, dy = P.y - p.y, dd = Math.hypot(dx, dy) || 1;
+      goal = { x: p.x + dx / dd * 1.0, y: p.y + dy / dd * 1.0 };
+    }
+    if (now - FOLLOW.lastWalkAt > 450) {
+      FOLLOW.lastWalkAt = now;
+      try { if (typeof walkTo === 'function') walkTo(P, goal.x, goal.y); } catch (_) {}
+    }
+    // Smooth trailing step (keeps pace even when tile pathing lags), only onto walkable ground.
+    try {
+      const dt = Math.min(0.3, (now - (FOLLOW.lastStepAt || now)) / 1000);
+      FOLLOW.lastStepAt = now;
+      const gx = goal.x - P.x, gy = goal.y - P.y, gd = Math.hypot(gx, gy);
+      if (gd > 0.15 && dt > 0) {
+        const step = Math.min(gd, 4.2 * dt);
+        const nx = P.x + gx / gd * step, ny = P.y + gy / gd * step;
+        let ok = true;
+        if (zoneKey() === 'world' && typeof W !== 'undefined' && W && typeof IDX === 'function') {
+          const tx = Math.floor(nx), ty = Math.floor(ny);
+          if (tx < 0 || ty < 0 || tx >= W.w || ty >= W.h) ok = false;
+          else { const idx = IDX(tx, ty); if (W.occ && W.occ[idx]) ok = false; if (typeof WALKABLE !== 'undefined' && !WALKABLE.has(W.biome[idx])) ok = false; }
+        }
+        if (ok) { P.x = nx; P.y = ny; }
+      }
+    } catch (_) {}
+    // Stuck detection: not getting closer and barely moving for 5s.
+    const moved = FOLLOW.lastPos ? Math.hypot(P.x - FOLLOW.lastPos.x, P.y - FOLLOW.lastPos.y) : 1;
+    if (moved < 0.15 && d > 1.6) { if (!FOLLOW.stuckSince) FOLLOW.stuckSince = now; else if (now - FOLLOW.stuckSince > 5000) return stopFollow('you got stuck'); }
+    else FOLLOW.stuckSince = 0;
+    FOLLOW.lastPos = { x: P.x, y: P.y };
+  }
+  function updateFollowPill() {
+    let pill = document.getElementById('tl54FollowPill');
+    if (!pill) {
+      pill = document.createElement('div');
+      pill.id = 'tl54FollowPill';
+      pill.innerHTML = '<span id="tl54FollowTxt"></span><button type="button" id="tl54FollowStop">✖ Stop</button>';
+      document.body.appendChild(pill);
+      pill.querySelector('#tl54FollowStop').addEventListener('click', (e) => { e.stopPropagation(); stopFollow(''); });
+    }
+    const show = !!(FOLLOW.target && running());
+    pill.classList.toggle('show', show);
+    if (show) { const t = pill.querySelector('#tl54FollowTxt'); const txt = '👣 Following: ' + FOLLOW.target; if (t.textContent !== txt) t.textContent = txt; }
+    if (FOLLOW.armed) pill.classList.add('show'), (pill.querySelector('#tl54FollowTxt').textContent = '👣 Tap a player in the world to follow');
+  }
+  // Manual movement cancels follow (WASD / arrows / joystick / click-to-walk)
+  const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
+  window.addEventListener('keydown', (e) => {
+    if (!FOLLOW.target) return;
+    const tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea') return;
+    if (MOVE_KEYS.includes(String(e.key).toLowerCase())) stopFollow('you moved manually');
+  }, true);
+  document.addEventListener('pointerdown', (e) => {
+    const t = e.target;
+    if (!t) return;
+    if (FOLLOW.armed && t.id === 'cv') {
+      FOLLOW.armed = false;
+      const hit = pickPlayerAtScreen(e.clientX, e.clientY);
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (hit) startFollow(hit.name); else followNotice('👣 No player there — Follow cancelled.', 'bad');
+      updateFollowPill();
+      return;
+    }
+    if (!FOLLOW.target) return;
+    if (t.id === 'cv' || (t.closest && t.closest('#joystick,#tlJoystick,.joystick,[id*="oy"]'))) stopFollow('you moved manually');
+  }, true);
+
+  function pickPlayerAtScreen(cx, cy) {
+    let best = null, bd = 48;
+    for (const p of onlinePeople()) {
+      try {
+        const s = worldToScreen(p.x, p.y, 0);
+        const d = Math.min(Math.hypot(cx - s[0], cy - s[1]), Math.hypot(cx - s[0], cy - (s[1] - 24)));
+        if (d < bd) { bd = d; best = p; }
+      } catch (_) {}
+    }
+    return best;
+  }
+
+  // ----- Social modal (Friends / Group / Follow picker / Whisper) -----
+  let socModal = null, socTab = 'friends', socPick = null, whisperTo = null;
+  function buildSoc() {
+    if (socModal) return;
+    socModal = document.createElement('div');
+    socModal.id = 'tl54SocModal';
+    socModal.className = 'tl-modal';
+    socModal.innerHTML = '<div id="tl54SocCard"><div class="h"><span class="t" id="tl54SocTitle">🤝 Friends/Group</span><button type="button" id="tl54SocX" aria-label="Close">✕</button></div>' +
+      '<div class="tabs" id="tl54SocTabs"></div><div class="b" id="tl54SocBody"></div>' +
+      '<div class="f"><button type="button" id="tl54SocClose">✕ Close</button></div></div>';
+    document.body.appendChild(socModal);
+    socModal.addEventListener('click', (e) => { if (e.target === socModal) closeSoc(); });
+    socModal.querySelector('#tl54SocX').addEventListener('click', closeSoc);
+    socModal.querySelector('#tl54SocClose').addEventListener('click', closeSoc);
+    socModal.querySelector('#tl54SocTabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-t]'); if (!b) return; socTab = b.dataset.t; renderSoc(); });
+    socModal.querySelector('#tl54SocBody').addEventListener('click', onSocClick);
+    socModal.querySelector('#tl54SocBody').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const inp = e.target;
+      if (inp && inp.id === 'tl54SocName') { e.preventDefault(); socNameAction(inp.dataset.mode, inp.value); }
+      if (inp && inp.id === 'tl54WhisperText') { e.preventDefault(); sendWhisper(whisperTo, inp.value); }
+      if (inp && inp.id === 'tl54GroupText') { e.preventDefault(); sendGroupChat(inp.value); }
+    });
+  }
+  function openSoc(tab) { buildSoc(); socTab = tab || 'friends'; socModal.classList.add('open'); renderSoc(); }
+  function closeSoc() { if (socModal) socModal.classList.remove('open'); }
+  function socNameAction(mode, val) {
+    const nm = String(val || '').trim();
+    if (!nm) return;
+    try {
+      if (mode === 'friend') TL_SOCIAL.addFriend(nm);
+      else if (mode === 'group') TL_SOCIAL.inviteToGroup(nm);
+      else if (mode === 'whisper') { whisperTo = nm; socTab = 'whisper'; }
+    } catch (_) {}
+    renderSoc();
+  }
+  function sendWhisper(to, text) {
+    const t = String(text || '').trim();
+    if (!to || !t) return;
+    const msg = '(to ' + to + ') ' + t;
+    try {
+      if (typeof chatPush === 'function') chatPush('main', P.name, msg);
+      if (S.net && S.net.ready) S.net.send({ k: 'chat', name: P.name, text: '/w ' + to + ' ' + t, ch: 'main' });
+    } catch (_) {}
+    toast('💬 Whisper to ' + to + ': ' + t, 'good');
+    if (!isOnlineRealm()) toast('Whispers reach other players in the Online Realm.', '');
+    renderSoc();
+  }
+  function sendGroupChat(text) {
+    const t = String(text || '').trim();
+    const g = groupInfo();
+    if (!t) return;
+    if (!g) { toast('Create or join a Group first.', 'bad'); return; }
+    try { TL_SOCIAL.sendSocial({ op: 'group_chat', groupId: g.id, text: t }); } catch (_) {}
+    try { if (window.TL_CHAT_EVENTS) TL_CHAT_EVENTS.log('server', '🟢 [Group] ' + P.name + ': ' + t, 'Group'); } catch (_) {}
+    toast('🟢 Group: ' + t, 'good');
+    renderSoc();
+  }
+  function leaveGroup() {
+    const g = groupInfo();
+    if (!g) { toast('You are not in a group.', 'bad'); return; }
+    try {
+      // Use mod5's own Leave Group button so its in-memory group state is cleared and synced.
+      const wasOpen = (() => { const m = document.getElementById('tlSocialModal'); return m && getComputedStyle(m).display !== 'none'; })();
+      if (typeof window.openSocial === 'function') window.openSocial();
+      const btn = document.querySelector('#tlSocialModal [data-sa="leave"]');
+      if (btn) btn.click();
+      if (!wasOpen) { const m = document.getElementById('tlSocialModal'); if (m) m.style.display = 'none'; }
+    } catch (_) {}
+    toast('Left the group.', '');
+    renderSoc();
+  }
+  function playerRow(p, mode) {
+    const tags = relationTags(p.name);
+    const d = running() ? distTo(p) : 0;
+    let acts = '';
+    if (mode === 'follow') acts = '<button type="button" class="a" data-f="follow" data-n="' + esc(p.name) + '">👣 Follow</button>';
+    else {
+      acts = '<button type="button" class="a" data-f="follow" data-n="' + esc(p.name) + '">👣 Follow</button>' +
+        (friendsList().includes(p.name) ? '<button type="button" class="a" data-f="unfriend" data-n="' + esc(p.name) + '">✖ Friend</button>' : '<button type="button" class="a" data-f="friend" data-n="' + esc(p.name) + '">🤝 Add Friend</button>') +
+        '<button type="button" class="a" data-f="invite" data-n="' + esc(p.name) + '">🟢 Invite</button>' +
+        '<button type="button" class="a" data-f="whisper" data-n="' + esc(p.name) + '">💬 Whisper</button>';
+    }
+    return '<div class="prow"><span class="n">🟢 <b>' + esc(p.name) + '</b> <small>Lv' + esc(p.lv) + ' · ' + d.toFixed(1) + ' tiles' + (p.ai ? ' · Adventurer' : '') + (tags.length ? ' · ' + tags.join(' · ') : '') + '</small></span>' + acts + '</div>';
+  }
+  function renderSoc() {
+    if (!socModal) return;
+    const tabs = [['friends', '🤝 Friends'], ['group', '🟢 Group'], ['follow', '👣 Follow'], ['nearby', '📍 Nearby'], ['whisper', '💬 Whisper']];
+    socModal.querySelector('#tl54SocTabs').innerHTML = tabs.map(([k, l]) => '<button type="button" data-t="' + k + '"' + (k === socTab ? ' class="on"' : '') + '>' + l + '</button>').join('');
+    const body = socModal.querySelector('#tl54SocBody');
+    const people = onlinePeople();
+    const onlineNames = new Set(people.map(p => p.name));
+    let html = '';
+    if (socTab === 'friends') {
+      const fr = friendsList();
+      html += '<div class="tip">Your Friends (VIP) list with online status. Works for friends and anyone else nearby.</div>';
+      html += fr.map(n => {
+        const p = people.find(x => x.name === n);
+        if (p) return playerRow(p, 'friends');
+        return '<div class="prow"><span class="n">⚫ <b>' + esc(n) + '</b> <small>Offline</small></span><button type="button" class="a" data-f="whisper" data-n="' + esc(n) + '">💬 Whisper</button><button type="button" class="a" data-f="unfriend" data-n="' + esc(n) + '">✖ Remove</button></div>';
+      }).join('') || '<div class="tip">No friends yet. Add one by name or from Nearby.</div>';
+      html += '<div class="prow"><input type="text" id="tl54SocName" data-mode="friend" placeholder="Player name"><button type="button" class="a" data-f="addname" data-mode="friend">🤝 Add Friend</button></div>';
+      const inv = invitesList().filter(i => i && i.kind === 'friend');
+      if (inv.length) html += '<div class="tip">Friend requests: ' + inv.map(i => esc(i.from)).join(', ') + ' — open Social to accept.</div>';
+    } else if (socTab === 'group') {
+      const g = groupInfo();
+      const inv = invitesList().filter(i => i && i.kind === 'group');
+      if (inv.length) {
+        html += '<div class="tip">Pending group invites:</div>' + inv.map((i, idx) => '<div class="prow"><span class="n">🟢 ' + esc(i.from) + ' <small>' + esc(i.groupName || '') + '</small></span><button type="button" class="a" data-f="accept" data-i="' + invitesList().indexOf(i) + '">✓ Accept</button><button type="button" class="a" data-f="decline" data-i="' + invitesList().indexOf(i) + '">✖ Decline</button></div>').join('');
+      }
+      if (g) {
+        html += '<div class="tip"><b>' + esc(g.name || 'Group') + '</b> · Leader: ' + esc(g.leader || '') + '</div>';
+        html += (g.members || []).map(m => {
+          const p = people.find(x => x.name === m);
+          if (m === P.name) return '<div class="prow"><span class="n">🟢 <b>' + esc(m) + '</b> <small>(You)</small></span></div>';
+          if (p) return playerRow(p, 'group');
+          return '<div class="prow"><span class="n">⚫ <b>' + esc(m) + '</b> <small>Offline</small></span></div>';
+        }).join('');
+        html += '<div class="prow"><input type="text" id="tl54GroupText" placeholder="Group chat message"><button type="button" class="a" data-f="groupchat">🟢 Send</button></div>';
+        html += '<div class="prow"><span class="n">Leave this group</span><button type="button" class="a" data-f="leave">🚪 Leave Group</button></div>';
+      } else html += '<div class="tip">You are not in a group. Invite a player to create one.</div>';
+      html += '<div class="prow"><input type="text" id="tl54SocName" data-mode="group" placeholder="Player name"><button type="button" class="a" data-f="addname" data-mode="group">🟢 Invite to Group</button></div>';
+      const near = people.filter(p => !g || !(g.members || []).includes(p.name));
+      if (near.length) html += '<div class="tip">Nearby players:</div>' + near.map(p => '<div class="prow"><span class="n">🟢 <b>' + esc(p.name) + '</b></span><button type="button" class="a" data-f="invite" data-n="' + esc(p.name) + '">🟢 Invite</button></div>').join('');
+    } else if (socTab === 'follow') {
+      html += '<div class="tip">Follow any nearby player — friends, group members, or strangers. You trail 1 tile behind. Moving manually (WASD, arrows, joystick or tap-to-walk) stops Follow.</div>';
+      if (FOLLOW.target) html += '<div class="prow"><span class="n">👣 Following: <b>' + esc(FOLLOW.target) + '</b></span><button type="button" class="a" data-f="stopfollow">✖ Stop</button></div>';
+      html += '<div class="prow"><span class="n">🎯 Tap a player in the world</span><button type="button" class="a" data-f="arm">Choose on screen</button></div>';
+      const fr = people.filter(p => friendsList().includes(p.name));
+      const g = groupInfo();
+      const gr = people.filter(p => g && (g.members || []).includes(p.name) && !fr.includes(p));
+      const ot = people.filter(p => !fr.includes(p) && !gr.includes(p));
+      html += '<div class="tip">🤝 Friends nearby</div>' + (fr.map(p => playerRow(p, 'follow')).join('') || '<div class="tip">None nearby.</div>');
+      html += '<div class="tip">🟢 Group members nearby</div>' + (gr.map(p => playerRow(p, 'follow')).join('') || '<div class="tip">None nearby.</div>');
+      html += '<div class="tip">📍 Other nearby players' + (isOnlineRealm() ? '' : ' / adventurers') + '</div>' + (ot.map(p => playerRow(p, 'follow')).join('') || '<div class="tip">' + (isOnlineRealm() ? 'No other players nearby.' : 'Nobody nearby. In Single Player you can follow nearby adventurers; join the Online Realm to follow other players.') + '</div>');
+    } else if (socTab === 'nearby') {
+      html += '<div class="tip">Players near you' + (isOnlineRealm() ? '' : ' (Single Player: adventurers)') + '.</div>';
+      html += people.slice().sort((a, b) => distTo(a) - distTo(b)).map(p => playerRow(p, 'nearby')).join('') || '<div class="tip">Nobody nearby.</div>';
+    } else if (socTab === 'whisper') {
+      const names = Array.from(new Set([...friendsList(), ...people.map(p => p.name)]));
+      if (!whisperTo) {
+        html += '<div class="tip">Choose who to whisper.</div>' + names.map(n => '<div class="prow"><span class="n">' + (onlineNames.has(n) ? '🟢' : '⚫') + ' <b>' + esc(n) + '</b></span><button type="button" class="a" data-f="whisper" data-n="' + esc(n) + '">💬 Whisper</button></div>').join('');
+        html += '<div class="prow"><input type="text" id="tl54SocName" data-mode="whisper" placeholder="Player name"><button type="button" class="a" data-f="addname" data-mode="whisper">💬 Whisper</button></div>';
+      } else {
+        html += '<div class="tip">Whisper to <b>' + esc(whisperTo) + '</b> <button type="button" class="a" data-f="whisperchange">Change</button></div>';
+        html += '<div class="prow"><input type="text" id="tl54WhisperText" placeholder="Message"><button type="button" class="a" data-f="whispersend">Send</button></div>';
+      }
+    }
+    body.innerHTML = html;
+  }
+  function onSocClick(e) {
+    const b = e.target.closest('button[data-f]'); if (!b) return;
+    const f = b.dataset.f, n = b.dataset.n;
+    try {
+      if (f === 'follow') startFollow(n);
+      else if (f === 'stopfollow') stopFollow('');
+      else if (f === 'arm') { FOLLOW.armed = true; closeSoc(); updateFollowPill(); toast('👣 Tap a player in the world to follow them.', ''); }
+      else if (f === 'friend') TL_SOCIAL.addFriend(n);
+      else if (f === 'unfriend') TL_SOCIAL.removeFriend(n);
+      else if (f === 'invite') TL_SOCIAL.inviteToGroup(n);
+      else if (f === 'whisper') { whisperTo = n; socTab = 'whisper'; }
+      else if (f === 'whisperchange') whisperTo = null;
+      else if (f === 'whispersend') { const i = socModal.querySelector('#tl54WhisperText'); sendWhisper(whisperTo, i && i.value); return; }
+      else if (f === 'groupchat') { const i = socModal.querySelector('#tl54GroupText'); sendGroupChat(i && i.value); return; }
+      else if (f === 'leave') { leaveGroup(); return; }
+      else if (f === 'accept') { const inv = invitesList()[Number(b.dataset.i)]; if (inv) TL_SOCIAL.acceptInvite(inv); }
+      else if (f === 'decline') { const inv = invitesList()[Number(b.dataset.i)]; if (inv) TL_SOCIAL.declineInvite(inv); }
+      else if (f === 'addname') { const i = socModal.querySelector('#tl54SocName'); socNameAction(b.dataset.mode, i && i.value); return; }
+    } catch (err) { window.__tl54Err = String(err); }
+    renderSoc();
+  }
+
+  const DEFAULT_SOCIAL = ['soc:friends', 'soc:group', 'soc:follow', 'soc:addfriend', 'soc:invite', 'soc:whisper', 'soc:trade'];
+  const SOCIAL_CATALOG = [
+    { id: 'soc:friends', icon: '🤝', name: 'Friends', group: 'Friends', desc: 'View friends and online status, add or remove friends.', run: () => openSoc('friends') },
+    { id: 'soc:group', icon: '🟢', name: 'Group', group: 'Group', desc: 'View group members, invites, group chat, leave group.', run: () => openSoc('group') },
+    { id: 'soc:follow', icon: '👣', name: 'Follow', group: 'Follow', desc: 'Follow any nearby player: friend, group member or stranger.', run: () => { if (FOLLOW.target) stopFollow(''); else openSoc('follow'); }, on: () => !!FOLLOW.target },
+    { id: 'soc:addfriend', icon: '➕', name: 'Add Friend', group: 'Friends', desc: 'Add a friend by name or from nearby players.', run: () => openSoc('friends') },
+    { id: 'soc:invite', icon: '📨', name: 'Invite', group: 'Group', desc: 'Invite a player to your group.', run: () => openSoc('group') },
+    { id: 'soc:whisper', icon: '💬', name: 'Whisper', group: 'Friends', desc: 'Send a private message to a player.', run: () => { whisperTo = null; openSoc('whisper'); } },
+    { id: 'soc:trade', icon: '⚖️', name: 'Trade', group: 'Trade', desc: 'Open player trading.', run: () => { try { TL_PZ.openTradeModal(); } catch (_) { try { TL_PACK50.openMarket(); } catch (__) {} } } },
+    { id: 'soc:nearby', icon: '📍', name: 'Nearby', group: 'Follow', desc: 'Nearby players with Follow, Friend, Invite and Whisper.', run: () => openSoc('nearby') },
+    { id: 'soc:stopfollow', icon: '🛑', name: 'Stop Follow', group: 'Follow', desc: 'Stop following.', run: () => { if (FOLLOW.target) stopFollow(''); else toast('You are not following anyone.', ''); } },
+    { id: 'soc:market', icon: '🏪', name: 'Market Board', group: 'Trade', desc: 'Open the Town Market Board.', run: () => { try { TL_PACK50.openMarket(); } catch (_) {} } },
+    { id: 'soc:clans', icon: '🛡️', name: 'Clans', group: 'Clans', desc: 'Open Clans.', run: () => { try { TL_EXPANSION.openClans(); } catch (_) {} } },
+    { id: 'soc:social', icon: '👥', name: 'Social Window', group: 'Friends', desc: 'Open the full Social window.', run: () => { try { window.openSocial(); } catch (_) {} } },
+    { id: 'soc:leave', icon: '🚪', name: 'Leave Group', group: 'Group', desc: 'Leave your current group.', run: () => leaveGroup() }
+  ];
+  function renderSocial() {
+    if (!socialPage) return;
+    for (const a of SOCIAL_CATALOG) {
+      let b = socialPage.querySelector('[data-tl54-social="' + a.id + '"]');
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sib-btn tl54-social';
+        b.dataset.tl54Social = a.id;
+        b.title = a.name + ' — ' + a.desc;
+        b.innerHTML = '<span class="sib-ic">' + a.icon + '</span><span class="sib-nm">' + esc(a.name) + '</span>';
+        b.addEventListener('click', (e) => { e.stopPropagation(); try { a.run(); } catch (err) { window.__tl54Err = String(err); } setTimeout(refreshBars, 30); });
+        socialPage.appendChild(b);
+      }
+      const pos = cfg.social.indexOf(a.id);
+      b.classList.toggle('tl54-hide', pos < 0);
+      const o = String(pos < 0 ? 900 : pos);
+      if (b.style.order !== o) b.style.order = o;
+      if (a.on) b.classList.toggle('on', !!a.on());
+      if (a.id === 'soc:follow') { const nm = b.querySelector('.sib-nm'); const t = FOLLOW.target ? 'Stop Follow' : 'Follow'; if (nm && nm.textContent !== t) nm.textContent = t; }
+      let badge = '';
+      if (a.id === 'soc:friends') { const ppl = onlinePeople(); badge = String(friendsList().filter(n => ppl.some(p => p.name === n)).length); }
+      if (a.id === 'soc:group') { const inv = invitesList().filter(i => i && i.kind === 'group').length; const g = groupInfo(); badge = inv ? String(inv) : (g ? String((g.members || []).length) : ''); }
+      let bd = b.querySelector('.tl54-badge');
+      if (badge && badge !== '0') { if (!bd) { bd = document.createElement('span'); bd.className = 'tl54-badge'; b.appendChild(bd); } if (bd.textContent !== badge) bd.textContent = badge; }
+      else if (bd) bd.remove();
+    }
+    const cust = document.getElementById('tl54Cust_social');
+    if (cust && socialPage.lastElementChild !== cust) socialPage.appendChild(cust);
+  }
+  const UTILITY = ['lockpick', 'torch', 'recall_scroll', 'bandage', 'elixir_power'];
+
+  const running = () => typeof S !== 'undefined' && S && S.running && typeof P !== 'undefined' && P;
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function toast(t, k) { try { if (typeof window.toast === 'function') window.toast(t, k); } catch (_) {} }
+  function chat(t) { try { if (window.TL_CHAT_EVENTS && TL_CHAT_EVENTS.log) TL_CHAT_EVENTS.log('server', t, 'Auto'); } catch (_) {} }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  // ---------------- State (per character) ----------------
+  function defaults() {
+    return { v: 1, skills: DEFAULT_SKILLS.slice(), items: DEFAULT_ITEMS.slice(), actions: DEFAULT_ACTIONS.slice(), auto: DEFAULT_AUTO.slice(), social: DEFAULT_SOCIAL.slice(), autoLoot: true };
+  }
+  let cfg = defaults();
+  let cfgChar = null;
+  let pendingImport = null; // { name, data }
+
+  function charKey() { return (typeof P !== 'undefined' && P && P.name) ? String(P.name) : '_default'; }
+  function sanitize(d) {
+    const out = defaults();
+    if (!d || typeof d !== 'object') return out;
+    if (Array.isArray(d.skills) && d.skills.length === 5) out.skills = d.skills.map(x => (typeof x === 'string' && x) ? x : null);
+    if (Array.isArray(d.items) && d.items.length === 5) out.items = d.items.map(x => (typeof x === 'string' && x) ? x : null);
+    if (Array.isArray(d.actions)) out.actions = d.actions.filter(x => typeof x === 'string' && ACTION_CATALOG.some(a => a.id === x)).filter((x, i, a) => a.indexOf(x) === i);
+    if (Array.isArray(d.auto)) out.auto = d.auto.filter(x => typeof x === 'string' && AUTO_CATALOG.some(a => a.id === x)).filter((x, i, a) => a.indexOf(x) === i);
+    if (Array.isArray(d.social)) out.social = d.social.filter(x => typeof x === 'string' && SOCIAL_CATALOG.some(a => a.id === x)).filter((x, i, a) => a.indexOf(x) === i);
+    if (typeof d.autoLoot === 'boolean') out.autoLoot = d.autoLoot;
+    return out;
+  }
+  function loadFor(name) {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(LS_PREFIX + name) || 'null'); } catch (_) {}
+    if (!d && pendingImport && pendingImport.name === name) d = pendingImport.data;
+    cfg = sanitize(d);
+    cfgChar = name;
+    if (pendingImport && pendingImport.name === name) pendingImport = null;
+    applyItemsToMod24();
+    syncAutoLootFlag();
+  }
+  function save() {
+    if (!cfgChar) return;
+    try { localStorage.setItem(LS_PREFIX + cfgChar, JSON.stringify(cfg)); } catch (_) {}
+    try { if (window.TL_ACCOUNTS && typeof TL_ACCOUNTS.markDirty === 'function') TL_ACCOUNTS.markDirty(); } catch (_) {}
+  }
+  function ensureChar() {
+    if (!running()) return;
+    const k = charKey();
+    if (k !== cfgChar) loadFor(k);
+  }
+
+  // ---------------- Skills catalog ----------------
+  const SPELL_ICONS = { fire: '🔥', frost: '❄️', lightning: '⚡', shadow: '🌑', holy: '✨', wind: '💨', earth: '🪨', poison: '☠️', astral: '🌟' };
+  function coreSkills() { return (window.TL_SKILLBAR && Array.isArray(TL_SKILLBAR.SKILLS)) ? TL_SKILLBAR.SKILLS : []; }
+  function schoolSkills() { return (window.TL_SKILLS && Array.isArray(TL_SKILLS.skills)) ? TL_SKILLS.skills : []; }
+  function schoolUnlocked(id) { try { return !!(window.TL_SKILLS && TL_SKILLS.isUnlocked && TL_SKILLS.isUnlocked(id)); } catch (_) { return false; } }
+  function abilityInfo(key) {
+    if (!key) return null;
+    const [kind, id] = key.split(':');
+    if (kind === 'core') {
+      const i = coreSkills().findIndex(s => s.id === id);
+      if (i < 0) return null;
+      const s = coreSkills()[i];
+      return { key, kind, id, idx: i, icon: s.icon, name: s.name, cost: s.mp, cd: s.cd, desc: s.desc, known: true, group: 'Active Skills' };
+    }
+    if (kind === 'school') {
+      const s = schoolSkills().find(x => x.id === id);
+      if (!s) return null;
+      return { key, kind, id, icon: s.icon, name: s.n, cost: s.cost, cd: s.cd, desc: s.activeDesc || '', known: schoolUnlocked(id), group: 'School Skills' };
+    }
+    if (kind === 'spell') {
+      const sp = (typeof SPELLS !== 'undefined') ? SPELLS[id] : null;
+      if (!sp) return null;
+      const known = !!(typeof P !== 'undefined' && P && Array.isArray(P.spells) && P.spells.includes(id));
+      return { key, kind, id, icon: SPELL_ICONS[sp.el] || '🔮', name: sp.n, cost: sp.cost, cd: 0, desc: sp.s || '', known, group: 'Known Spells' };
+    }
+    return null;
+  }
+  function skillCatalog() {
+    const known = [], locked = [];
+    for (const s of coreSkills()) { const a = abilityInfo('core:' + s.id); if (a) known.push(a); }
+    for (const s of schoolSkills()) { const a = abilityInfo('school:' + s.id); if (a) (a.known ? known : locked).push(a); }
+    if (typeof SPELLS !== 'undefined' && typeof P !== 'undefined' && P && Array.isArray(P.spells)) {
+      for (const id of P.spells) { const a = abilityInfo('spell:' + id); if (a && a.known) known.push(a); }
+    }
+    return { known, locked };
+  }
+  const schoolCd = {};   // school skill id -> { until, dur }
+  const spellCd = {};    // spell id -> until (small global cast delay)
+  function skillCdRemaining(key) {
+    const a = abilityInfo(key); if (!a) return { rem: 0, dur: 1 };
+    const now = Date.now();
+    if (a.kind === 'core') {
+      try { const st = TL_SKILLBAR.getState(); const until = st.cdUntil[a.id] || 0; return { rem: Math.max(0, until - now), dur: 1 }; } catch (_) { return { rem: 0, dur: 1 }; }
+    }
+    if (a.kind === 'school') { const c = schoolCd[a.id]; return { rem: c ? Math.max(0, c.until - now) : 0, dur: 1 }; }
+    if (a.kind === 'spell') return { rem: Math.max(0, (spellCd[a.id] || 0) - now), dur: 1 };
+    return { rem: 0, dur: 1 };
+  }
+  function castSlot(slot) {
+    if (!running()) return false;
+    const key = cfg.skills[slot];
+    if (!key) { openModal('skills', slot); return false; }
+    const a = abilityInfo(key);
+    if (!a) return false;
+    if (!a.known) { toast('🔒 ' + a.name + ' is not learned yet — unlock it at the School.', 'bad'); return false; }
+    if (a.kind === 'core') { try { return TL_SKILLBAR.useSkill(a.idx); } catch (_) { return false; } }
+    if (a.kind === 'school') {
+      const before = P.mp;
+      const cd = skillCdRemaining(key).rem;
+      try { TL_SKILLS.useSkill(a.id); } catch (_) {}
+      if (cd <= 0 && P.mp < before) schoolCd[a.id] = { until: Date.now() + Math.round((a.cd || 6) * 1000), dur: (a.cd || 6) * 1000 };
+      return true;
+    }
+    if (a.kind === 'spell') {
+      if ((spellCd[a.id] || 0) > Date.now()) return false;
+      const before = P.mp;
+      try { if (typeof ACT !== 'undefined' && ACT.castSpell) ACT.castSpell({ k: a.id }); } catch (_) {}
+      if (P.mp < before) spellCd[a.id] = Date.now() + 1200;
+      return true;
+    }
+    return false;
+  }
+
+  // ---------------- Items ----------------
+  function itemCount(id) {
+    if (!id) return 0;
+    try { if (window.TL_SKILLBAR && TL_SKILLBAR.itemCount) return TL_SKILLBAR.itemCount(id); } catch (_) {}
+    if (!running() || !Array.isArray(P.inv)) return 0;
+    return P.inv.filter(x => x && x.id === id).reduce((n, x) => n + (x.qty || 1), 0);
+  }
+  function itemDef(id) { return (typeof ITEMS !== 'undefined' && id && ITEMS[id]) ? ITEMS[id] : null; }
+  function itemIcon(id) {
+    if (!id) return '➕';
+    try { if (window.TL_SKILLBAR && TL_SKILLBAR.itemIcon) { const ic = TL_SKILLBAR.itemIcon(id); if (ic && ic !== '🎒') return ic; } } catch (_) {}
+    const d = itemDef(id) || {};
+    const s = String(id).toLowerCase();
+    if (d.t === 'weapon') return /bow|crossbow/.test(s) ? '🏹' : /staff|stave|wand/.test(s) ? '🪄' : '🗡️';
+    if (d.t === 'armor') return '🥋';
+    if (d.t === 'shield') return '🛡️';
+    if (d.t === 'accessory') return '💍';
+    if (d.t === 'spell') return '📜';
+    if (d.t === 'tool') return /rod/.test(s) ? '🎣' : /pick/.test(s) ? '⛏️' : /axe/.test(s) ? '🪓' : '🧰';
+    if (d.t === 'capture') return '🪤';
+    if (d.use && d.use.mp && !d.use.hp) return '🔷';
+    if (d.t === 'consume') return /potion|elixir|draught|tonic|vial/.test(s) ? '🧪' : '🍖';
+    return '🎒';
+  }
+  function itemUseKind(id) {
+    const d = itemDef(id);
+    if (!d) return null;
+    if (UTILITY.includes(id)) return 'use';
+    if (d.use && typeof d.use === 'object') return 'use';
+    if (d.t === 'spell' && d.spell) return 'learn';
+    if (['weapon', 'armor', 'shield', 'accessory'].includes(d.t) || d.slot) return 'equip';
+    return null;
+  }
+  function itemKindLabel(k) { return k === 'equip' ? 'Equip' : k === 'learn' ? 'Learn' : 'Use'; }
+  function applyItemsToMod24() {
+    try {
+      if (window.TL_SKILLBAR && TL_SKILLBAR.setQuickItems) {
+        const cur = TL_SKILLBAR.getQuickItems();
+        if (JSON.stringify(cur) !== JSON.stringify(cfg.items)) TL_SKILLBAR.setQuickItems(cfg.items);
+      }
+    } catch (_) {}
+  }
+  function backpackItems() {
+    const out = [];
+    if (!running() || !Array.isArray(P.inv)) return out;
+    const seen = new Set();
+    for (const it of P.inv) {
+      if (!it || !it.id || seen.has(it.id)) continue;
+      seen.add(it.id);
+      const kind = itemUseKind(it.id);
+      if (!kind) continue;
+      const d = itemDef(it.id);
+      out.push({ id: it.id, name: d.n || it.id, qty: itemCount(it.id), kind, icon: itemIcon(it.id) });
+    }
+    return out;
+  }
+  let itemCdUntil = 0;
+  function useItemSlotCustom(slot) {
+    const id = cfg.items[slot];
+    if (!id) { openModal('items', slot); return; }
+    const kind = itemUseKind(id);
+    const qty = itemCount(id);
+    const nm = (itemDef(id) || {}).n || id;
+    if (qty <= 0) { toast('Out of ' + nm + ' — the slot is remembered and lights up again when you get more. Tap ⚙ to swap it.', 'bad'); return; }
+    if (kind === 'use' || !kind) { try { TL_SKILLBAR.useQuickSlot(slot); } catch (_) {} return; }
+    const now = Date.now();
+    if (now < itemCdUntil) return;
+    itemCdUntil = now + 500;
+    if (kind === 'equip') {
+      try { if (typeof ACT !== 'undefined' && ACT.equipItem) ACT.equipItem({ id }); } catch (_) {}
+      try { if (typeof closePanel === 'function') closePanel(); } catch (_) {}
+    } else if (kind === 'learn') {
+      try { if (typeof ACT !== 'undefined' && ACT.learnSpell) ACT.learnSpell({ id }); } catch (_) {}
+      try { if (typeof closePanel === 'function') closePanel(); } catch (_) {}
+    }
+    refreshBars();
+  }
+
+  // ---------------- Actions catalog ----------------
+  function clickEl(sel) { const el = document.querySelector(sel); if (el) { el.click(); return true; } return false; }
+  function panel(p) { try { if (typeof openPanel === 'function') { openPanel(p); return true; } } catch (_) {} return false; }
+  const ACTION_CATALOG = [
+    { id: 'interact', icon: '✋', name: 'Interact', group: 'On the Actions bar', builtin: true, desc: 'Use the nearest object, NPC, door or resource.' },
+    { id: 'look', icon: '👁️', name: 'Look', group: 'On the Actions bar', builtin: true, desc: 'Highlight and name nearby interactive objects.' },
+    { id: 'gather:chop', icon: '🪓', name: 'Chop Tree', group: 'On the Actions bar', builtin: true, desc: 'Walk to the nearest tree and chop it.' },
+    { id: 'gather:mine', icon: '⛏️', name: 'Mine Ore', group: 'On the Actions bar', builtin: true, desc: 'Walk to the nearest rock and mine it.' },
+    { id: 'gather:fish', icon: '🎣', name: 'Fish', group: 'On the Actions bar', builtin: true, desc: 'Walk to nearby water and fish.' },
+    { id: 'gather:forage', icon: '🌿', name: 'Forage', group: 'On the Actions bar', builtin: true, desc: 'Gather the nearest herbs or plants.' },
+    { id: 'gather:auto', icon: '🔁', name: 'Auto Gather', group: 'On the Actions bar', builtin: true, desc: 'Repeat your last gathering action.' },
+    { id: 'heal', icon: '💚', name: 'Quick Heal', group: 'Combat & Recovery', desc: 'Use your best healing potion or food.', run: () => { try { TL_SKILLBAR.doQuickHeal(); } catch (_) {} } },
+    { id: 'autoattack', icon: '⚔️', name: 'Auto-Attack', group: 'Combat & Recovery', desc: 'Open the Auto-Attack controls.', run: () => { if (!clickEl('#abAuto')) { try { TL_AUTO.open(); } catch (_) {} } } },
+    { id: 'bag', icon: '🎒', name: 'Backpack', group: 'Character & Inventory', desc: 'Open your backpack.', run: () => panel('bag') },
+    { id: 'char', icon: '🧙', name: 'Character', group: 'Character & Inventory', desc: 'Open character stats and equipment.', run: () => panel('char') },
+    { id: 'skills', icon: '✨', name: 'Skills & Spells', group: 'Character & Inventory', desc: 'Open the Skills & Spells window.', run: () => panel('skills') },
+    { id: 'craft', icon: '⚒️', name: 'Craft', group: 'Character & Inventory', desc: 'Open crafting recipes.', run: () => panel('craft') },
+    { id: 'cyclopedia', icon: '📖', name: 'Item Cyclopedia', group: 'Character & Inventory', desc: 'Browse every item.', run: () => { try { TL_CYCLOPEDIA.openCyclopedia(); } catch (_) { panel('bag'); } } },
+    { id: 'map', icon: '🗺️', name: 'World Map', group: 'World & Travel', desc: 'Open the world map.', run: () => panel('map') },
+    { id: 'waystones', icon: '🗿', name: 'Waystones', group: 'World & Travel', desc: 'Fast travel between unlocked Town Waystones.', run: () => { try { TL_PACK50.openWaystones(); } catch (_) {} } },
+    { id: 'market', icon: '🏪', name: 'Market Board', group: 'World & Travel', desc: 'Open the Town Market Board for player trading.', run: () => { try { TL_PACK50.openMarket(); } catch (_) {} } },
+    { id: 'summons', icon: '🐾', name: 'Summons', group: 'Social', desc: 'Open pets and summons.', run: () => { try { if (TL_TAME && TL_TAME.open) TL_TAME.open(); else panel('char'); } catch (_) {} } },
+    { id: 'social', icon: '👥', name: 'Social', group: 'Social', desc: 'Friends, group and players.', run: () => { try { if (typeof openSocial === 'function') openSocial(); else panel('social'); } catch (_) {} } },
+    { id: 'clans', icon: '🛡️', name: 'Clans', group: 'Social', desc: 'Open Clans.', run: () => { try { TL_EXPANSION.openClans(); } catch (_) {} } },
+    { id: 'slayer', icon: '💀', name: 'Slayer', group: 'Social', desc: 'Open Slayer contracts.', run: () => { try { TL_EXPANSION.openSlayer(); } catch (_) {} } },
+    { id: 'daily', icon: '📅', name: 'Daily Goals', group: 'Social', desc: 'Open daily goals.', run: () => { try { TL_MMO35.openDaily(); } catch (_) {} } },
+    { id: 'school', icon: '🎓', name: 'School', group: 'Learning & Help', desc: 'Open the School skills window.', run: () => panel('skills') },
+    { id: 'help', icon: '❓', name: 'Help & Glossary', group: 'Learning & Help', desc: 'Open Help and the glossary.', run: () => { try { TL_HELP49.open(); } catch (_) {} } },
+    { id: 'menu', icon: '📜', name: 'Menu', group: 'Learning & Help', desc: 'Open the Menu drawer.', run: () => { try { TL_TIBIA_UI.toggleMenu(); } catch (_) { clickEl('#abMenu'); } } },
+    { id: 'switch', icon: '🔄', name: 'Switch Character', group: 'Learning & Help', desc: 'Save and return to character selection.', run: () => { try { TL_ACCOUNTS.switchCharacter(); } catch (_) {} } }
+  ];
+  function actionInfo(id) { return ACTION_CATALOG.find(a => a.id === id) || null; }
+  function builtinActionEl(id) {
+    if (id === 'look') return document.getElementById('tl48LookBtn');
+    if (id === 'interact') return document.getElementById('tl48InteractBtn');
+    if (id.indexOf('gather:') === 0) return document.querySelector('#tlSibGather [data-gather="' + id.slice(7) + '"]');
+    return null;
+  }
+
+  // ---------------- Auto catalog ----------------
+  function autoState() { try { return (window.TL_AUTO && TL_AUTO.state) || null; } catch (_) { return null; } }
+  function autoAttackOn() { const s = autoState(); return !!(s && s.on && (s.monsters || s.players)); }
+  function distanceOn() { try { return !!(window.TL_WEAPON_GATE && TL_WEAPON_GATE.distanceOn()); } catch (_) { return false; } }
+  function gatherAutoOn() { try { return !!(window.TL_GATHER && TL_GATHER.state().auto); } catch (_) { return false; } }
+  function followOn() { try { return !!(window.TL_AUTO_PRO && TL_AUTO_PRO.cfg && TL_AUTO_PRO.cfg.follow); } catch (_) { return false; } }
+  let autoCraftOn = false;
+  let lastRecipeOut = null;
+  let autoCraftMade = 0;
+  let autoCraftNoteAt = 0;
+
+  function toggleAutoAttack() {
+    // Route through the existing Auto-Attack toggle so mod53 weapon checks + warnings apply unchanged.
+    if (!clickEl('#aaToggle')) {
+      const s = autoState(); if (!s) return;
+      try { TL_AUTO.set(autoAttackOn() ? { on: false } : { on: true, monsters: true }); } catch (_) {}
+    }
+  }
+  function toggleAutoDistance() {
+    if (!clickEl('#apDistance')) toast('Auto Distance controls are not ready yet.', 'bad');
+  }
+  function syncAutoLootFlag() { window.TL_AUTO_LOOT_ENABLED = cfg.autoLoot !== false; }
+  function toggleAutoLoot() {
+    cfg.autoLoot = !(cfg.autoLoot !== false);
+    syncAutoLootFlag(); save();
+    const t = cfg.autoLoot ? '💰 Auto Loot ON — nearby loot bags and drops are picked up automatically.' : '💰 Auto Loot OFF';
+    toast(t, cfg.autoLoot ? 'good' : ''); chat(t);
+  }
+  function toggleAutoGather() { try { TL_GATHER.setAuto(!gatherAutoOn()); } catch (_) {} }
+  function toggleFollow() { if (!clickEl('#apFollow')) toast('Follow Creatures controls are not ready yet.', 'bad'); }
+  function toggleAutoTarget(which) {
+    const s = autoState(); if (!s) return;
+    const cb = document.getElementById(which === 'monsters' ? 'aaMonsters' : 'aaPlayers');
+    if (cb) { cb.click(); return; }
+  }
+  function recipeName(r) { const d = itemDef(r && r.out); return (d && d.n) || (r && r.out) || 'recipe'; }
+  function toggleAutoCraft() {
+    autoCraftOn = !autoCraftOn;
+    if (autoCraftOn) {
+      autoCraftMade = 0;
+      if (!lastRecipeOut) {
+        const t = '⚒️ Auto Craft ON — craft any recipe once (Bag → Crafting) and it will keep crafting that recipe while you have materials.';
+        toast(t, ''); chat(t);
+      } else {
+        const r = findRecipe(lastRecipeOut);
+        const t = '⚒️ Auto Craft ON — repeating ' + recipeName(r) + '.';
+        toast(t, 'good'); chat(t);
+      }
+      autoCraftNoteAt = 0;
+    } else {
+      const t = '⚒️ Auto Craft OFF' + (autoCraftMade ? ' — crafted ' + autoCraftMade + ' time' + (autoCraftMade === 1 ? '' : 's') + '.' : '');
+      toast(t, ''); chat(t);
+    }
+  }
+  function findRecipe(out) { try { return (typeof RECIPES !== 'undefined') ? RECIPES.find(r => r && r.out === out) : null; } catch (_) { return null; } }
+  function hookCraft() {
+    try {
+      if (typeof craft !== 'function' || craft.__tl54) return;
+      const orig = craft;
+      const wrapped = function (r) {
+        const before = r ? itemCount(r.out) : 0;
+        const res = orig.apply(this, arguments);
+        try { if (r && r.out && itemCount(r.out) > before) lastRecipeOut = r.out; } catch (_) {}
+        return res;
+      };
+      wrapped.__tl54 = true;
+      craft = wrapped;
+      window.craft = wrapped;
+    } catch (_) {}
+  }
+  function autoCraftTick() {
+    if (!autoCraftOn || !running()) return;
+    if (!lastRecipeOut) return;
+    const r = findRecipe(lastRecipeOut);
+    if (!r) return;
+    let ok = false;
+    try { ok = (typeof canCraft === 'function') ? canCraft(r) : false; } catch (_) {}
+    if (!ok) {
+      if (Date.now() - autoCraftNoteAt > 15000) {
+        autoCraftNoteAt = Date.now();
+        chat('⚒️ Auto Craft waiting — missing materials or skill level for ' + recipeName(r) + '.');
+      }
+      return;
+    }
+    const before = itemCount(r.out);
+    try { craft(r); } catch (_) {}
+    try { if (typeof closePanel === 'function') closePanel(); } catch (_) {}
+    if (itemCount(r.out) > before) {
+      autoCraftMade++;
+      if (autoCraftMade === 1 || autoCraftMade % 5 === 0) chat('⚒️ Auto Craft: ' + recipeName(r) + ' ×' + autoCraftMade);
+    }
+  }
+
+  // Auto Loot
+  let autoLootCount = 0;
+  function autoLootTick() {
+    if (!running() || cfg.autoLoot === false) return;
+    const px = P.x, py = P.y;
+    // World loot bags (mod3) — same "Take All" path as the loot window, synced to other players.
+    try {
+      const bags = (window.TL_PVP && TL_PVP.getWorldBags) ? TL_PVP.getWorldBags() : [];
+      for (const b of bags.slice()) {
+        if (!b || Math.hypot(px - b.x, py - b.y) > 1.8) continue;
+        const taken = TL_PVP.applyBagTake(b.id, { all: true }, true);
+        if (!taken) continue;
+        if (taken.gold) P.gold = (P.gold || 0) + taken.gold;
+        for (const it of (taken.items || [])) { try { addItem(it.id, it.qty || 1); } catch (_) {} }
+        autoLootCount++;
+        const msg = '💰 Auto Loot: ' + ((taken.items || []).length) + ' item' + ((taken.items || []).length === 1 ? '' : 's') + (taken.gold ? ' & ' + taken.gold + 'g' : '');
+        if (typeof floatText === 'function') floatText(px, py - 0.6, msg, '#ffd369');
+        chat(msg);
+        try { updHUD(); } catch (_) {}
+      }
+    } catch (_) {}
+    // Glowing ground drops (mod27) within a wider 3-tile radius, respecting the Auto-Loot Filter.
+    try {
+      const gl = window.TL_WORLD_FX && TL_WORLD_FX.groundLoot;
+      if (Array.isArray(gl)) {
+        for (let i = gl.length - 1; i >= 0; i--) {
+          const g = gl[i];
+          if (!g || Math.hypot(px - g.x, py - g.y) > 3.0) continue;
+          gl.splice(i, 1);
+          try { addItem(g.itemId, 1); } catch (_) {}
+          autoLootCount++;
+          if (typeof floatText === 'function') floatText(g.x, g.y - 0.5, '💰 ' + (g.name || g.itemId), '#ffe9a8');
+        }
+      }
+    } catch (_) {}
+  }
+
+  const AUTO_CATALOG = [
+    { id: 'auto:attack', icon: '⚔️', name: 'Auto Attack', desc: 'Toggle Auto-Attack (needs an equipped weapon).', on: autoAttackOn, run: toggleAutoAttack },
+    { id: 'auto:distance', icon: '🏹', name: 'Auto Distance', desc: 'Toggle Auto Distance Attack (needs a distance weapon). Tap the pill to set 3t / 5t / 7t / Max.', on: distanceOn, run: toggleAutoDistance, pill: true },
+    { id: 'auto:loot', icon: '💰', name: 'Auto Loot', desc: 'Pick up nearby loot bags and drops automatically.', on: () => cfg.autoLoot !== false, run: toggleAutoLoot },
+    { id: 'auto:craft', icon: '⚒️', name: 'Auto Craft', desc: 'Keep crafting your last crafted recipe while materials last.', on: () => autoCraftOn, run: toggleAutoCraft },
+    { id: 'auto:gather', icon: '🔁', name: 'Auto Gather', desc: 'Repeat chopping, mining, fishing or foraging on the next nearest resource.', on: gatherAutoOn, run: toggleAutoGather },
+    { id: 'auto:follow', icon: '🏃', name: 'Follow', desc: 'Follow Creatures while Auto-Attack is on.', on: followOn, run: toggleFollow },
+    { id: 'auto:monsters', icon: '👹', name: 'Creatures', desc: 'Auto-Attack targets creatures / monsters.', on: () => { const s = autoState(); return !!(s && s.monsters); }, run: () => toggleAutoTarget('monsters') },
+    { id: 'auto:players', icon: '☠️', name: 'PvP Players', desc: 'Auto-Attack targets players (PvP).', on: () => { const s = autoState(); return !!(s && s.players); }, run: () => toggleAutoTarget('players') },
+    { id: 'auto:settings', icon: '⚙️', name: 'Auto Setup', desc: 'Open the full Auto-Attack settings (range, alarm, targets).', on: () => false, run: () => { try { TL_AUTO_PRO.open(); } catch (_) { clickEl('#abAuto'); } } }
+  ];
+  function autoInfo(id) { return AUTO_CATALOG.find(a => a.id === id) || null; }
+
+  // ---------------- DOM ----------------
+  const css = document.createElement('style');
+  css.id = 'tlMod54Css';
+  css.textContent = [
+    '#tl37CustBtn{display:none!important}',
+    '#tlSkillItemBar .sib-track{width:500%!important}',
+    '#tlSkillItemBar .sib-page{width:20%!important}',
+    '#tlSkillItemBar.mode-items .sib-track{transform:translateX(-20%)!important}',
+    '#tlSkillItemBar.mode-gather .sib-track{transform:translateX(-40%)!important}',
+    '#tlSkillItemBar.mode-auto .sib-track{transform:translateX(-60%)!important}',
+    '#tlSkillItemBar.mode-social .sib-track{transform:translateX(-80%)!important}',
+    '#tlSkillItemBar .sib-pill[data-mode="auto"],#tlSkillItemBar .sib-pill[data-mode="social"]{white-space:nowrap}',
+    '@media (max-width:640px){#tlSkillItemBar .sib-head{max-width:calc(100vw - 8px);overflow-x:auto;scrollbar-width:none;justify-content:flex-start}#tlSkillItemBar .sib-head::-webkit-scrollbar{display:none}#tlSkillItemBar .sib-head .sib-pill{padding:2px 6px!important;font-size:10px!important;flex:0 0 auto}}',
+    '@media (max-width:400px){#tlSkillItemBar .sib-head .sib-pill{padding:2px 5px!important;font-size:9.5px!important}}',
+    '#tlSkillItemBar .sib-btn.tl54-social.on{border-color:#5fe08a!important;box-shadow:0 0 10px rgba(70,230,120,.7) inset!important}',
+    '#tlSkillItemBar .sib-btn .tl54-badge{position:absolute;top:1px;right:2px;min-width:14px;font:800 8.5px Inter,system-ui,sans-serif;color:#0c1018;background:#ffd369;border-radius:7px;padding:0 3px}',
+    '#tl54FollowPill{position:fixed;left:50%;transform:translateX(-50%);top:calc(64px + env(safe-area-inset-top));z-index:34;display:none;align-items:center;gap:8px;padding:4px 6px 4px 12px;border-radius:999px;border:1.5px solid #6cc4ff;background:rgba(10,20,36,.9);color:#dff3ff;font:800 12px Inter,system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.5)}',
+    '#tl54FollowPill.show{display:flex}',
+    '#tl54FollowPill button{min-height:28px;padding:2px 10px;border-radius:999px;border:1px solid #ff9b8a;background:rgba(90,30,26,.9);color:#ffd2c8;font:800 11px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tl54SocModal{position:fixed;inset:0;z-index:73;display:none;align-items:center;justify-content:center;background:rgba(4,7,14,.72);padding:10px}',
+    '#tl54SocModal.open{display:flex}',
+    '#tl54SocCard{width:min(480px,97vw);max-height:86vh;display:flex;flex-direction:column;border-radius:14px;border:1.5px solid #d7b45b;background:rgba(14,18,30,.97);color:#f3ead2;overflow:hidden;font-family:Inter,system-ui,sans-serif}',
+    '#tl54SocCard .h{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid rgba(215,180,91,.35);background:rgba(28,24,14,.7);font-weight:800;color:#ffe9a8}',
+    '#tl54SocCard .h .t{flex:1}',
+    '#tl54SocCard .h button{background:none;border:0;color:#ffe9a8;font-size:18px;min-width:36px;min-height:36px;cursor:pointer}',
+    '#tl54SocCard .tabs{display:flex;gap:4px;padding:6px 10px 0}',
+    '#tl54SocCard .tabs button{flex:1;min-height:34px;border-radius:8px 8px 0 0;border:1px solid rgba(215,180,91,.3);background:rgba(22,27,42,.8);color:#c9bfa4;font:700 11.5px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tl54SocCard .tabs button.on{background:linear-gradient(180deg,#503e1a,#2e230d);color:#ffe9a8;border-color:#d7b45b}',
+    '#tl54SocCard .b{padding:10px 12px;overflow-y:auto;display:flex;flex-direction:column;gap:6px}',
+    '#tl54SocCard .prow{display:flex;align-items:center;gap:6px;min-height:44px;padding:5px 8px;border-radius:8px;border:1px solid rgba(215,180,91,.28);background:rgba(22,27,42,.9);flex-wrap:wrap}',
+    '#tl54SocCard .prow .n{flex:1;min-width:110px;font:700 12.5px Inter,system-ui,sans-serif;color:#ffe9a8}',
+    '#tl54SocCard .prow small{font-weight:500;color:#c9bfa4}',
+    '#tl54SocCard button.a{min-height:34px;padding:4px 9px;border-radius:8px;border:1px solid rgba(215,180,91,.45);background:linear-gradient(180deg,#3a2f17,#221b0d);color:#ffe9a8;font:700 11.5px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tl54SocCard input[type=text]{flex:1;min-height:36px;border-radius:8px;border:1px solid rgba(215,180,91,.45);background:#0d1220;color:#ffe9a8;padding:4px 8px;font:600 13px Inter,system-ui,sans-serif}',
+    '#tl54SocCard .tip{font-size:11.5px;opacity:.85;line-height:1.35}',
+    '#tl54SocCard .f{display:flex;justify-content:flex-end;padding:8px 12px;border-top:1px solid rgba(215,180,91,.3)}',
+    '#tl54SocCard .f button{min-height:36px;padding:5px 14px;border-radius:8px;border:1px solid rgba(215,180,91,.45);background:linear-gradient(180deg,#503e1a,#2e230d);color:#ffe9a8;font:700 12px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tlSkillItemBar .sib-page.skills-page,#tlSkillItemBar .sib-page.items-page,#tlSkillItemBar #tlSibGather.gather-page.sib-page,#tlSkillItemBar .sib-page.auto-page{display:flex!important;gap:4px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;touch-action:pan-x;align-items:stretch}',
+    '#tlSkillItemBar .sib-page::-webkit-scrollbar{display:none}',
+    '#tlSkillItemBar .sib-page > .sib-btn,#tlSkillItemBar .sib-page > .sib-edit{flex:1 0 52px;min-width:52px}',
+    '#tlSkillItemBar #tlSibGather #tl48InteractBtn{grid-column:auto!important;flex-direction:column!important;gap:0!important;min-height:46px!important}',
+    '#tlSkillItemBar #tlSibGather #tl48InteractBtn .sib-nm{margin-top:1px}',
+    '@media (max-width:640px){#tlSkillItemBar #tlSibGather #tl48InteractBtn{min-height:42px!important}#tlSkillItemBar .sib-page > .sib-btn,#tlSkillItemBar .sib-page > .sib-edit{flex-basis:46px;min-width:46px}}',
+    '#tlSkillItemBar .tl54-cust{flex:0 0 34px!important;min-width:34px!important;order:9999!important;min-height:46px;border-radius:8px;border:1px solid rgba(215,180,91,.55);background:linear-gradient(180deg,rgba(58,47,23,.8),rgba(34,27,13,.85));color:#ffe9a8;font-size:15px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:2px}',
+    '#tlSkillItemBar .tl54-cust small{font:800 7.5px Inter,system-ui,sans-serif;color:#ffe9a8;letter-spacing:.02em}',
+    '#tlSkillItemBar .tl54-cust:active{transform:scale(.95)}',
+    '#tlSkillItemBar .sib-btn.tl54-empty .sib-ic{opacity:.55}',
+    '#tlSkillItemBar .sib-btn.tl54-empty{border-style:dashed}',
+    '#tlSkillItemBar .sib-btn.tl54-locked{filter:grayscale(.8)}',
+    '#tlSkillItemBar .sib-btn .sib-qty.tl54-zero{color:#ff9b8a}',
+    '#tlSkillItemBar .sib-btn.tl54-out{opacity:.5!important;filter:grayscale(.7)}',
+    '#tlSkillItemBar .sib-btn.tl54-out .sib-ic{opacity:.7}',
+    '#tlSkillItemBar .tl54-hide{display:none!important}',
+    '#tlSkillItemBar .sib-btn.tl54-auto.on{border-color:#5fe08a!important;box-shadow:0 0 10px rgba(70,230,120,.7),0 0 0 1px rgba(95,224,138,.8) inset!important;background:linear-gradient(180deg,rgba(26,80,44,.85),rgba(12,40,24,.88))!important}',
+    '#tlSkillItemBar .sib-btn.tl54-auto.on .sib-nm{color:#b8ffd0}',
+    '#tlSkillItemBar .sib-btn.tl54-auto .tl54-state{position:absolute;top:2px;right:3px;font:800 7.5px Inter,system-ui,sans-serif;color:#c9bfa4;background:rgba(0,0,0,.5);padding:0 3px;border-radius:4px}',
+    '#tlSkillItemBar .sib-btn.tl54-auto.on .tl54-state{color:#b8ffd0}',
+    '#tlSkillItemBar .tl54-distpill{position:absolute;bottom:1px;right:2px;min-width:22px;padding:0 3px;border-radius:6px;border:1px solid #6cc4ff;background:#173a5e;color:#bfe4ff;font:800 8.5px Inter,system-ui,sans-serif;line-height:12px;cursor:pointer;z-index:2}',
+    '#tlSkillItemBar .sib-btn.tl54-auto{position:relative}',
+    '#tl54Modal{position:fixed;inset:0;z-index:72;display:none;align-items:center;justify-content:center;background:rgba(4,7,14,.72);padding:10px}',
+    '#tl54Modal.open{display:flex}',
+    '#tl54Card{width:min(520px,97vw);max-height:88vh;display:flex;flex-direction:column;border-radius:14px;border:1.5px solid #d7b45b;background:rgba(14,18,30,.97);color:#f3ead2;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,.65);font-family:Inter,system-ui,sans-serif}',
+    '#tl54Card .h{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid rgba(215,180,91,.35);background:rgba(28,24,14,.7);font-weight:800;color:#ffe9a8}',
+    '#tl54Card .h .t{flex:1}',
+    '#tl54Card .h button{background:none;border:0;color:#ffe9a8;font-size:18px;cursor:pointer;min-width:36px;min-height:36px}',
+    '#tl54Card .tabs{display:flex;gap:4px;padding:6px 10px 0}',
+    '#tl54Card .tabs button{flex:1;min-height:34px;border-radius:8px 8px 0 0;border:1px solid rgba(215,180,91,.3);background:rgba(22,27,42,.8);color:#c9bfa4;font:700 11.5px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tl54Card .tabs button.on{background:linear-gradient(180deg,#503e1a,#2e230d);color:#ffe9a8;border-color:#d7b45b}',
+    '#tl54Card .b{padding:10px 12px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;-webkit-overflow-scrolling:touch}',
+    '#tl54Card .tip{font-size:11.5px;opacity:.85;line-height:1.35}',
+    '#tl54Card .strip{display:flex;gap:5px;overflow-x:auto;padding:4px 2px}',
+    '#tl54Card .slot{flex:1 0 62px;min-width:62px;min-height:62px;border-radius:9px;border:1px solid rgba(215,180,91,.4);background:linear-gradient(180deg,rgba(36,42,60,.92),rgba(18,22,34,.95));color:#ffe9a8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;position:relative;padding:3px}',
+    '#tl54Card .slot.sel{border-color:#68e0ff;box-shadow:0 0 0 2px rgba(104,224,255,.45)}',
+    '#tl54Card .slot .ic{font-size:19px;line-height:1.05}',
+    '#tl54Card .slot .nm{font:700 9px Inter,system-ui,sans-serif;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '#tl54Card .slot .k{position:absolute;top:2px;left:4px;font:800 8.5px Inter,system-ui,sans-serif;color:#d7b45b}',
+    '#tl54Card .slot .q{position:absolute;top:2px;right:3px;font:800 9px Inter,system-ui,sans-serif;background:rgba(0,0,0,.6);padding:0 3px;border-radius:4px}',
+    '#tl54Card .slot.zero{opacity:.55;filter:grayscale(.6)}',
+    '#tl54Card .slotacts{display:flex;gap:6px;flex-wrap:wrap}',
+    '#tl54Card .slotacts button,#tl54Card .f button{min-height:36px;padding:5px 10px;border-radius:8px;border:1px solid rgba(215,180,91,.45);background:linear-gradient(180deg,#3a2f17,#221b0d);color:#ffe9a8;font:700 12px Inter,system-ui,sans-serif;cursor:pointer}',
+    '#tl54Card .slotacts button:disabled{opacity:.4;cursor:default}',
+    '#tl54Card .grp{font:800 11px Inter,system-ui,sans-serif;color:#d7b45b;margin-top:4px;text-transform:uppercase;letter-spacing:.04em}',
+    '#tl54Card .list{display:grid;grid-template-columns:1fr 1fr;gap:6px}',
+    '@media (max-width:420px){#tl54Card .list{grid-template-columns:1fr}}',
+    '#tl54Card .opt{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 8px;border-radius:8px;border:1px solid rgba(215,180,91,.28);background:rgba(22,27,42,.9);color:#f4ebd4;cursor:pointer;text-align:left;font:600 12px Inter,system-ui,sans-serif}',
+    '#tl54Card .opt .ic{font-size:19px}',
+    '#tl54Card .opt small{display:block;opacity:.72;font-weight:500;font-size:10.5px}',
+    '#tl54Card .opt.on-bar{border-color:rgba(95,224,138,.7)}',
+    '#tl54Card .opt.cur{box-shadow:0 0 0 2px rgba(104,224,255,.45)}',
+    '#tl54Card .opt.locked{opacity:.55;cursor:not-allowed;filter:grayscale(.6)}',
+    '#tl54Card .opt .tag{margin-left:auto;font:800 10px Inter,system-ui,sans-serif;color:#b8ffd0;white-space:nowrap}',
+    '#tl54Card .row{display:flex;align-items:center;gap:6px;min-height:44px;padding:4px 6px;border-radius:8px;border:1px solid rgba(215,180,91,.28);background:rgba(22,27,42,.9)}',
+    '#tl54Card .row .pos{width:20px;text-align:center;font:800 11px Inter,system-ui,sans-serif;color:#d7b45b}',
+    '#tl54Card .row .n{flex:1;font:700 12.5px Inter,system-ui,sans-serif;color:#ffe9a8}',
+    '#tl54Card .row small{display:block;font-weight:500;color:#c9bfa4;font-size:10.5px}',
+    '#tl54Card .row button{min-width:38px;min-height:36px;border-radius:8px;border:1px solid rgba(215,180,91,.45);background:linear-gradient(180deg,#3a2f17,#221b0d);color:#ffe9a8;font-size:14px;cursor:pointer}',
+    '#tl54Card .row button:disabled{opacity:.35;cursor:default}',
+    '#tl54Card .row button.rm{border-color:rgba(229,138,120,.6);color:#ffb3a3}',
+    '#tl54Card .row button.add{border-color:rgba(95,224,138,.7);color:#b8ffd0}',
+    '#tl54Card .f{display:flex;gap:8px;justify-content:space-between;padding:8px 12px;border-top:1px solid rgba(215,180,91,.3)}',
+    '#tl54Card .f button.done{background:linear-gradient(180deg,#503e1a,#2e230d)}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  function mkCustBtn(page, label) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tl54-cust';
+    b.id = 'tl54Cust_' + page;
+    b.dataset.page = page;
+    b.title = 'Customize ' + label + ' Bar';
+    b.setAttribute('aria-label', 'Customize ' + label + ' Bar');
+    b.innerHTML = '<span>⚙️</span><small>Edit</small>';
+    b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); openModal(page); });
+    return b;
+  }
+
+  let autoPage = null;
+  let socialPage = null;
+  function ensureDom() {
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar) return;
+    const head = bar.querySelector('.sib-head');
+    const track = bar.querySelector('.sib-track');
+    const skills = bar.querySelector('#tlSibSkills');
+    const items = bar.querySelector('#tlSibItems');
+    const gather = bar.querySelector('#tlSibGather');
+    if (!head || !track || !skills || !items || !gather) return;
+
+    if (!document.getElementById('tl54Cust_skills')) skills.appendChild(mkCustBtn('skills', 'Skills'));
+    // Items: reuse the existing ⚙ button position, restyled as the Customize button
+    const oldEdit = document.getElementById('tlSibEditBtn');
+    if (oldEdit && !oldEdit.dataset.tl54) {
+      oldEdit.dataset.tl54 = '1';
+      oldEdit.className = 'sib-edit tl54-cust';
+      oldEdit.title = 'Customize Items Bar';
+      oldEdit.setAttribute('aria-label', 'Customize Items Bar');
+      oldEdit.innerHTML = '<span>⚙️</span><small>Edit</small>';
+      const nb = oldEdit.cloneNode(true); // drop mod24's old picker handler
+      nb.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); openModal('items'); });
+      oldEdit.replaceWith(nb);
+    }
+    if (!document.getElementById('tl54Cust_items') && !document.querySelector('#tlSibItems .tl54-cust')) items.appendChild(mkCustBtn('items', 'Items'));
+    if (!document.getElementById('tl54Cust_actions')) gather.appendChild(mkCustBtn('actions', 'Actions'));
+
+    // Auto tab + page
+    if (!document.getElementById('tlSibAutoTab')) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'sib-pill';
+      pill.dataset.mode = 'auto';
+      pill.id = 'tlSibAutoTab';
+      pill.textContent = '🤖 Auto';
+      pill.title = 'Auto — Auto Attack, Auto Distance, Auto Loot, Auto Craft, Auto Gather and more';
+      const gp = document.getElementById('tlSibGatherTab');
+      const hint = head.querySelector('.sib-hint');
+      if (gp && gp.nextSibling) head.insertBefore(pill, gp.nextSibling); else if (hint) head.insertBefore(pill, hint); else head.appendChild(pill);
+      pill.addEventListener('click', (e) => { e.stopPropagation(); setPage('auto'); });
+      head.querySelectorAll('.sib-pill:not([data-mode="auto"])').forEach(p => p.addEventListener('click', () => {
+        bar.classList.remove('mode-auto'); pill.classList.remove('on');
+      }));
+    }
+    if (!autoPage || !autoPage.isConnected) {
+      autoPage = document.getElementById('tlSibAuto');
+      if (!autoPage) {
+        autoPage = document.createElement('div');
+        autoPage.className = 'sib-page auto-page';
+        autoPage.id = 'tlSibAuto';
+        track.appendChild(autoPage);
+      }
+    }
+    if (!document.getElementById('tl54Cust_auto')) autoPage.appendChild(mkCustBtn('auto', 'Auto'));
+
+    // Friends/Group tab + page
+    if (!document.getElementById('tlSibSocialTab')) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'sib-pill';
+      pill.dataset.mode = 'social';
+      pill.id = 'tlSibSocialTab';
+      pill.textContent = '🤝 Friends/Group';
+      pill.title = 'Friends/Group — Friends list, Group, Follow Player, Whisper, Trade';
+      const ap = document.getElementById('tlSibAutoTab');
+      if (ap && ap.nextSibling) head.insertBefore(pill, ap.nextSibling); else head.appendChild(pill);
+      pill.addEventListener('click', (e) => { e.stopPropagation(); setPage('social'); });
+    }
+    head.querySelectorAll('.sib-pill:not([data-mode="auto"]):not([data-mode="social"])').forEach(p => {
+      if (p.dataset.tl54soc) return;
+      p.dataset.tl54soc = '1';
+      p.addEventListener('click', () => {
+        bar.classList.remove('mode-social');
+        const sp = document.getElementById('tlSibSocialTab'); if (sp) sp.classList.remove('on');
+      });
+    });
+    const autoPillEl = document.getElementById('tlSibAutoTab');
+    if (autoPillEl && !autoPillEl.dataset.tl54soc) {
+      autoPillEl.dataset.tl54soc = '1';
+      autoPillEl.addEventListener('click', () => { bar.classList.remove('mode-social'); const sp = document.getElementById('tlSibSocialTab'); if (sp) sp.classList.remove('on'); });
+    }
+    if (!socialPage || !socialPage.isConnected) {
+      socialPage = document.getElementById('tlSibSocial');
+      if (!socialPage) {
+        socialPage = document.createElement('div');
+        socialPage.className = 'sib-page social-page';
+        socialPage.id = 'tlSibSocial';
+        track.appendChild(socialPage);
+      }
+    }
+    if (!document.getElementById('tl54Cust_social')) socialPage.appendChild(mkCustBtn('social', 'Friends/Group'));
+    wireSwipe(bar);
+  }
+
+  function currentPage() {
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar) return 'skills';
+    if (bar.classList.contains('mode-social')) return 'social';
+    if (bar.classList.contains('mode-auto')) return 'auto';
+    if (bar.classList.contains('mode-gather')) return 'actions';
+    if (bar.classList.contains('mode-items')) return 'items';
+    return 'skills';
+  }
+  function setPage(p) {
+    const bar = document.getElementById('tlSkillItemBar');
+    if (!bar) return;
+    const autoPill = document.getElementById('tlSibAutoTab');
+    const socPill = document.getElementById('tlSibSocialTab');
+    if (p === 'auto' || p === 'social') {
+      bar.classList.toggle('mode-auto', p === 'auto');
+      bar.classList.toggle('mode-social', p === 'social');
+      bar.classList.remove('mode-items', 'mode-gather');
+      bar.querySelectorAll('.sib-pill').forEach(x => x.classList.toggle('on', x.dataset.mode === p));
+      return;
+    }
+    bar.classList.remove('mode-auto', 'mode-social');
+    if (autoPill) autoPill.classList.remove('on');
+    if (socPill) socPill.classList.remove('on');
+    if (p === 'actions') {
+      const gp = document.getElementById('tlSibGatherTab');
+      if (gp) gp.click();
+      return;
+    }
+    try { if (window.TL_SKILLBAR && TL_SKILLBAR.setMode) TL_SKILLBAR.setMode(p); } catch (_) {}
+    bar.classList.remove('mode-gather');
+    const g = document.getElementById('tlSibGatherTab'); if (g) g.classList.remove('on');
+  }
+
+  let swipeWired = false;
+  function wireSwipe(bar) {
+    if (swipeWired) return;
+    const vp = bar.querySelector('.sib-viewport');
+    if (!vp) return;
+    swipeWired = true;
+    let sx = null, startPage = 'skills';
+    vp.addEventListener('pointerdown', (e) => { sx = e.clientX; startPage = currentPage(); }, true);
+    vp.addEventListener('pointerup', (e) => {
+      if (sx === null) return;
+      const dx = e.clientX - sx; sx = null;
+      if (Math.abs(dx) <= 36) return;
+      // Take over swipes so all 4 pages (Skills → Items → Actions → Auto) are reachable.
+      e.stopImmediatePropagation();
+      const seq = PAGES;
+      let i = seq.indexOf(startPage);
+      i = dx < 0 ? Math.min(seq.length - 1, i + 1) : Math.max(0, i - 1);
+      setPage(seq[i]);
+    }, true);
+  }
+
+  // ---------------- Rendering bars ----------------
+  function skillButtons() { return Array.from(document.querySelectorAll('#tlSibSkills .sib-btn[data-skill]')); }
+  function itemButtons() { return Array.from(document.querySelectorAll('#tlSibItems .sib-btn[data-slot]')); }
+
+  function renderSkills() {
+    const btns = skillButtons();
+    const now = Date.now();
+    btns.forEach((b, slot) => {
+      if (slot > 4) return;
+      const key = cfg.skills[slot];
+      const a = abilityInfo(key);
+      const ic = b.querySelector('.sib-ic'), nm = b.querySelector('.sib-nm'), mp = b.querySelector('.sib-mp'), kb = b.querySelector('.sib-key'), cd = b.querySelector('.sib-cd');
+      if (!a) {
+        if (ic && ic.textContent !== '➕') ic.textContent = '➕';
+        if (nm && nm.textContent !== 'Empty') nm.textContent = 'Empty';
+        if (mp && mp.textContent !== '') mp.textContent = '';
+        b.classList.add('tl54-empty'); b.classList.remove('tl54-locked', 'on-cd');
+        if (cd) cd.textContent = '';
+        b.title = 'Empty skill slot — tap ⚙ Edit to assign a skill';
+      } else {
+        if (ic && ic.textContent !== a.icon) ic.textContent = a.icon;
+        const short = a.name.length > 11 ? a.name.slice(0, 10) + '…' : a.name;
+        if (nm && nm.textContent !== short) nm.textContent = short;
+        if (mp && mp.textContent !== String(a.cost || '')) mp.textContent = String(a.cost || '');
+        b.classList.remove('tl54-empty');
+        b.classList.toggle('tl54-locked', !a.known);
+        const c = skillCdRemaining(key);
+        b.classList.toggle('on-cd', c.rem > 0);
+        if (cd) cd.textContent = c.rem > 0 ? (c.rem >= 1000 ? Math.ceil(c.rem / 1000) + 's' : (c.rem / 1000).toFixed(1)) : '';
+        b.title = (a.known ? '' : '🔒 ') + a.name + ' (' + (a.cost || 0) + ' MP' + (a.cd ? ', ' + a.cd + 's CD' : '') + ')' + (a.desc ? ' — ' + a.desc : '');
+      }
+      if (kb && kb.textContent !== String(slot + 1)) kb.textContent = String(slot + 1);
+      b.dataset.tl54Slot = String(slot);
+      void now;
+    });
+  }
+
+  function renderItems() {
+    const btns = itemButtons();
+    btns.forEach((b) => {
+      const slot = Number(b.dataset.slot);
+      const id = cfg.items[slot];
+      const q = b.querySelector('.sib-qty'), ic = b.querySelector('.sib-ic'), nm = b.querySelector('.sib-nm');
+      if (!id) {
+        if (q) { q.textContent = ''; q.style.display = 'none'; }
+        if (ic) ic.textContent = '➕';
+        if (nm) nm.textContent = 'Empty';
+        b.classList.add('tl54-empty'); b.classList.remove('tl54-out');
+        b.style.opacity = '';
+        b.title = 'Empty item slot — tap ⚙ Edit to pick an item from your backpack';
+        return;
+      }
+      if (q) q.style.display = '';
+      const qty = itemCount(id);
+      const d = itemDef(id) || {};
+      const name = d.n || id;
+      if (ic && ic.textContent !== itemIcon(id)) ic.textContent = itemIcon(id);
+      const short = name.length > 9 ? name.slice(0, 8) + '…' : name;
+      if (nm && nm.textContent !== short) nm.textContent = short;
+      if (q) {
+        const t = '×' + qty;
+        if (q.textContent !== t) q.textContent = t;
+        q.classList.toggle('tl54-zero', qty <= 0);
+      }
+      b.classList.remove('tl54-empty');
+      b.classList.toggle('tl54-out', qty <= 0);
+      b.style.opacity = '';
+      const kind = itemUseKind(id);
+      b.title = name + ' — ' + qty + ' left' + (kind ? ' · tap to ' + itemKindLabel(kind).toLowerCase() : '') + (qty <= 0 ? ' (remembered: lights up when you get more)' : '');
+    });
+  }
+
+  function renderActions() {
+    const page = document.getElementById('tlSibGather');
+    if (!page) return;
+    // Ensure extra action buttons exist
+    for (const id of cfg.actions) {
+      const a = actionInfo(id);
+      if (!a || a.builtin) continue;
+      let b = page.querySelector('[data-tl54-action="' + id + '"]');
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sib-btn tl54-action';
+        b.dataset.tl54Action = id;
+        b.title = a.name + ' — ' + a.desc;
+        b.innerHTML = '<span class="sib-ic">' + a.icon + '</span><span class="sib-nm">' + esc(a.name) + '</span>';
+        b.addEventListener('click', (e) => { e.stopPropagation(); try { a.run(); } catch (err) { window.__tl54Err = String(err); } });
+        page.appendChild(b);
+      }
+    }
+    const all = [];
+    for (const a of ACTION_CATALOG) {
+      const el = a.builtin ? builtinActionEl(a.id) : page.querySelector('[data-tl54-action="' + a.id + '"]');
+      if (el) all.push([a.id, el]);
+    }
+    for (const [id, el] of all) {
+      const pos = cfg.actions.indexOf(id);
+      el.classList.toggle('tl54-hide', pos < 0);
+      const o = String(pos < 0 ? 900 : pos);
+      if (el.style.order !== o) el.style.order = o;
+    }
+  }
+
+  function renderAuto() {
+    if (!autoPage) return;
+    for (const a of AUTO_CATALOG) {
+      let b = autoPage.querySelector('[data-tl54-auto="' + a.id + '"]');
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sib-btn tl54-auto';
+        b.dataset.tl54Auto = a.id;
+        b.title = a.name + ' — ' + a.desc;
+        b.innerHTML = '<span class="tl54-state">OFF</span><span class="sib-ic">' + a.icon + '</span><span class="sib-nm">' + esc(a.name) + '</span>';
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (e.target.closest('.tl54-distpill')) return;
+          try { a.run(); } catch (err) { window.__tl54Err = String(err); }
+          setTimeout(refreshBars, 30);
+        });
+        if (a.pill) {
+          const pill = document.createElement('span');
+          pill.className = 'tl54-distpill';
+          pill.id = 'tl54DistPill';
+          pill.title = 'Set Auto Distance Attack distance (tap to cycle 3t → 5t → 7t → Max)';
+          pill.setAttribute('role', 'button');
+          pill.textContent = '5t';
+          pill.addEventListener('click', (e) => {
+            e.stopPropagation(); e.preventDefault();
+            try { if (window.TL_WEAPON_GATE && TL_WEAPON_GATE.cyclePreset) TL_WEAPON_GATE.cyclePreset(); } catch (_) {}
+            setTimeout(refreshBars, 30);
+          });
+          b.appendChild(pill);
+        }
+        autoPage.appendChild(b);
+      }
+      const pos = cfg.auto.indexOf(a.id);
+      b.classList.toggle('tl54-hide', pos < 0);
+      const o = String(pos < 0 ? 900 : pos);
+      if (b.style.order !== o) b.style.order = o;
+      let on = false;
+      try { on = !!a.on(); } catch (_) {}
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      const st = b.querySelector('.tl54-state');
+      if (a.id === 'auto:settings') { if (st && st.textContent !== 'OPEN') st.textContent = 'OPEN'; }
+      else if (st) { const t = on ? 'ON' : 'OFF'; if (st.textContent !== t) st.textContent = t; }
+      if (a.pill) {
+        const pill = b.querySelector('.tl54-distpill');
+        let lbl = '5t';
+        try { if (window.TL_WEAPON_GATE && TL_WEAPON_GATE.presetLabel) lbl = TL_WEAPON_GATE.presetLabel(); } catch (_) {}
+        if (pill && pill.textContent !== lbl) pill.textContent = lbl;
+      }
+    }
+    const cust = document.getElementById('tl54Cust_auto');
+    if (cust && cust.parentNode === autoPage && autoPage.lastElementChild !== cust) autoPage.appendChild(cust);
+  }
+
+  function refreshBars() {
+    try {
+      ensureChar();
+      ensureDom();
+      if (!cfgChar) return;
+      applyItemsToMod24();
+      renderSkills();
+      renderItems();
+      renderActions();
+      renderAuto();
+      renderSocial();
+      if (modal && modal.classList.contains('open')) renderModal(true);
+    } catch (e) { window.__tl54Err = String(e && e.stack || e); }
+  }
+
+  // Intercept skill/item slot taps + hotkeys so customized slots are used.
+  document.addEventListener('click', (e) => {
+    try {
+      const t = e.target; if (!t || !t.closest) return;
+      const sb = t.closest('#tlSibSkills .sib-btn[data-skill]');
+      if (sb) {
+        const slot = skillButtons().indexOf(sb);
+        if (slot >= 0 && slot < 5) { e.preventDefault(); e.stopImmediatePropagation(); castSlot(slot); }
+        return;
+      }
+      const ib = t.closest('#tlSibItems .sib-btn[data-slot]');
+      if (ib) {
+        const slot = Number(ib.dataset.slot);
+        const id = cfg.items[slot];
+        const kind = id ? itemUseKind(id) : null;
+        if (!id || kind === 'equip' || kind === 'learn') { e.preventDefault(); e.stopImmediatePropagation(); useItemSlotCustom(slot); }
+        else if (id && itemCount(id) <= 0) { e.preventDefault(); e.stopImmediatePropagation(); useItemSlotCustom(slot); }
+        // otherwise let mod24 use the item (utility items, potions, food)
+      }
+    } catch (err) { window.__tl54Err = String(err); }
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    try {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!running()) return;
+      const tag = (e.target && e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
+      if (!(e.key >= '1' && e.key <= '5')) return;
+      const slot = Number(e.key) - 1;
+      const pg = currentPage();
+      if (pg === 'skills') {
+        e.preventDefault(); e.stopImmediatePropagation();
+        castSlot(slot);
+      } else if (pg === 'items') {
+        const id = cfg.items[slot];
+        const kind = id ? itemUseKind(id) : null;
+        if (!id || kind === 'equip' || kind === 'learn' || itemCount(id) <= 0) { e.preventDefault(); e.stopImmediatePropagation(); useItemSlotCustom(slot); }
+      }
+    } catch (err) { window.__tl54Err = String(err); }
+  }, true);
+
+  // ---------------- Customize modal ----------------
+  let modal = null, modalPage = 'skills', selSlot = 0, lastModalSig = '';
+  function buildModal() {
+    if (modal) return;
+    modal = document.createElement('div');
+    modal.id = 'tl54Modal';
+    modal.className = 'tl-modal';
+    modal.innerHTML = '<div id="tl54Card">' +
+      '<div class="h"><span id="tl54Icon">⚙️</span><span class="t" id="tl54Title">Customize Bar</span><button type="button" id="tl54X" aria-label="Close">✕</button></div>' +
+      '<div class="tabs">' + [['skills', '⚡ Skills'], ['items', '🎒 Items'], ['actions', '✨ Actions'], ['auto', '🤖 Auto'], ['social', '🤝 Friends/Group']].map(([k, l]) => '<button type="button" data-p="' + k + '">' + l + '</button>').join('') + '</div>' +
+      '<div class="b" id="tl54Body"></div>' +
+      '<div class="f"><button type="button" id="tl54Reset">↺ Reset to Default</button><button type="button" class="done" id="tl54Done">✓ Done</button></div>' +
+      '</div>';
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+    modal.querySelector('#tl54X').addEventListener('click', closeModal);
+    modal.querySelector('#tl54Done').addEventListener('click', closeModal);
+    modal.querySelector('.tabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-p]'); if (!b) return;
+      modalPage = b.dataset.p; selSlot = 0; renderModal();
+    });
+    modal.querySelector('#tl54Reset').addEventListener('click', () => {
+      const d = defaults();
+      cfg[modalPage] = d[modalPage].slice();
+      if (modalPage === 'items') applyItemsToMod24();
+      save(); refreshBars(); renderModal();
+      toast('↺ ' + modalPage.charAt(0).toUpperCase() + modalPage.slice(1) + ' bar reset to default.', '');
+    });
+    modal.querySelector('#tl54Body').addEventListener('click', onModalClick);
+  }
+  function openModal(page, slot) {
+    buildModal();
+    ensureChar();
+    modalPage = PAGES.includes(page) ? page : 'skills';
+    selSlot = typeof slot === 'number' ? slot : 0;
+    modal.classList.add('open');
+    renderModal();
+  }
+  function closeModal() { if (modal) modal.classList.remove('open'); }
+
+  function moveIn(arr, i, dir) {
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= arr.length) return;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+
+  function onModalClick(e) {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.slot !== undefined) { selSlot = Number(t.dataset.slot); renderModal(); return; }
+    const act = t.dataset.act;
+    if (modalPage === 'skills' || modalPage === 'items') {
+      const arr = cfg[modalPage];
+      if (act === 'left' || act === 'right') { moveIn(arr, selSlot, act === 'left' ? -1 : 1); selSlot = Math.max(0, Math.min(arr.length - 1, selSlot + (act === 'left' ? -1 : 1))); }
+      else if (act === 'clear') { arr[selSlot] = null; }
+      else if (t.dataset.assign) {
+        const v = t.dataset.assign;
+        if (modalPage === 'skills') {
+          const a = abilityInfo(v);
+          if (!a || !a.known) { toast('🔒 That skill is not learned yet.', 'bad'); return; }
+          const other = arr.indexOf(v);
+          if (other >= 0 && other !== selSlot) arr[other] = arr[selSlot]; // swap
+          arr[selSlot] = v;
+        } else {
+          const other = arr.indexOf(v);
+          if (other >= 0 && other !== selSlot) arr[other] = arr[selSlot];
+          arr[selSlot] = v;
+        }
+        if (modalPage === 'items') applyItemsToMod24();
+      } else return;
+      if (modalPage === 'items') applyItemsToMod24();
+      save(); refreshBars(); renderModal();
+      return;
+    }
+    // actions / auto lists
+    const arr = cfg[modalPage];
+    const id = t.dataset.id;
+    if (act === 'up' || act === 'down') moveIn(arr, arr.indexOf(id), act === 'up' ? -1 : 1);
+    else if (act === 'remove') { const i = arr.indexOf(id); if (i >= 0) arr.splice(i, 1); }
+    else if (act === 'add') { if (!arr.includes(id)) arr.push(id); }
+    else return;
+    save(); refreshBars(); renderModal();
+  }
+
+  function slotStrip(kind) {
+    const arr = cfg[kind];
+    return '<div class="strip">' + arr.map((v, i) => {
+      let ic = '➕', nm = 'Empty', extra = '', zero = false;
+      if (kind === 'skills') {
+        const a = abilityInfo(v);
+        if (a) { ic = a.icon; nm = a.name; extra = '<span class="k">' + (i + 1) + '</span>'; }
+        else extra = '<span class="k">' + (i + 1) + '</span>';
+      } else {
+        if (v) { const q = itemCount(v); ic = itemIcon(v); nm = (itemDef(v) || {}).n || v; extra = '<span class="q">×' + q + '</span>'; zero = q <= 0; }
+      }
+      return '<button type="button" class="slot' + (i === selSlot ? ' sel' : '') + (zero ? ' zero' : '') + '" data-slot="' + i + '">' + extra + '<span class="ic">' + ic + '</span><span class="nm">' + esc(nm) + '</span></button>';
+    }).join('') + '</div>';
+  }
+
+  function renderModal(soft) {
+    if (!modal) return;
+    modal.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.p === modalPage));
+    const titles = { skills: '⚙️ Customize Skills Bar', items: '⚙️ Customize Items Bar', actions: '⚙️ Customize Actions Bar', auto: '⚙️ Customize Auto Bar', social: '⚙️ Customize Friends/Group Bar' };
+    modal.querySelector('#tl54Title').textContent = titles[modalPage];
+    const body = modal.querySelector('#tl54Body');
+    let html = '';
+    if (modalPage === 'skills') {
+      const cat = skillCatalog();
+      const cur = cfg.skills[selSlot];
+      html += '<div class="tip">Tap a slot, then tap a learned skill or known spell to put it there. If it is already on the bar, the two slots swap. Keys 1–5 follow the slot positions.</div>';
+      html += slotStrip('skills');
+      html += '<div class="slotacts"><button type="button" data-act="left"' + (selSlot === 0 ? ' disabled' : '') + '>◀ Move Left</button><button type="button" data-act="right"' + (selSlot === 4 ? ' disabled' : '') + '>Move Right ▶</button><button type="button" data-act="clear">✖ Clear Slot</button></div>';
+      const opt = (a) => '<button type="button" class="opt' + (a.known ? '' : ' locked') + (a.key === cur ? ' cur' : '') + '" ' + (a.known ? 'data-assign="' + a.key + '"' : 'disabled') + '><span class="ic">' + a.icon + '</span><span><b>' + esc(a.name) + '</b><small>' + (a.cost || 0) + ' MP' + (a.cd ? ' · ' + a.cd + 's CD' : '') + (a.desc ? ' · ' + esc(a.desc) : '') + '</small></span>' +
+        (cfg.skills.includes(a.key) ? '<span class="tag">Slot ' + (cfg.skills.indexOf(a.key) + 1) + '</span>' : (a.known ? '' : '<span class="tag" style="color:#ffd27a">🔒 Locked</span>')) + '</button>';
+      for (const g of ['Active Skills', 'School Skills', 'Known Spells']) {
+        const list = cat.known.filter(a => a.group === g);
+        if (!list.length) continue;
+        html += '<div class="grp">' + g + ' (learned)</div><div class="list">' + list.map(opt).join('') + '</div>';
+      }
+      if (cat.locked.length) html += '<div class="grp">🔒 Not learned yet — study at the School</div><div class="list">' + cat.locked.map(opt).join('') + '</div>';
+    } else if (modalPage === 'items') {
+      const list = backpackItems();
+      const cur = cfg.items[selSlot];
+      html += '<div class="tip">Tap a slot, then tap an item from your backpack. Each Items bar button shows how many you have (×N). At ×0 the slot stays remembered and dims until you get more.</div>';
+      html += slotStrip('items');
+      html += '<div class="slotacts"><button type="button" data-act="left"' + (selSlot === 0 ? ' disabled' : '') + '>◀ Move Left</button><button type="button" data-act="right"' + (selSlot === 4 ? ' disabled' : '') + '>Move Right ▶</button><button type="button" data-act="clear">✖ Clear Slot</button></div>';
+      html += '<div class="grp">🎒 Backpack — usable items</div>';
+      html += '<div class="list">' + (list.map(c => '<button type="button" class="opt' + (c.id === cur ? ' cur' : '') + '" data-assign="' + esc(c.id) + '"><span class="ic">' + c.icon + '</span><span><b>' + esc(c.name) + '</b><small>' + itemKindLabel(c.kind) + ' · Owned: ' + c.qty + '</small></span>' +
+        (cfg.items.includes(c.id) ? '<span class="tag">Slot ' + (cfg.items.indexOf(c.id) + 1) + '</span>' : '') + '</button>').join('') || '<div class="tip">No usable items in your backpack yet.</div>') + '</div>';
+    } else {
+      const isAuto = modalPage === 'auto';
+      const isSoc = modalPage === 'social';
+      const cat = isAuto ? AUTO_CATALOG : isSoc ? SOCIAL_CATALOG : ACTION_CATALOG;
+      const arr = cfg[modalPage];
+      html += '<div class="tip">' + (isAuto ? 'Choose which auto toggles appear on the Auto bar and arrange them.' : 'Add actions to the Actions bar, remove ones you do not use, and arrange them with the arrows.') + ' ◀ ▶ move earlier / later.</div>';
+      html += '<div class="grp">On the bar (' + arr.length + ')</div>';
+      html += arr.map((id, i) => {
+        const a = cat.find(x => x.id === id); if (!a) return '';
+        return '<div class="row" data-row="' + id + '"><span class="pos">' + (i + 1) + '</span><span class="n">' + a.icon + ' ' + esc(a.name) + '<small>' + esc(a.desc) + '</small></span>' +
+          '<button type="button" data-act="up" data-id="' + id + '" title="Move earlier"' + (i === 0 ? ' disabled' : '') + '>◀</button>' +
+          '<button type="button" data-act="down" data-id="' + id + '" title="Move later"' + (i === arr.length - 1 ? ' disabled' : '') + '>▶</button>' +
+          '<button type="button" class="rm" data-act="remove" data-id="' + id + '" title="Remove from bar">✖</button></div>';
+      }).join('') || '<div class="tip">Nothing on this bar. Add actions below.</div>';
+      const rest = cat.filter(a => !arr.includes(a.id));
+      const groups = [];
+      for (const a of rest) if (!groups.includes(a.group || 'More')) groups.push(a.group || 'More');
+      for (const g of groups) {
+        html += '<div class="grp">➕ ' + esc(isAuto ? 'Available auto toggles' : isSoc ? 'More Friends/Group options' : g) + '</div>';
+        html += rest.filter(a => (a.group || 'More') === g).map(a => '<div class="row" data-row="' + a.id + '"><span class="n">' + a.icon + ' ' + esc(a.name) + '<small>' + esc(a.desc) + '</small></span><button type="button" class="add" data-act="add" data-id="' + a.id + '" title="Add to bar">＋ Add</button></div>').join('');
+      }
+    }
+    const sig = modalPage + '|' + html;
+    if (soft && sig === lastModalSig) return;
+    const st = body.scrollTop;
+    body.innerHTML = html;
+    body.scrollTop = st;
+    lastModalSig = sig;
+  }
+
+  // ---------------- Cloud save bridge ----------------
+  window.TL_CUSTOM_BARS = {
+    exportState: () => { ensureChar(); const o = clone(cfg); o.char = cfgChar; return o; },
+    importState: (data, name) => {
+      const nm = name || charKey();
+      if (running() && charKey() === nm) { cfg = sanitize(data); cfgChar = nm; applyItemsToMod24(); syncAutoLootFlag(); save(); refreshBars(); }
+      else { pendingImport = { name: nm, data: clone(data) }; try { localStorage.setItem(LS_PREFIX + nm, JSON.stringify(sanitize(data))); } catch (_) {} }
+    },
+    get: () => clone(cfg),
+    open: openModal,
+    close: closeModal,
+    setPage,
+    currentPage,
+    castSlot,
+    auto: {
+      craftOn: () => autoCraftOn,
+      lastRecipe: () => lastRecipeOut,
+      setLastRecipe: (o) => { lastRecipeOut = o; },
+      lootCount: () => autoLootCount,
+      craftMade: () => autoCraftMade
+    },
+    follow: { start: startFollow, stop: stopFollow, target: () => FOLLOW.target, arm: () => { FOLLOW.armed = true; } },
+    catalogs: () => ({ actions: ACTION_CATALOG.map(a => a.id), auto: AUTO_CATALOG.map(a => a.id) }),
+    err: () => window.__tl54Err || null
+  };
+
+  setInterval(() => { hookCraft(); refreshBars(); }, 250);
+  setInterval(() => { try { autoLootTick(); } catch (e) { window.__tl54Err = String(e); } }, 400);
+  setInterval(() => { try { autoCraftTick(); } catch (e) { window.__tl54Err = String(e); } }, 1800);
+  setInterval(() => { try { followTick(); } catch (e) { window.__tl54Err = String(e); } }, 200);
 })();
 
 </script>
