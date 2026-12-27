@@ -6892,6 +6892,14 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -17074,6 +17082,8 @@ setInterval(() => {
           if (d < bd) { bd = d; tgt = m; }
         }
       }
+      // mod55: after a single-hit tap or Stop Attack, summons hold off so a weakened creature can be tamed
+      try { if (tgt && window.TL_STOP_ATTACK && TL_STOP_ATTACK.helperHold && TL_STOP_ATTACK.helperHold()) tgt = null; } catch (_) {}
       e.target = tgt;
       let gx, gy;
       if (tgt) { gx = tgt.x; gy = tgt.y; } else { const a = i * 2.1; gx = px + Math.cos(a) * 1.4; gy = py + Math.sin(a) * 1.4; }
@@ -39812,7 +39822,7 @@ setInterval(() => {
       ['🧰 Toolbar', 'The bottom Toolbar (Bag · Adventures · Social · Economy · Map · Camera · Settings · Help). Drag it by ⋮⋮, minimize it with –, or hide it with × and reopen it from Settings → HUD Layout or the 🧩 HUD drawer.', 'toolbar bottom hub bag adventures social economy map settings help'],
       ['⚡ Skills (Actions bar tab)', 'Shows the Skills page of the Actions bar above the Toolbar: 💚 Heal, ✋ Interact, and active skills Dash, Whirlwind, Arcane Nova, Aegis Heal and Frenzy. Tap ⚙️ Customize on the bar to put any learned School skill or known spell into a slot, swap slots, or reorder them with ◀ ▶. Unlearned skills are shown as locked and cannot be assigned. Keys 1–5 use the slots.', 'skills bar tab customize learned known spells'],
       ['🎒 Items (Actions bar tab)', 'Shows the Items page: quick-use items such as potions, Lockpick, Torch, Town Recall Scroll and Bandages. Tap ⚙️ Customize on the bar to assign any usable item from your backpack to a slot. Each button shows a ×N counter of how many you carry (how many times you can use it); at ×0 the slot dims and stays assigned, and it refills when you get the item again.', 'items bar quick use tab customize backpack counter'],
-      ['✨ Actions (Actions bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look and ✋ Interact. Tap ⚙️ Customize on the bar to add other actions (Quick Heal, Backpack, Character, Craft, World Map, Waystones, Market Board, Summons, Social, Clans, Slayer, Daily Goals, Help, Menu, Switch Character and more), remove actions, or reorder them.', 'actions gather bar tab customize'],
+      ['✨ Actions (Actions bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look, ✋ Interact and 🛑 Stop Attack. Tap ⚙️ Customize on the bar to add other actions (Stop Attack, Quick Heal, Backpack, Character, Craft, World Map, Waystones, Market Board, Summons, Social, Clans, Slayer, Daily Goals, Help, Menu, Switch Character and more), remove actions, or reorder them.', 'actions gather bar tab customize'],
       ['⚙️ Customize (on each bar)', 'Every bar — Skills, Items, Actions, Auto and Friends/Group — has its own ⚙️ Customize button. Pick a slot, tap an option to assign it, use ◀ ▶ to move it, ✕ to remove it, and ↺ Reset to Default to restore the original layout. Layouts are saved per character on your device.', 'customize skill bar slots reorder reset'],
       ['🤖 Auto (Actions bar tab)', 'Shows the Auto bar: ⚔️ Auto Attack, 🏹 Auto Distance (with the 3t / 5t / 7t / Max distance pill), 💰 Auto Loot, ⚒️ Auto Craft, 🔁 Auto Gather and 🏃 Follow Creatures. ⚙️ Customize can also add 👹 Creatures and ☠️ PvP Players targets and ⚙️ Auto Setup. Buttons highlight while their auto option is on.', 'auto bar auto attack loot craft gather customize'],
       ['🤝 Friends/Group (Actions bar tab)', 'Shows the Friends/Group bar: 🤝 Friends, 🟢 Group, 👣 Follow, ➕ Add Friend, 📨 Invite, 💬 Whisper and ⚖️ Trade. ⚙️ Customize can also add 📍 Nearby, 🛑 Stop Follow, 🏪 Market Board, 🛡️ Clans, 👥 Social Window and 🚪 Leave Group. Friends shows how many friends are nearby, and Group shows pending invites or member count.', 'friends group bar social customize clans'],
@@ -39832,7 +39842,8 @@ setInterval(() => {
       ['👁️ Look', 'Highlights up to the 14 closest interactive objects within 12 tiles with a cyan ring and a name tag showing what it is and what you can do (for example "Birch Tree · Chop"). Fades after 7 seconds or when tapped again. Runs on your device only.', 'look highlight tags nearby interactive'],
       ['🎽 Loadouts', 'Save and switch gear loadouts.', 'loadouts gear'],
       ['🗡️ Attack', 'Attacks with your equipped weapon. Hotkey Space on PC.', 'attack fight space'],
-      ['⚔️ Auto-Attack', 'Auto-Attack works with any equipped weapon: a melee weapon closes in and swings, while a distance weapon (bow, crossbow, wand, staff) fires at range. 🏹 Auto Distance Attack needs a distance weapon and holds the distance you set. The small distance pill beside it cycles 3t → 5t → 7t → Max (also a slider in Settings), saved on your device and never farther than the weapon can reach. With no weapon equipped, Auto-Attack stays off and a warning appears in the Combat log and ⚔️ Game Log; Auto Distance Attack also warns if you only hold a melee weapon. Options also include Follow Creatures and a 🔔 alarm for low HP, PvP or bosses.', 'auto attack follow alarm'],
+      ['🛑 Stop Attack', 'On the ✨ Actions tab of the Actions Bar (Single and ◫ Split (2 Bars) modes; add, remove or reorder it with ⚙️ Edit). Stops attacking or chasing a creature right away. If Auto Attack or Auto Distance is on, it will not start attacking again until you tap a creature or toggle Auto Attack / Auto Distance. The button glows red while you are attacking or chasing. On desktop, Esc also stops attacking when no window, drawer, menu or text box is open (otherwise Esc closes that window as usual). The weakened creature stays selected so you can tame it.', 'stop attack cancel combat esc taming'],
+      ['⚔️ Auto-Attack', 'Auto-Attack works with any equipped weapon: a melee weapon closes in and swings, while a distance weapon (bow, crossbow, wand, staff) fires at range. 🏹 Auto Distance Attack needs a distance weapon and holds the distance you set. The small distance pill beside it cycles 3t → 5t → 7t → Max (also a slider in Settings), saved on your device and never farther than the weapon can reach. With no weapon equipped, Auto-Attack stays off and a warning appears in the Combat log and ⚔️ Game Log; Auto Distance Attack also warns if you only hold a melee weapon. Options also include Follow Creatures and a 🔔 alarm for low HP, PvP or bosses. When Auto Attack and Auto Distance are both OFF, tapping a creature makes just ONE attack (walking into reach first if needed) and then stops, so you can weaken creatures safely for taming; tap again for another single hit. When Auto Attack or Auto Distance is ON, tapping a creature keeps fighting continuously.', 'auto attack follow alarm single hit tap taming'],
       ['✨ Skills (menu)', 'Opens the Skills / Arts window.', 'skills arts'],
       ['🐾 Summons', 'Opens your captured creatures and summons.', 'summons taming'],
       ['🧭 Quests', 'Shows your quests and the Starter Guide.', 'quests'],
@@ -42253,7 +42264,7 @@ setInterval(() => {
   const PAGES = ['skills', 'items', 'actions', 'auto', 'social'];
   const DEFAULT_SKILLS = ['core:dash', 'core:whirlwind', 'core:fireball', 'core:aegis', 'core:frenzy'];
   const DEFAULT_ITEMS = ['health_potion', 'lockpick', 'torch', 'recall_scroll', 'bandage'];
-  const DEFAULT_ACTIONS = ['gather:chop', 'gather:mine', 'gather:fish', 'gather:forage', 'gather:auto', 'look', 'interact'];
+  const DEFAULT_ACTIONS = ['stopattack', 'gather:chop', 'gather:mine', 'gather:fish', 'gather:forage', 'gather:auto', 'look', 'interact'];
   const DEFAULT_AUTO = ['auto:attack', 'auto:distance', 'auto:loot', 'auto:craft', 'auto:gather', 'auto:follow'];
 
   // ================= Friends/Group bar + Follow Player =================
@@ -42675,7 +42686,11 @@ setInterval(() => {
     if (!d || typeof d !== 'object') return out;
     if (Array.isArray(d.skills) && d.skills.length === 5) out.skills = d.skills.map(x => (typeof x === 'string' && x) ? x : null);
     if (Array.isArray(d.items) && d.items.length === 5) out.items = d.items.map(x => (typeof x === 'string' && x) ? x : null);
-    if (Array.isArray(d.actions)) out.actions = d.actions.filter(x => typeof x === 'string' && ACTION_CATALOG.some(a => a.id === x)).filter((x, i, a) => a.indexOf(x) === i);
+    if (Array.isArray(d.actions)) {
+      out.actions = d.actions.filter(x => typeof x === 'string' && ACTION_CATALOG.some(a => a.id === x)).filter((x, i, a) => a.indexOf(x) === i);
+      // mod55: offer 🛑 Stop Attack once on layouts saved before it existed (removing it later sticks)
+      if (!d.stop55 && !out.actions.includes('stopattack')) out.actions.unshift('stopattack');
+    }
     if (Array.isArray(d.auto)) out.auto = d.auto.filter(x => typeof x === 'string' && AUTO_CATALOG.some(a => a.id === x)).filter((x, i, a) => a.indexOf(x) === i);
     if (Array.isArray(d.social)) out.social = d.social.filter(x => typeof x === 'string' && SOCIAL_CATALOG.some(a => a.id === x)).filter((x, i, a) => a.indexOf(x) === i);
     if (typeof d.autoLoot === 'boolean') out.autoLoot = d.autoLoot;
@@ -42697,6 +42712,7 @@ setInterval(() => {
   }
   function save() {
     if (!cfgChar) return;
+    cfg.stop55 = true;
     try { localStorage.setItem(LS_PREFIX + cfgChar, JSON.stringify(cfg)); } catch (_) {}
     try { if (window.TL_ACCOUNTS && typeof TL_ACCOUNTS.markDirty === 'function') TL_ACCOUNTS.markDirty(); } catch (_) {}
   }
@@ -42890,6 +42906,7 @@ setInterval(() => {
   function clickEl(sel) { const el = document.querySelector(sel); if (el) { el.click(); return true; } return false; }
   function panel(p) { try { if (typeof openPanel === 'function') { openPanel(p); return true; } } catch (_) {} return false; }
   const ACTION_CATALOG = [
+    { id: 'stopattack', icon: '🛑', name: 'Stop Attack', group: 'Combat & Recovery', desc: 'Stop attacking or chasing right away. Auto Attack will not re-engage until you tap a creature or toggle Auto. (Esc on desktop)', run: () => { try { if (window.TL_STOP_ATTACK) TL_STOP_ATTACK.stop(); } catch (_) {} } },
     { id: 'interact', icon: '✋', name: 'Interact', group: 'On the Actions bar', builtin: true, desc: 'Use the nearest object, NPC, door or resource.' },
     { id: 'look', icon: '👁️', name: 'Look', group: 'On the Actions bar', builtin: true, desc: 'Highlight and name nearby interactive objects.' },
     { id: 'gather:chop', icon: '🪓', name: 'Chop Tree', group: 'On the Actions bar', builtin: true, desc: 'Walk to the nearest tree and chop it.' },
@@ -44042,6 +44059,408 @@ setInterval(() => {
   setInterval(() => { try { autoCraftTick(); } catch (e) { window.__tl54Err = String(e); } }, 1800);
   setInterval(() => { try { followTick(); } catch (e) { window.__tl54Err = String(e); } }, 200);
 })();
+
+</script>
+<script>
+/* mod55-stop-attack.js — tony juice 420 — Single-hit creature taps when Auto Attack is OFF + 🛑 Stop Attack.
+   • Auto Attack OFF and Auto Distance OFF: tapping/clicking a creature (2.5D canvas or 3D canvas) makes ONE attack
+     (walking into reach first if needed) and then stops, so creatures can be weakened safely for taming
+     (Taming Snare, Soul Crystal, Druid's Binding Orb). The weakened creature stays selected for taming.
+   • Auto Attack or Auto Distance ON: tapping a creature fights continuously, exactly as before.
+   • 🛑 Stop Attack (Actions tab of the Actions Bar, Single + Split modes, and the ⚙️ Edit picker) or Esc on desktop
+     (when no window, drawer, menu or text box is open): cancels the attack/chase immediately. If Auto Attack /
+     Auto Distance is on, it will not re-engage until you tap a creature again or toggle Auto Attack / Auto Distance. */
+(() => {
+  'use strict';
+  if (window.TL_STOP_ATTACK) return;
+
+  const st = {
+    mode: 'idle',          // idle | single (waiting for the one hit) | hold (stopped after one hit) | stopped (Stop pressed)
+    mob: null,             // creature of the current single hit / held selection
+    stoppedTarget: null,
+    hits: 0, blocked: 0, stops: 0, singleTaps: 0, releases: 0,
+    singleSince: 0
+  };
+  let manualDepth = 0;
+  let lastAutoSig = null;
+  let down = null;
+
+  const G = () => { try { return (typeof P !== 'undefined' && P) ? P : null; } catch (_) { return null; } };
+  const running = () => { try { return !!(typeof S !== 'undefined' && S && S.running && G()); } catch (_) { return false; } };
+  function toastMsg(m, k) { try { if (typeof toast === 'function') toast(m, k); } catch (_) {} }
+
+  function autoAttackOn() { try { const s = window.TL_AUTO && TL_AUTO.state; return !!(s && s.on && (s.monsters || s.players)); } catch (_) { return false; } }
+  function distanceOn() {
+    try { if (window.TL_WEAPON_GATE && TL_WEAPON_GATE.distanceOn) return !!TL_WEAPON_GATE.distanceOn(); } catch (_) {}
+    try { return !!(window.TL_AUTO_PRO && TL_AUTO_PRO.cfg && TL_AUTO_PRO.cfg.distance); } catch (_) {}
+    return false;
+  }
+  function continuous() { return autoAttackOn() || distanceOn(); }
+  function autoSig() { return (autoAttackOn() ? 'A' : '-') + (distanceOn() ? 'D' : '-'); }
+
+  function isMob(m) {
+    if (!m || typeof m !== 'object') return false;
+    if (m.kind && typeof MOBS !== 'undefined' && MOBS && MOBS[m.kind]) return true;
+    return m.hp != null && m.maxhp != null && !m.name_is_player && m.level == null && !m.pid;
+  }
+
+  function clearChase(mob) {
+    const p = G(); if (!p) return;
+    try {
+      let ex = p.tx, ey = p.ty;
+      if (p.path && p.path.length) { ex = p.path[p.path.length - 1][0]; ey = p.path[p.path.length - 1][1]; }
+      const toward = mob && ex != null && ey != null && Math.hypot(ex - mob.x, ey - mob.y) < 2.4;
+      if (toward || (mob && p.target === mob) || !mob) { p.tx = null; p.ty = null; p.path = null; }
+    } catch (_) {}
+  }
+
+  // ---------------- attackMob gate ----------------
+  // Wrap exactly once: other modules re-wrap attackMob when their own marker is missing from the top
+  // wrapper, so re-wrapping whenever ours is not on top would nest wrappers forever (stack overflow).
+  // Existing modules (mod20, mod21, mod26, mod27, mod52, mod17) each re-wrap window.attackMob on a timer
+  // whenever THEIR marker is missing from the current top wrapper. Since each new wrapper only carries its own
+  // marker, they keep re-wrapping each other forever and the chain grows until every attackMob call throws
+  // "Maximum call stack size exceeded" (caught by the loop, so swings deal no damage). Keeping the markers on the
+  // current top wrapper stops that ping-pong so attacks land normally.
+  const HOOK_FLAGS = ['__tlAuthSim', '__tlRaid21', '__tlWfxWrapped', '__tlExpWrapped', '__tlAtkFx', '__tlHunt'];
+  function keepHookFlags() {
+    const f = window.attackMob;
+    if (typeof f !== 'function') return;
+    for (const k of HOOK_FLAGS) { if (!f[k]) { try { f[k] = true; } catch (_) {} } }
+  }
+  setInterval(keepHookFlags, 25);
+  let attackWrapped = false;
+  function wrapAttack() {
+    const cur = window.attackMob;
+    if (attackWrapped || typeof cur !== 'function' || cur.__tlStop55) return;
+    attackWrapped = true;
+    const wrapped = function (m) {
+      try {
+        const manual = manualDepth > 0 || /manualAttack/.test(String(new Error().stack || ''));
+        if (manual && m && running()) {
+          const res = cur.apply(this, arguments);
+          if (!continuous()) { st.mode = 'hold'; st.mob = m; const p = G(); if (p) p.free = true; }
+          else if (st.mode === 'stopped') release('manual');
+          return res;
+        }
+        if (m && running()) {
+          if (st.mode === 'hold') {
+            // one hit already landed on this tap — no follow-up swings
+            st.blocked++;
+            return;
+          }
+          if (st.mode === 'stopped') {
+            st.blocked++;
+            return;
+          }
+          if (st.mode === 'single') {
+            if (st.mob && m !== st.mob) { st.blocked++; return; }
+            const res = cur.apply(this, arguments);
+            st.hits++;
+            finishSingle(m);
+            return res;
+          }
+        }
+      } catch (e) { window.__tlStop55Err = String(e && e.stack || e); }
+      return cur.apply(this, arguments);
+    };
+    wrapped.__tlStop55 = true;
+    window.attackMob = wrapped;
+  }
+
+  function finishSingle(m) {
+    st.mode = 'hold';
+    st.mob = m;
+    const p = G();
+    if (p) {
+      // keep the weakened creature selected (taming uses the selection) but stop chasing it
+      if (m && m.hp > 0) p.target = m;
+      p.free = true;
+      clearChase(m);
+    }
+  }
+
+  // Manual Attack button / Space: always allowed; with Auto off it counts as the one controlled hit.
+  function wrapManual() {
+    const fx = window.TL_ATTACK_FX;
+    if (!fx || typeof fx.attack !== 'function' || fx.attack.__tlStop55) return;
+    const orig = fx.attack;
+    const w = function () {
+      manualDepth++;
+      const before = G() ? G().target : null;
+      let res;
+      try { res = orig.apply(this, arguments); } finally { manualDepth--; }
+      try {
+        const p = G();
+        if (p && !continuous()) {
+          const t = p.target && p.target.hp > 0 ? p.target : (before && before.hp > 0 ? before : null);
+          if (t) { st.mode = 'hold'; st.mob = t; if (!p.target) p.target = t; p.free = true; }
+        } else if (p && continuous() && st.mode === 'stopped') {
+          release('manual');
+        }
+      } catch (_) {}
+      return res;
+    };
+    w.__tlStop55 = true;
+    fx.attack = w;
+  }
+
+  // ---------------- creature taps ----------------
+  function onCreatureTap(m) {
+    if (!m) return;
+    if (continuous()) {
+      if (st.mode !== 'idle') st.releases++;
+      st.mode = 'idle'; st.mob = null; st.stoppedTarget = null;
+      return;
+    }
+    st.mode = 'single';
+    st.mob = m;
+    st.stoppedTarget = null;
+    st.singleSince = Date.now();
+    st.singleTaps++;
+  }
+
+  function mobAtScreen(cx, cy, canvas) {
+    // 2.5D canvas: use the game's own picker
+    try {
+      const cv2d = (typeof cv !== 'undefined') ? cv : document.querySelector('canvas');
+      if (canvas === cv2d && typeof pickAt === 'function') {
+        const hit = pickAt(cx, cy);
+        if (hit && hit.t === 'mob' && hit.o && hit.o.hp > 0) return hit.o;
+        if (hit && hit.t !== 'ground') return null;
+      }
+    } catch (_) {}
+    // 3D canvas: project creatures with the Three.js camera (the 2.5D worldToScreen does not match this view)
+    try {
+      if (canvas && canvas.id === 'tl3dCanvas' && window.__tl3dCam && window.THREE && typeof W !== 'undefined' && W && Array.isArray(W.mobs)) {
+        const rect3 = canvas.getBoundingClientRect();
+        const mx3 = cx - rect3.left, my3 = cy - rect3.top;
+        let best3 = null, bd3 = 48;
+        for (const m of W.mobs) {
+          if (!m || m.hp <= 0) continue;
+          if (Math.hypot(m.x - P.x, m.y - P.y) > 30) continue;
+          const v = new THREE.Vector3(m.x, 0.5, m.y);
+          v.project(window.__tl3dCam);
+          if (v.z > 1) continue;
+          const sx = (v.x + 1) / 2 * rect3.width, sy = (1 - v.y) / 2 * rect3.height;
+          const dd = Math.hypot(sx - mx3, sy - my3);
+          if (dd < bd3) { bd3 = dd; best3 = m; }
+        }
+        return best3;
+      }
+    } catch (_) {}
+    // fallback: nearest living creature whose 2.5D projected position is close to the tap
+    try {
+      if (typeof W === 'undefined' || !W || !Array.isArray(W.mobs) || typeof worldToScreen !== 'function') return null;
+      const rect = canvas.getBoundingClientRect();
+      const mx = cx - rect.left, my = cy - rect.top;
+      let best = null, bd = 46;
+      for (const m of W.mobs) {
+        if (!m || m.hp <= 0) continue;
+        const s = worldToScreen(m.x, m.y, 0.5);
+        const d = Math.hypot(s[0] - mx, s[1] - my);
+        if (d < bd) { bd = d; best = m; }
+      }
+      return best;
+    } catch (_) {}
+    return null;
+  }
+
+  function isGameCanvas(el) {
+    if (!el || el.tagName !== 'CANVAS') return false;
+    try { if (typeof cv !== 'undefined' && el === cv) return true; } catch (_) {}
+    return el.id === 'tl3dCanvas';
+  }
+
+  window.addEventListener('pointerdown', (e) => {
+    if (!isGameCanvas(e.target)) { down = null; return; }
+    down = { x: e.clientX, y: e.clientY, t: performance.now(), canvas: e.target, target: G() ? G().target : null, prevMode: st.mode, prevMob: st.mob };
+    // Arm the single hit on press, before the game loop can swing, so the tap never lands two hits.
+    try {
+      if (running() && !continuous() && (e.button === 0 || e.pointerType === 'touch' || e.pointerType === 'pen')) {
+        const m = mobAtScreen(e.clientX, e.clientY, e.target);
+        if (m && m.hp > 0) { down.armed = m; st.mode = 'single'; st.mob = m; st.stoppedTarget = null; st.singleSince = Date.now(); }
+      }
+    } catch (_) {}
+  }, true);
+  window.addEventListener('pointercancel', () => { if (down && down.armed && st.mode === 'single' && st.hits === 0) { st.mode = down.prevMode; st.mob = down.prevMob; } down = null; }, true);
+  window.addEventListener('pointerup', (e) => {
+    const d = down; down = null;
+    if (!d || !running()) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 9 || performance.now() - d.t > 600) {
+      if (d.armed && st.mode === 'single' && st.mob === d.armed) { st.mode = d.prevMode === 'single' ? 'idle' : d.prevMode; st.mob = d.prevMob; }
+      return;
+    }
+    if (d.armed) st.singleTaps++;
+    let m = mobAtScreen(e.clientX, e.clientY, d.canvas);
+    // let the game's own tap handler run first, then decide
+    setTimeout(() => {
+      try {
+        const p = G(); if (!p) return;
+        if (!m && d.canvas && d.canvas.id === 'tl3dCanvas' && p.target && p.target !== d.target && p.target.hp > 0) m = p.target;
+        if (d.armed && st.mode === 'single' && st.mob === d.armed && p.target !== d.armed && st.hits === 0) {
+          // the game did not select it (tap intercepted) → undo the arming
+          st.mode = d.prevMode; st.mob = d.prevMob;
+        }
+        if (m && m.hp > 0 && m !== d.armed) {
+          // only count it if the game actually selected it (not intercepted by another mode)
+          if (p.target === m) onCreatureTap(m);
+        } else if (st.mode === 'single') {
+          // tapped somewhere else before the single hit landed → cancel the pending strike
+          st.mode = 'idle'; st.mob = null;
+        }
+      } catch (err) { window.__tlStop55Err = String(err && err.stack || err); }
+    }, 0);
+  }, true);
+
+  // ---------------- Stop Attack ----------------
+  function fighting() {
+    const p = G(); if (!p || !running()) return false;
+    if (st.mode === 'single') return true;
+    if (st.mode === 'hold' || st.mode === 'stopped') return false;
+    if (p.target && p.target.hp > 0) return true;
+    if (continuous() && p.foe) return true;
+    return false;
+  }
+
+  function stopAttack(opts) {
+    opts = opts || {};
+    const p = G();
+    if (!p || !running()) return false;
+    const was = fighting() || (p.target && p.target.hp > 0) || st.mode === 'single';
+    const tgt = (p.target && p.target.hp > 0) ? p.target : (st.mob && st.mob.hp > 0 ? st.mob : null);
+    st.mode = 'stopped';
+    st.stoppedTarget = tgt;
+    st.mob = tgt;
+    st.stops++;
+    clearChase(tgt);
+    p.free = true;
+    if (tgt) p.target = tgt; // keep it selected for taming; attacks are blocked while stopped
+    if (continuous()) { try { p.foe = null; } catch (_) {} }
+    if (!opts.silent) toastMsg(was ? '🛑 Stopped attacking' : '🛑 Stopped attacking — tap a creature to attack again', '');
+    refreshButtons();
+    return true;
+  }
+
+  function release(why) {
+    if (st.mode === 'stopped') st.releases++;
+    st.mode = 'idle'; st.stoppedTarget = null;
+    void why;
+  }
+
+  // ---------------- maintenance tick ----------------
+  function tick() {
+    try {
+      wrapAttack(); wrapManual();
+      if (!running()) return;
+      const p = G();
+      const sig = autoSig();
+      if (lastAutoSig === null) lastAutoSig = sig;
+      if (sig !== lastAutoSig) {
+        lastAutoSig = sig;
+        // toggling Auto Attack / Auto Distance lifts a Stop (and hands control back to the auto modes)
+        if (st.mode === 'stopped' || (continuous() && (st.mode === 'hold' || st.mode === 'single'))) release('auto-toggle');
+      }
+      if (continuous() && st.mode === 'single') { st.mode = 'idle'; }
+
+      if (st.mode === 'single') {
+        if (!st.mob || st.mob.hp <= 0) { st.mode = 'idle'; st.mob = null; }
+        else if (p.target && p.target !== st.mob) { st.mode = 'idle'; st.mob = null; }
+        else if (!p.target && Date.now() - st.singleSince > 400) { st.mode = 'idle'; st.mob = null; }
+      } else if (st.mode === 'hold') {
+        if (st.mob && st.mob.hp > 0) {
+          if (!p.target) p.target = st.mob;          // keep selection for taming
+          else if (p.target !== st.mob) { st.mode = 'idle'; st.mob = null; }
+          if (st.mode === 'hold') { p.free = true; clearChase(st.mob); }
+        } else { st.mode = 'idle'; st.mob = null; }
+      } else if (st.mode === 'stopped') {
+        const t = st.stoppedTarget;
+        if (t && t.hp > 0) {
+          if (p.target && p.target !== t) {
+            // something selected a different creature without a tap (e.g. Auto) → keep stopped
+            if (continuous()) p.target = t; else { st.stoppedTarget = p.target; }
+          }
+          if (!p.target) p.target = t;
+        } else if (p.target && continuous()) {
+          // stopped creature died and Auto picked a new one → do not re-engage
+          clearChase(p.target);
+          p.target = null;
+        }
+        if (continuous() && p.foe) p.foe = null;
+        p.free = true;
+        clearChase(p.target);
+      }
+      refreshButtons();
+    } catch (e) { window.__tlStop55Err = String(e && e.stack || e); }
+  }
+  setInterval(tick, 60);
+
+  // Summons / pets: while stopped or holding after a single hit, don't let helpers finish the weakened creature.
+  function helperHold() { return st.mode === 'hold' || st.mode === 'stopped'; }
+
+  // ---------------- Esc (desktop) ----------------
+  function anyOverlayOpen() {
+    try {
+      const panel = document.getElementById('panel');
+      if (panel && panel.classList.contains('on')) return true;
+      if (document.querySelector('.open')) {
+        for (const el of document.querySelectorAll('.open')) {
+          const cs = getComputedStyle(el);
+          if (cs.display !== 'none' && cs.visibility !== 'hidden' && el.getClientRects().length) return true;
+        }
+      }
+      for (const el of document.querySelectorAll('[id$="Modal"],[id$="Drawer"],[id$="Pop"],[id$="pop"],.tl-modal')) {
+        const cs = getComputedStyle(el);
+        if (cs.display !== 'none' && cs.visibility !== 'hidden' && el.getClientRects().length && cs.pointerEvents !== 'none') {
+          // ignore passive HUD bits that are always displayed
+          if (el.id === 'tlTamePrompt') continue;
+          if (/Modal|Drawer/.test(el.id) || el.classList.contains('tl-modal')) return true;
+          if ((el.id === 'autoAtkPop') ) return true;
+        }
+      }
+      const boot = document.getElementById('boot');
+      if (boot && getComputedStyle(boot).display !== 'none' && !running()) return true;
+    } catch (_) {}
+    return false;
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const tg = e.target;
+    if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable)) return;
+    if (!running()) return;
+    if (anyOverlayOpen()) return;
+    if (!fighting() && st.mode !== 'single') return;
+    stopAttack();
+  }, false);
+
+  // ---------------- button highlight ----------------
+  function refreshButtons() {
+    const on = fighting();
+    document.querySelectorAll('[data-tl54-action="stopattack"]').forEach(b => {
+      b.classList.toggle('tl55-ready', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+
+  const css = document.createElement('style');
+  css.id = 'tlStop55Css';
+  css.textContent = [
+    '#tlSkillItemBar .sib-btn.tl55-ready{border-color:#ff6a55!important;background:linear-gradient(180deg,rgba(150,36,26,.92),rgba(80,16,12,.92))!important;box-shadow:0 0 10px rgba(255,90,70,.65),0 0 0 1px rgba(255,140,110,.6) inset!important;color:#ffe3dc!important}',
+    '#tlSkillItemBar .sib-btn.tl55-ready .sib-ic{animation:tl55pulse 1s ease-in-out infinite alternate}',
+    '@keyframes tl55pulse{from{transform:scale(1)}to{transform:scale(1.14)}}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  window.TL_STOP_ATTACK = {
+    stop: stopAttack,
+    fighting,
+    state: () => ({ mode: st.mode, mob: st.mob, stoppedTarget: st.stoppedTarget, continuous: continuous(), hits: st.hits, blocked: st.blocked, stops: st.stops, singleTaps: st.singleTaps }),
+    helperHold,
+    tap: onCreatureTap,
+    err: () => window.__tlStop55Err || null
+  };
+})();
+
 
 </script>
 <!-- TL_RPG_MODULES_END -->

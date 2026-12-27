@@ -10,6 +10,17 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Sunday, December 27, 2026 — 4:55 PM EST
+### 🛑 Combat: Single-Hit Creature Taps (Auto Attack OFF) and Stop Attack
+- **Single hit when Auto Attack is off:** with **Auto Attack** and **Auto Distance** both OFF, tapping or clicking a creature now makes **one** attack (your character walks into reach first if needed) and then stops, instead of swinging until the creature dies. This lets you weaken creatures safely for taming with the **Taming Snare**, **Soul Crystal**, or **Druid's Binding Orb**. Tap the creature again for another single hit. The weakened creature stays selected, and summons hold off while you are stopped so they do not finish it.
+- **Auto still continuous:** with Auto Attack or Auto Distance ON, tapping a creature keeps fighting continuously as before, with the same weapon checks and 3t / 5t / 7t / Max distance rules.
+- **🛑 Stop Attack:** new button on the **✨ Actions** tab of the **Actions Bar**, in both **Single** and **◫ Split (2 Bars)** modes, and in the Actions **⚙️ Edit** picker so it can be added, removed, or reordered. It cancels the current attack or chase immediately. If Auto Attack or Auto Distance is on, it will not re-engage until you tap a creature again or toggle Auto Attack / Auto Distance. The button glows red while you are attacking or chasing, and a short “Stopped attacking” message confirms it. Layouts saved before this update get the button once; removing it afterwards sticks.
+- **Esc (desktop):** Esc stops attacking when no window, drawer, menu, or text box is open. If one is open, Esc still closes it as before.
+- **Fixed attacks dealing no damage:** several modules each re-wrapped the creature attack function on a timer whenever their own marker was missing from the newest wrapper. Because each new wrapper only carried its own marker, they kept re-wrapping each other until every attack failed with a stack overflow, so swings could deal no damage. The markers are now kept on the current attack function, so attacks land normally.
+- **Help:** added a **Stop Attack** glossary entry and noted single-hit taps under **Auto-Attack**.
+- **Server:** `server.js` is unchanged; online attacks are still checked by the server one hit at a time, and stopping simply stops sending hits.
+- **Verified:** automated Chrome checks on desktop (1280×800) and iPhone (390×844), plus the existing Actions Bar / Split checks.
+
 ## Sunday, December 27, 2026 — 3:45 PM EST
 ### ⚡ Actions Bar: Tab Visibility Fix, Split (2 Bars) Mode, and Renames
 - **Fixed the tab offset bug:** selecting **⚡ Skills** showed the Items buttons, and selecting **🎒 Items** showed the Actions buttons. The Easy Gathering module adds its 3-page sliding CSS (track 300% wide, Items at −33.33%, Actions at −66.67%) only after the bar exists, which is later than the 5-page CSS from the customizable bars module. With equal CSS priority, the older 3-page track width and slide distances won, while the 5-page 20% page width stayed, so each page was only about 60% of the bar and the slide positions no longer lined up.
