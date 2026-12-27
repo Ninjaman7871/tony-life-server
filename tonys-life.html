@@ -6872,6 +6872,8 @@ setInterval(() => {
 
 
 
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -13879,13 +13881,29 @@ setInterval(() => {
 
 </script>
 <script>
-/* tony juice 420 — Module 11: PostgreSQL Accounts, Sign In / Create Account / Forgot & Reset Password + Hourly & Interaction Cloud Auto-Save */
+/* tony juice 420 — Module 11: MMO Account Login, 3-Slot PostgreSQL Cloud Character Select, Guest Mode & Character-Scoped Auto-Save */
 (() => {
   'use strict';
 
   const LS_TOKEN = 'tlAuthTokenV5';
   const LS_ACC   = 'tlAuthAccountV5';
-  const HOURLY_MS = 3600000; // 1 hour periodic auto-save
+  const LS_GUEST = 'tlGuestCharV5';
+  const MAX_CHARS = 3;
+  const AUTOSAVE_MS = 60000; // 60-second periodic cloud auto-save
+
+  const RESERVED_OWNER_KEYS = new Set(['tonyjuice', 'tonyjuice420', 'juice', 'aubboom']);
+  const RESERVED_STAFF_RE = /^(admin|administrator|moderator|mod|gm|staff|support)$/i;
+  const ADMIN_EMAILS = new Set(['ninjaman787@hotmail.com']);
+
+  const TUNIC_COLORS = [
+    { id: 'emerald',  name: 'Emerald',  hex: '#2e8b57' },
+    { id: 'royal',    name: 'Royal',    hex: '#2e63b8' },
+    { id: 'crimson',  name: 'Crimson',  hex: '#b33434' },
+    { id: 'gold',     name: 'Sunfire',  hex: '#c9972c' },
+    { id: 'amethyst', name: 'Amethyst', hex: '#7c4ab8' },
+    { id: 'obsidian', name: 'Obsidian', hex: '#384354' }
+  ];
+  const CREST_ICONS = ['⚔️', '🛡️', '🏹', '🪄', '👑', '🐉'];
 
   function apiBase() {
     if (window.TL_API_BASE) return String(window.TL_API_BASE).replace(/\/$/, '');
@@ -13895,27 +13913,128 @@ setInterval(() => {
     return 'https://tony-life-server.onrender.com';
   }
 
+  // Private-browsing safe storage helpers
+  const memStore = new Map();
+  function lsGet(k) {
+    try { return localStorage.getItem(k); } catch (_) { return memStore.has(k) ? memStore.get(k) : null; }
+  }
+  function lsSet(k, v) {
+    try { localStorage.setItem(k, v); } catch (_) { memStore.set(k, String(v)); }
+  }
+  function lsDel(k) {
+    try { localStorage.removeItem(k); } catch (_) {}
+    memStore.delete(k);
+  }
+
+  function escHtml(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function cleanText(s) {
+    return String(s == null ? '' : s).replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  }
+  function cleanIdent(s) {
+    return cleanText(s).replace(/\s+/g, '');
+  }
+  function fmtTime(d) {
+    if (!d) return '';
+    const dt = d instanceof Date ? d : new Date(d);
+    if (isNaN(dt.getTime())) return '';
+    return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function fmtLastPlayed(iso) {
+    if (!iso) return 'New character';
+    const dt = new Date(iso);
+    if (isNaN(dt.getTime())) return 'Saved';
+    const diffMs = Date.now() - dt.getTime();
+    if (diffMs < 60000) return 'Just now';
+    if (diffMs < 3600000) return Math.floor(diffMs / 60000) + 'm ago';
+    if (diffMs < 86400000) return Math.floor(diffMs / 3600000) + 'h ago';
+    return dt.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
   // --- CSS ---
   const css = document.createElement('style');
   css.id = 'tlMod11Css';
   css.textContent = [
-    '/* tony juice 420 — Mod 11 Account & Cloud Save Styles */',
-    '#tlAuthBar{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin:10px 0 6px}',
-    '#tlAuthBar button{padding:7px 14px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid rgba(215,180,91,.55);background:rgba(16,22,38,.82);color:#ffd868}',
-    '#tlAuthBar button.primary{background:linear-gradient(180deg,#d7b45b,#a8822e);color:#121622;border-color:#ffd868}',
-    '#tlAuthStatus{font-size:12px;color:#d9f2e6;margin-bottom:4px}',
-    '#tlAuthModal{position:fixed;inset:0;z-index:10050;background:rgba(6,8,16,.78);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:16px}',
-    '#tlAuthCard{width:min(420px,94vw);background:linear-gradient(180deg,#1a2236,#111624);border:1.5px solid #d7b45b;border-radius:14px;padding:18px;color:#f3ebd8;box-shadow:0 20px 60px rgba(0,0,0,.85)}',
-    '#tlAuthCard h3{margin:0 0 10px;color:#ffd868;display:flex;align-items:center;justify-content:space-between}',
-    '#tlAuthCard label{display:block;font-size:12px;color:#cfc5ad;margin:8px 0 4px}',
-    '#tlAuthCard input{width:100%;box-sizing:border-box;padding:9px 11px;border-radius:8px;border:1px solid rgba(215,180,91,.4);background:rgba(255,255,255,.07);color:#fff;font-size:13px;outline:none}',
+    '/* tony juice 420 — Mod 11 MMO Account & 3-Slot Cloud Character Select Styles */',
+    '#boot{overflow-y:auto;-webkit-overflow-scrolling:touch;align-items:flex-start!important;padding:18px 12px 28px!important;box-sizing:border-box}',
+    '#boot .frame{width:min(760px,96vw)!important;max-width:760px!important;margin:auto!important;box-sizing:border-box}',
+    '#boot #acctStrip,#boot #mainChoice,#boot .start,#boot .oldrow{display:none!important}',
+    '#tlCharHub{margin:14px auto 8px;text-align:left;color:#f3ebd8}',
+    '.tl-hub-loading{text-align:center;padding:24px 12px;color:#ffd868;font-size:14px;font-weight:600}',
+    '.tl-hub-card{background:rgba(12,17,30,.86);border:1.5px solid rgba(215,180,91,.48);border-radius:14px;padding:16px;box-shadow:0 12px 36px rgba(0,0,0,.55)}',
+    '.tl-auth-tabs{display:flex;gap:6px;margin-bottom:12px}',
+    '.tl-auth-tabs button{flex:1;padding:9px 10px;border-radius:9px;border:1px solid rgba(215,180,91,.32);background:rgba(255,255,255,.04);color:#d7cfb8;font-size:13px;font-weight:700;cursor:pointer;touch-action:manipulation}',
+    '.tl-auth-tabs button.on{background:linear-gradient(180deg,rgba(215,180,91,.28),rgba(215,180,91,.14));border-color:#ffd868;color:#ffd868}',
+    '.tl-field{margin-bottom:10px}',
+    '.tl-field label{display:block;font-size:12px;color:#cfc5ad;margin:0 0 4px;font-weight:600}',
+    '.tl-field input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:9px;border:1px solid rgba(215,180,91,.42);background:rgba(255,255,255,.08);color:#fff;font-size:15px;outline:none}',
+    '.tl-field input:focus{border-color:#ffd868;background:rgba(255,255,255,.11)}',
+    '.tl-passwrap{position:relative;display:flex;align-items:center}',
+    '.tl-passwrap input{padding-right:66px}',
+    '.tl-passwrap .tl-eye{position:absolute;right:8px;padding:5px 9px;border-radius:7px;border:1px solid rgba(215,180,91,.38);background:rgba(16,22,38,.9);color:#ffd868;font-size:11px;font-weight:700;cursor:pointer}',
+    '.tl-msg{font-size:12.5px;min-height:18px;margin:6px 0 8px}',
+    '.tl-msg.err{color:#ff8a96}',
+    '.tl-msg.ok{color:#7effa8}',
+    '.tl-btn-gold{width:100%;padding:12px 16px;border-radius:10px;border:1.5px solid #ffd868;background:linear-gradient(180deg,#e0be68,#aa822b);color:#141824;font-size:14.5px;font-weight:800;cursor:pointer;touch-action:manipulation;box-shadow:0 4px 16px rgba(215,180,91,.28)}',
+    '.tl-btn-gold:hover{filter:brightness(1.06)}',
+    '.tl-btn-gold:disabled{opacity:.55;cursor:not-allowed}',
+    '.tl-btn-ghost{padding:10px 14px;border-radius:10px;border:1px solid rgba(215,180,91,.42);background:rgba(255,255,255,.06);color:#f3ebd8;font-size:13px;font-weight:700;cursor:pointer;touch-action:manipulation}',
+    '.tl-btn-ghost:hover{background:rgba(215,180,91,.16);border-color:#ffd868}',
+    '.tl-btn-danger{padding:6px 10px;border-radius:8px;border:1px solid rgba(255,110,120,.5);background:rgba(180,40,55,.22);color:#ffadb5;font-size:11.5px;font-weight:700;cursor:pointer;touch-action:manipulation}',
+    '.tl-btn-danger:hover{background:rgba(210,50,65,.38);color:#fff}',
+    '.tl-or{display:flex;align-items:center;gap:10px;margin:14px 0 12px;color:rgba(243,235,216,.55);font-size:11.5px;text-transform:uppercase;letter-spacing:.08em}',
+    '.tl-or:before,.tl-or:after{content:"";flex:1;height:1px;background:rgba(215,180,91,.22)}',
+    '.tl-guest-box{display:flex;flex-direction:column;gap:8px}',
+    '.tl-guest-row{display:flex;gap:8px;flex-wrap:wrap}',
+    '.tl-guest-row button{flex:1;min-width:140px}',
+    '.tl-guest-note{font-size:11.5px;color:rgba(243,235,216,.66);text-align:center;margin-top:2px}',
+    /* Character Select Screen */
+    '.tl-cs-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid rgba(215,180,91,.25)}',
+    '.tl-cs-acct{font-size:12.5px;color:#d9f2e6}',
+    '.tl-cs-acct b{color:#ffd868}',
+    '.tl-cs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}',
+    '.tl-cs-head h3{margin:0;font-size:15px;color:#ffd868;letter-spacing:.02em}',
+    '.tl-cs-count{font-size:12px;color:#cfc5ad;background:rgba(215,180,91,.14);border:1px solid rgba(215,180,91,.35);padding:3px 9px;border-radius:999px;font-weight:700}',
+    '.tl-cs-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}',
+    '.tl-slot{position:relative;border-radius:12px;padding:12px;border:1.5px solid rgba(215,180,91,.3);background:linear-gradient(180deg,rgba(24,32,52,.92),rgba(13,18,30,.94));cursor:pointer;transition:border-color .15s,transform .12s,box-shadow .15s;display:flex;flex-direction:column;justify-content:space-between;min-height:142px;box-sizing:border-box;touch-action:manipulation}',
+    '.tl-slot:hover{border-color:rgba(255,216,104,.7)}',
+    '.tl-slot.sel{border-color:#ffd868;box-shadow:0 0 0 2px rgba(255,216,104,.28),0 10px 24px rgba(0,0,0,.55);background:linear-gradient(180deg,rgba(40,48,72,.96),rgba(18,24,40,.96))}',
+    '.tl-slot-top{display:flex;align-items:center;gap:10px;margin-bottom:8px}',
+    '.tl-avatar{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;border:1.5px solid rgba(255,216,104,.55);flex-shrink:0;box-shadow:inset 0 0 12px rgba(0,0,0,.45)}',
+    '.tl-slot-name{font-size:15px;font-weight:800;color:#fff4d2;word-break:break-word;line-height:1.2}',
+    '.tl-slot-tag{font-size:11px;color:#8ee8ff;margin-top:2px}',
+    '.tl-slot-stats{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px;font-size:11.5px;color:#e5dcc6}',
+    '.tl-pill{background:rgba(255,255,255,.07);border:1px solid rgba(215,180,91,.22);border-radius:999px;padding:2px 8px}',
+    '.tl-slot-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto;padding-top:6px;border-top:1px solid rgba(255,255,255,.07)}',
+    '.tl-slot-when{font-size:10.5px;color:rgba(243,235,216,.62)}',
+    '.tl-slot.empty{border-style:dashed;border-color:rgba(215,180,91,.36);background:rgba(16,22,36,.55);align-items:center;justify-content:center;text-align:center;color:#cfc5ad}',
+    '.tl-slot.empty:hover{border-color:#ffd868;background:rgba(215,180,91,.09);color:#ffd868}',
+    '.tl-slot-plus{font-size:26px;line-height:1;color:#ffd868;margin-bottom:6px}',
+    '.tl-cs-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}',
+    '.tl-cs-actions .tl-btn-gold{flex:2;min-width:190px;font-size:15.5px;padding:13px 18px}',
+    '.tl-cs-actions .tl-btn-ghost{flex:1;min-width:140px;padding:13px 14px}',
+    '.tl-util-links{display:flex;justify-content:center;gap:14px;margin-top:10px;font-size:12px}',
+    '.tl-util-links button{background:none;border:none;color:rgba(243,235,216,.7);cursor:pointer;padding:4px 8px;font-size:12px;text-decoration:underline}',
+    '.tl-util-links button:hover{color:#ffd868}',
+    /* Create / Delete / Auth Modals */
+    '#tlAuthModal,.tl-modal-bg{position:fixed;inset:0;z-index:10060;background:rgba(6,8,16,.8);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:16px;overflow-y:auto}',
+    '#tlAuthCard,.tl-modal-card{width:min(440px,94vw);background:linear-gradient(180deg,#1a2236,#111624);border:1.5px solid #d7b45b;border-radius:14px;padding:18px;color:#f3ebd8;box-shadow:0 20px 60px rgba(0,0,0,.85);box-sizing:border-box}',
+    '#tlAuthCard h3,.tl-modal-card h3{margin:0 0 10px;color:#ffd868;display:flex;align-items:center;justify-content:space-between;font-size:16px}',
+    '#tlAuthCard label,.tl-modal-card label{display:block;font-size:12px;color:#cfc5ad;margin:8px 0 4px}',
+    '#tlAuthCard input,.tl-modal-card input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid rgba(215,180,91,.4);background:rgba(255,255,255,.07);color:#fff;font-size:15px;outline:none}',
     '#tlAuthCard .auth-msg{font-size:12px;margin:8px 0;min-height:16px}',
     '#tlAuthCard .auth-msg.err{color:#ff8a96}',
     '#tlAuthCard .auth-msg.ok{color:#7effa8}',
     '#tlAuthCard .auth-tabs{display:flex;gap:6px;margin-bottom:10px}',
     '#tlAuthCard .auth-tabs button{flex:1;padding:7px;border-radius:8px;border:1px solid rgba(215,180,91,.3);background:rgba(255,255,255,.04);color:#d7cfb8;font-size:12px;font-weight:700;cursor:pointer}',
     '#tlAuthCard .auth-tabs button.on{background:rgba(215,180,91,.22);border-color:#ffd868;color:#ffd868}',
-    '/* Account & Save badge moved off the HUD into Settings -> Account & Save (never floats over the game) */',
+    '.tl-swatches{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}',
+    '.tl-swatch{width:32px;height:32px;border-radius:9px;border:2px solid rgba(255,255,255,.22);cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:16px;background:rgba(255,255,255,.06);color:#fff}',
+    '.tl-swatch.on{border-color:#ffd868;box-shadow:0 0 0 2px rgba(255,216,104,.35);transform:scale(1.07)}',
+    '.tl-modal-row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}',
+    '.tl-modal-row button{flex:1;min-width:120px}',
+    /* Settings Account & Save Section */
     '#tlCloudBadge{display:none!important;visibility:hidden!important;pointer-events:none!important}',
     '.tlAccountSaveSec{margin:8px 0 12px;padding:10px 12px;background:rgba(104,224,255,.06);border:1px solid rgba(104,224,255,.35);border-radius:10px;color:#e8f6ff}',
     '.tlAccountSaveSec h4{margin:0 0 8px;color:#bfefff;font-size:14px}',
@@ -13925,58 +14044,136 @@ setInterval(() => {
     '.tlAccountSaveSec button{margin:0;padding:7px 12px;border-radius:8px;border:1px solid rgba(104,224,255,.5);background:rgba(104,224,255,.16);color:#e6f9ff;font-size:12px;font-weight:700;cursor:pointer}',
     '.tlAccountSaveSec button.primary{background:linear-gradient(180deg,#d7b45b,#a8822e);color:#121622;border-color:#ffd868}',
     '.tlAccountSaveSec .tl-as-note{font-size:11px;opacity:.75;margin-top:6px}',
-    '#tlCloudBadge button{padding:2px 8px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(104,224,255,.18);color:#e6f9ff;border:1px solid rgba(104,224,255,.45);cursor:pointer}'
+    '@media (max-width:680px){',
+    '  #boot{padding:10px 8px 24px!important}',
+    '  #boot .frame{padding:16px 12px!important}',
+    '  .tl-cs-grid{grid-template-columns:1fr;gap:9px}',
+    '  .tl-slot{min-height:auto;padding:11px 12px}',
+    '  .tl-cs-actions{flex-direction:column}',
+    '  .tl-cs-actions button{width:100%}',
+    '}'
   ].join('\n');
   document.head.appendChild(css);
 
   // --- STATE ---
-  let authToken = '';
+  let authToken = lsGet(LS_TOKEN) || '';
   let authAccount = null;
   let cloudChars = [];
+  let selectedCharId = null;
+  let activeCloudCharId = null;
+  let activeCloudCharName = '';
+  let isGuestMode = false;
+  let hubAuthTab = 'login';
+  let hubChecking = !!authToken;
   let dirtyTimer = null;
   let lastSavedAt = null;
+  let lastLocalSaveAt = null;
+  let savingInFlight = false;
+
   try {
-    authToken = localStorage.getItem(LS_TOKEN) || '';
-    const rawAcc = localStorage.getItem(LS_ACC);
+    const rawAcc = lsGet(LS_ACC);
     if (rawAcc) authAccount = JSON.parse(rawAcc);
   } catch (_) {}
+
+  function isSignedIn() { return !!(authToken && authAccount); }
+  function isAdminAccount() {
+    return !!(authAccount && ADMIN_EMAILS.has(String(authAccount.email || '').trim().toLowerCase()));
+  }
+  function isOwnerAccount() {
+    if (!authAccount) return false;
+    if (isAdminAccount()) return true;
+    const uk = String(authAccount.username || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    return uk === 'tonyjuice420' || uk === 'tonyjuice' || uk === 'aubboom';
+  }
+
+  function validateCharNameClient(raw) {
+    const clean = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim().slice(0, 16);
+    if (!clean || clean.length < 2) return { ok: false, error: 'Character name must be at least 2 characters.' };
+    if (!/^[A-Za-z][A-Za-z0-9 '\-]*$/.test(clean)) {
+      return { ok: false, error: 'Use letters, numbers, spaces, apostrophes, or hyphens, starting with a letter.' };
+    }
+    if (RESERVED_STAFF_RE.test(clean) && !isOwnerAccount()) {
+      return { ok: false, error: 'That name is reserved for staff. Choose another.' };
+    }
+    const compact = clean.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (RESERVED_OWNER_KEYS.has(compact) && !isOwnerAccount()) {
+      return { ok: false, error: 'That name is reserved for the Owner/Co-Owner. Choose another.' };
+    }
+    return { ok: true, name: clean };
+  }
+
+  function pickDefaultSelectedChar() {
+    if (!cloudChars.length) { selectedCharId = null; return; }
+    if (selectedCharId && cloudChars.some(c => c.id === selectedCharId)) return;
+    // Server returns characters ordered by last_played_at DESC, so index 0 is the most recently played!
+    selectedCharId = cloudChars[0].id;
+  }
 
   function setSession(token, account, chars) {
     authToken = token || '';
     authAccount = account || null;
     if (Array.isArray(chars)) cloudChars = chars;
-    try {
-      if (authToken) localStorage.setItem(LS_TOKEN, authToken); else localStorage.removeItem(LS_TOKEN);
-      if (authAccount) localStorage.setItem(LS_ACC, JSON.stringify(authAccount)); else localStorage.removeItem(LS_ACC);
-    } catch (_) {}
-    renderAuthBar();
-    updateCloudBadge();
+    if (!authToken) {
+      cloudChars = [];
+      selectedCharId = null;
+      activeCloudCharId = null;
+      activeCloudCharName = '';
+      lsDel(LS_TOKEN);
+      lsDel(LS_ACC);
+    } else {
+      lsSet(LS_TOKEN, authToken);
+      if (authAccount) lsSet(LS_ACC, JSON.stringify(authAccount));
+      pickDefaultSelectedChar();
+    }
+    renderHub();
+    refreshAccountSaveSections(true);
   }
 
-  async function apiPost(path, body) {
-    const headers = { 'Content-Type': 'application/json' };
-    if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
-    const resp = await fetch(apiBase() + path, { method: 'POST', headers, body: JSON.stringify(body || {}) });
-    const data = await resp.json().catch(() => ({ ok: false, error: 'Server returned non-JSON response' }));
-    return { status: resp.status, data };
-  }
-
-  async function apiGet(path) {
+  // --- API HELPERS ---
+  async function apiReq(method, path, body) {
     const headers = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
-    const resp = await fetch(apiBase() + path, { headers });
-    const data = await resp.json().catch(() => ({ ok: false, error: 'Server returned non-JSON response' }));
+    const init = { method, headers };
+    if (body !== undefined) init.body = JSON.stringify(body);
+    const resp = await fetch(apiBase() + path, init);
+    const data = await resp.json().catch(() => ({ ok: false, error: 'Server returned an unexpected response.' }));
     return { status: resp.status, data };
   }
+  const apiGet  = (p) => apiReq('GET', p);
+  const apiPost = (p, b) => apiReq('POST', p, b || {});
+  const apiPut  = (p, b) => apiReq('PUT', p, b || {});
+  const apiDel  = (p) => apiReq('DELETE', p);
 
-  // --- SERIALIZE & LOAD FULL CHARACTER CLOUD SNAPSHOT ---
-  function buildSnapshot() {
+  // --- CHARACTER SNAPSHOT & APPLY ---
+  function currentZoneName() {
+    try {
+      if (typeof P !== 'undefined' && P && typeof W !== 'undefined' && W && Array.isArray(W.settlements) && W.settlements.length) {
+        let best = W.settlements[0], bestD = Infinity;
+        for (const st of W.settlements) {
+          const d = Math.hypot((P.x || 0) - st.x, (P.y || 0) - st.y);
+          if (d < bestD) { bestD = d; best = st; }
+        }
+        return best.name || 'Eden';
+      }
+    } catch (_) {}
+    return 'Eden';
+  }
+
+  function buildCloudSnapshot() {
     if (typeof P === 'undefined' || !P) return null;
     return {
-      name: P.name, x: P.x, y: P.y, hp: P.hp, maxhp: P.maxhp, mp: P.mp, maxmp: P.maxmp,
+      name: P.name,
+      x: P.x, y: P.y,
+      hp: P.hp, maxhp: P.maxhp,
+      mp: P.mp, maxmp: P.maxmp,
       gold: P.gold, level: P.level, xp: P.xp, xpNext: P.xpNext,
-      atk: P.atk, def: P.def, inv: P.inv, equip: P.equip, spells: P.spells, skills: P.skills,
+      atk: P.atk, def: P.def,
+      inv: P.inv, equip: P.equip, spells: P.spells, skills: P.skills,
       vault: P.vault, bank: P.bank, clan: P.clan, kills: P.kills,
+      zone: currentZoneName(),
+      appearance: P.appearance || null,
+      crest: P.crest || null,
       mmo: window.TL_MMO ? {
         ownedMounts: window.TL_MMO.state.ownedMounts,
         activeMount: window.TL_MMO.state.activeMount,
@@ -13988,15 +14185,21 @@ setInterval(() => {
       classMaster: P.classMaster || null,
       waystones: P.waystones || null,
       supporterPrefs: P.supporterPrefs || null,
-      _acSig: (window.TONY_ANTICHEAT && window.TONY_ANTICHEAT.signData) ? window.TONY_ANTICHEAT.signData({ name: P.name, gold: P.gold, level: P.level, hp: P.hp, atk: P.atk }) : undefined,
+      _acSig: (window.TONY_ANTICHEAT && window.TONY_ANTICHEAT.signData)
+        ? window.TONY_ANTICHEAT.signData({ name: P.name, gold: P.gold, level: P.level, hp: P.hp, atk: P.atk })
+        : undefined,
       savedAt: new Date().toISOString()
     };
   }
 
-  function applySnapshot(snap) {
+  function applyCloudSnapshot(snap) {
     if (!snap || typeof P === 'undefined' || !P) return;
     const keys = ['name','x','y','hp','maxhp','mp','maxmp','gold','level','xp','xpNext','atk','def','inv','equip','spells','skills','vault','bank','clan','kills'];
-    for (const k of keys) if (snap[k] !== undefined) P[k] = snap[k];
+    for (const k of keys) {
+      if (snap[k] !== undefined && snap[k] !== null) P[k] = snap[k];
+    }
+    if (snap.appearance) P.appearance = snap.appearance;
+    if (snap.crest) P.crest = snap.crest;
     if (snap.taming) P.taming = snap.taming;
     if (snap.classMaster) P.classMaster = snap.classMaster;
     if (snap.waystones) P.waystones = snap.waystones;
@@ -14004,123 +14207,862 @@ setInterval(() => {
     if (snap.mmo && window.TL_MMO && window.TL_MMO.state) {
       Object.assign(window.TL_MMO.state, snap.mmo);
     }
-    if (typeof updHUD === 'function') updHUD();
-  }
-
-  async function saveCloudNow(silent) {
-    if (!authToken || typeof P === 'undefined' || !P) return false;
-    const snap = buildSnapshot();
-    if (!snap) return false;
     try {
-      const { data } = await apiPost('/api/characters/save', { charName: P.name, data: snap });
-      if (data && data.ok) {
-        lastSavedAt = new Date();
-        updateCloudBadge();
-        if (!silent && typeof toast === 'function') toast('Character cloud-saved to PostgreSQL!', 'good');
-        return true;
+      if (typeof cam !== 'undefined' && typeof sp === 'function' && Number.isFinite(P.x) && Number.isFinite(P.y)) {
+        const pt = sp(P.x, P.y);
+        cam.x = pt[0]; cam.y = pt[1];
       }
     } catch (_) {}
+    try { if (typeof updHUD === 'function') updHUD(); } catch (_) {}
+    try { if (typeof updLoc === 'function') updLoc(); } catch (_) {}
+    try { if (window.TONY_ANTICHEAT && window.TONY_ANTICHEAT.resetBaseline) window.TONY_ANTICHEAT.resetBaseline(); } catch (_) {}
+  }
+
+  // --- LOCAL BACKUP HELPERS (CHARACTER-SCOPED + GUEST) ---
+  function charBackupKey(accId, charId) {
+    return 'tlCharBackupV5:' + accId + ':' + charId;
+  }
+  function saveLocalCharBackup(snap) {
+    if (!snap) return;
+    if (isSignedIn() && activeCloudCharId) {
+      try { lsSet(charBackupKey(authAccount.id, activeCloudCharId), JSON.stringify(snap)); } catch (_) {}
+    } else if (isGuestMode) {
+      try { lsSet(LS_GUEST, JSON.stringify(snap)); } catch (_) {}
+    }
+  }
+  function loadGuestLocal() {
+    try {
+      const raw = lsGet(LS_GUEST);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      return (obj && obj.name) ? obj : null;
+    } catch (_) { return null; }
+  }
+
+  // --- CLOUD SAVE (SCOPED TO ACTIVE CHARACTER ID) ---
+  async function saveCloudNow(silent) {
+    if (typeof P === 'undefined' || !P) return false;
+    const snap = buildCloudSnapshot();
+    if (!snap) return false;
+    saveLocalCharBackup(snap);
+
+    if (!isSignedIn()) {
+      lastLocalSaveAt = new Date();
+      refreshAccountSaveSections();
+      return true;
+    }
+    if (savingInFlight) return false;
+    savingInFlight = true;
+    try {
+      let resp;
+      if (activeCloudCharId) {
+        resp = await apiPut('/api/characters/' + activeCloudCharId + '/save', { data: snap });
+      } else {
+        resp = await apiPost('/api/characters/save', { charName: P.name, data: snap });
+      }
+      const { data } = resp;
+      if (data && data.ok) {
+        lastSavedAt = new Date();
+        if (data.character) {
+          const idx = cloudChars.findIndex(c => c.id === data.character.id);
+          if (idx >= 0) cloudChars[idx] = data.character;
+          else cloudChars.unshift(data.character);
+          activeCloudCharId = data.character.id;
+          activeCloudCharName = data.character.char_name;
+        }
+        refreshAccountSaveSections();
+        if (!silent && typeof toast === 'function') toast('Saved ' + P.name + ' to the cloud!', 'good');
+        return true;
+      }
+    } catch (_) {} finally {
+      savingInFlight = false;
+    }
     return false;
   }
 
   function markDirty() {
-    if (!authToken) return;
+    if (!isSignedIn() && !isGuestMode) return;
     clearTimeout(dirtyTimer);
-    dirtyTimer = setTimeout(() => saveCloudNow(true), 4500);
+    dirtyTimer = setTimeout(() => saveCloudNow(true), 3500);
   }
 
-  // 1-hour periodic auto-save + beforeunload sendBeacon
+  // Periodic 60s cloud auto-save + visibilitychange + beforeunload sendBeacon
   setInterval(() => {
-    if (authToken && typeof S !== 'undefined' && S.running) saveCloudNow(true);
-  }, HOURLY_MS);
+    if (typeof S !== 'undefined' && S && S.running) saveCloudNow(true);
+  }, AUTOSAVE_MS);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && typeof S !== 'undefined' && S && S.running) {
+      saveCloudNow(true);
+    }
+  });
 
   window.addEventListener('beforeunload', () => {
-    if (!authToken || typeof P === 'undefined' || !P || !navigator.sendBeacon) return;
+    if (typeof S === 'undefined' || !S || !S.running || typeof P === 'undefined' || !P) return;
+    const snap = buildCloudSnapshot();
+    saveLocalCharBackup(snap);
+    if (!authToken || !navigator.sendBeacon) return;
     try {
-      const snap = buildSnapshot();
-      const blob = new Blob([JSON.stringify({ token: authToken, charName: P.name, data: snap })], { type: 'application/json' });
-      navigator.sendBeacon(apiBase() + '/api/characters/save', blob);
+      const target = activeCloudCharId
+        ? apiBase() + '/api/characters/' + activeCloudCharId + '/save'
+        : apiBase() + '/api/characters/save';
+      const payload = activeCloudCharId
+        ? { token: authToken, data: snap }
+        : { token: authToken, charName: P.name, data: snap };
+      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      navigator.sendBeacon(target, blob);
     } catch (_) {}
   });
 
-  // --- ACCOUNT & SAVE (moved from the floating HUD badge into Settings) ---
-  // The old floating badge (#tlCloudBadge: player/account name + auto-save status + Save Now) is kept
-  // detached and permanently hidden so it can never float over the HUD again.
-  const badge = document.createElement('div');
-  badge.id = 'tlCloudBadge';
-  badge.hidden = true;
-  badge.setAttribute('aria-hidden', 'true');
-  badge.style.display = 'none';
-  badge.innerHTML = '<span id="tlCloudTxt">☁️ Cloud Ready</span><button id="tlCloudSaveBtn" type="button">Save Now</button>';
-
-  let lastLocalSaveAt = null;
-
-  function escHtml(v) {
-    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
-  function fmtTime(d) {
-    return d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-  }
-  function isSignedIn() { return !!(authToken && authAccount); }
-
-  function updateCloudBadge() {
-    // Never show on the main screen (signed in or guest).
-    badge.style.display = 'none';
-    badge.hidden = true;
-    refreshAccountSaveSections();
-  }
-
-  // Track local autosaves (every 45s + on leaving the page) so Settings can show the last save time.
-  function hookLocalSaves() {
+  // --- CLEAN SESSION LAUNCH & SWITCH CHARACTER ---
+  function stopCurrentSession() {
     try {
-      if (typeof saveToSlot === 'function' && !saveToSlot._tlAcctHooked) {
-        const orig = saveToSlot;
-        const wrapped = async function () {
-          const m = await orig.apply(this, arguments);
-          if (m) { lastLocalSaveAt = new Date(); refreshAccountSaveSections(); }
-          return m;
-        };
-        wrapped._tlAcctHooked = true;
-        saveToSlot = wrapped;
+      if (typeof S !== 'undefined' && S && S.net) {
+        S.net.closedByUser = true;
+        if (typeof S.net.stop === 'function') S.net.stop();
+        else if (S.net.ws) S.net.ws.close();
+        S.net = null;
+      }
+    } catch (_) {}
+    try {
+      if (typeof S !== 'undefined' && S) {
+        S.running = false;
+        S.others = [];
       }
     } catch (_) {}
   }
 
+  async function enterGameWithCloudChar(rec, mode) {
+    if (!rec) return;
+    const desired = mode === 'single' ? 'single' : 'online';
+    // Fetch fresh full character record from server so we always have latest save data
+    let fullRec = rec;
+    try {
+      const { status, data } = await apiGet('/api/characters/' + rec.id);
+      if (status === 200 && data && data.ok && data.character) fullRec = data.character;
+    } catch (_) {}
+
+    isGuestMode = false;
+    activeCloudCharId = fullRec.id;
+    activeCloudCharName = fullRec.char_name;
+    selectedCharId = fullRec.id;
+
+    stopCurrentSession();
+    window.__desiredMode = desired;
+    try { chosenMode = desired; } catch (_) {}
+
+    const fname = document.getElementById('fname');
+    if (fname) fname.value = fullRec.char_name;
+
+    if (typeof startGame === 'function') {
+      startGame(fullRec.char_name);
+    }
+    // Apply saved cloud snapshot AFTER startGame has initialized P & world
+    const snap = fullRec.data && typeof fullRec.data === 'object' ? Object.assign({}, fullRec.data) : {};
+    snap.name = fullRec.char_name;
+    if (!snap.appearance && fullRec.appearance) snap.appearance = fullRec.appearance;
+    if (!snap.crest && fullRec.crest) snap.crest = fullRec.crest;
+    applyCloudSnapshot(snap);
+
+    // Touch last_played_at / ensure fresh character save is synced
+    markDirty();
+    refreshAccountSaveSections(true);
+    if (typeof toast === 'function') {
+      toast('Welcome back, ' + fullRec.char_name + '!', 'astral');
+    }
+  }
+
+  function enterGameAsGuest(guestName, mode, existingSnap) {
+    const desired = mode === 'online' ? 'online' : 'single';
+    const clean = String(guestName || 'Wanderer').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Wanderer';
+    isGuestMode = true;
+    activeCloudCharId = null;
+    activeCloudCharName = '';
+
+    stopCurrentSession();
+    window.__desiredMode = desired;
+    try { chosenMode = desired; } catch (_) {}
+
+    const fname = document.getElementById('fname');
+    if (fname) fname.value = clean;
+
+    if (typeof startGame === 'function') {
+      startGame(clean);
+    }
+    if (existingSnap && typeof existingSnap === 'object') {
+      const snap = Object.assign({}, existingSnap, { name: clean });
+      applyCloudSnapshot(snap);
+    } else {
+      saveLocalCharBackup(buildCloudSnapshot());
+    }
+    refreshAccountSaveSections(true);
+    if (typeof toast === 'function') {
+      toast(existingSnap ? ('Welcome back, ' + clean + ' (Guest)!') : ('Playing as Guest: ' + clean), 'astral');
+    }
+  }
+
+  async function switchCharacter() {
+    if (typeof S !== 'undefined' && S && S.running) {
+      await saveCloudNow(true);
+    }
+    // Close any open Settings / panel overlays cleanly
+    try {
+      const panel = document.getElementById('panel');
+      if (panel) panel.classList.remove('on');
+      document.querySelectorAll('div').forEach(el => {
+        const h3 = el.querySelector(':scope > h3');
+        if (h3 && h3.textContent.trim() === 'Settings' && el.style.display !== 'none') {
+          el.style.display = 'none';
+        }
+      });
+    } catch (_) {}
+
+    stopCurrentSession();
+    const boot = document.getElementById('boot');
+    if (boot) boot.style.display = 'flex';
+
+    if (isSignedIn()) {
+      try {
+        const { status, data } = await apiGet('/api/characters');
+        if (status === 200 && data && data.ok) {
+          cloudChars = data.characters || [];
+          pickDefaultSelectedChar();
+        }
+      } catch (_) {}
+    }
+    renderHub();
+  }
+
+  // --- CREATE & DELETE MODALS ---
+  const createModal = document.createElement('div');
+  createModal.id = 'tlCharCreateModal';
+  createModal.className = 'tl-modal-bg';
+  createModal.innerHTML = '<div class="tl-modal-card" id="tlCharCreateCard"></div>';
+  document.body.appendChild(createModal);
+  createModal.addEventListener('click', (e) => { if (e.target === createModal) createModal.style.display = 'none'; });
+
+  const deleteModal = document.createElement('div');
+  deleteModal.id = 'tlCharDeleteModal';
+  deleteModal.className = 'tl-modal-bg';
+  deleteModal.innerHTML = '<div class="tl-modal-card" id="tlCharDeleteCard"></div>';
+  document.body.appendChild(deleteModal);
+  deleteModal.addEventListener('click', (e) => { if (e.target === deleteModal) deleteModal.style.display = 'none'; });
+
+  function openCreateCharacterModal() {
+    if (!isSignedIn()) return;
+    if (cloudChars.length >= MAX_CHARS) {
+      if (typeof toast === 'function') toast('All 3 character slots are full. Delete a character to free a slot.', 'bad');
+      return;
+    }
+    let chosenColor = TUNIC_COLORS[0].hex;
+    let chosenCrest = CREST_ICONS[0];
+    const card = createModal.querySelector('#tlCharCreateCard');
+    createModal.style.display = 'flex';
+
+    card.innerHTML =
+      '<h3><span>✨ Create New Character</span><button type="button" class="xbtn ghost" id="tlCcClose">✕</button></h3>' +
+      '<div style="font-size:12px;color:#cfc5ad;margin-bottom:10px">Slot ' + (cloudChars.length + 1) + ' of ' + MAX_CHARS + ' · Saved to your cloud account</div>' +
+      '<div class="tl-field"><label for="tlCcName">Character Name (2–16 characters)</label>' +
+        '<input id="tlCcName" type="text" maxlength="16" placeholder="e.g. SirAldric" autocomplete="off" autocapitalize="words" spellcheck="false">' +
+      '</div>' +
+      '<label>Tunic Color</label>' +
+      '<div class="tl-swatches" id="tlCcColors">' +
+        TUNIC_COLORS.map((c, i) => '<button type="button" class="tl-swatch' + (i === 0 ? ' on' : '') + '" data-hex="' + c.hex + '" title="' + c.name + '" style="background:' + c.hex + '"></button>').join('') +
+      '</div>' +
+      '<label>Character Crest</label>' +
+      '<div class="tl-swatches" id="tlCcCrests">' +
+        CREST_ICONS.map((ic, i) => '<button type="button" class="tl-swatch' + (i === 0 ? ' on' : '') + '" data-crest="' + ic + '">' + ic + '</button>').join('') +
+      '</div>' +
+      '<div class="tl-msg" id="tlCcMsg"></div>' +
+      '<div class="tl-modal-row">' +
+        '<button type="button" class="tl-btn-gold" id="tlCcPlay">⚔️ Create &amp; Enter Realm</button>' +
+        '<button type="button" class="tl-btn-ghost" id="tlCcOnly">Create Only</button>' +
+      '</div>';
+
+    const nameIn = card.querySelector('#tlCcName');
+    const msgEl = card.querySelector('#tlCcMsg');
+    card.querySelector('#tlCcClose').onclick = () => { createModal.style.display = 'none'; };
+
+    card.querySelectorAll('#tlCcColors .tl-swatch').forEach(b => {
+      b.onclick = () => {
+        chosenColor = b.dataset.hex;
+        card.querySelectorAll('#tlCcColors .tl-swatch').forEach(x => x.classList.remove('on'));
+        b.classList.add('on');
+      };
+    });
+    card.querySelectorAll('#tlCcCrests .tl-swatch').forEach(b => {
+      b.onclick = () => {
+        chosenCrest = b.dataset.crest;
+        card.querySelectorAll('#tlCcCrests .tl-swatch').forEach(x => x.classList.remove('on'));
+        b.classList.add('on');
+      };
+    });
+
+    async function doCreate(enterImmediately) {
+      const v = validateCharNameClient(nameIn.value);
+      if (!v.ok) { msgEl.className = 'tl-msg err'; msgEl.textContent = v.error; nameIn.focus(); return; }
+      msgEl.className = 'tl-msg'; msgEl.textContent = 'Creating character…';
+      card.querySelector('#tlCcPlay').disabled = true;
+      card.querySelector('#tlCcOnly').disabled = true;
+      try {
+        const { status, data } = await apiPost('/api/characters', {
+          charName: v.name,
+          appearance: { tunicColor: chosenColor },
+          crest: chosenCrest
+        });
+        if (!data || !data.ok) {
+          msgEl.className = 'tl-msg err';
+          msgEl.textContent = (data && data.error) || ('Could not create character (' + status + ').');
+          card.querySelector('#tlCcPlay').disabled = false;
+          card.querySelector('#tlCcOnly').disabled = false;
+          return;
+        }
+        cloudChars = data.characters || cloudChars;
+        if (data.character) selectedCharId = data.character.id;
+        createModal.style.display = 'none';
+        renderHub();
+        if (enterImmediately && data.character) {
+          await enterGameWithCloudChar(data.character, 'online');
+        }
+      } catch (_) {
+        msgEl.className = 'tl-msg err';
+        msgEl.textContent = 'Could not reach the realm server. Please try again.';
+        card.querySelector('#tlCcPlay').disabled = false;
+        card.querySelector('#tlCcOnly').disabled = false;
+      }
+    }
+
+    card.querySelector('#tlCcPlay').onclick = () => doCreate(true);
+    card.querySelector('#tlCcOnly').onclick = () => doCreate(false);
+    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doCreate(true); } });
+    setTimeout(() => { try { nameIn.focus(); } catch (_) {} }, 50);
+  }
+
+  function openDeleteCharacterModal(rec) {
+    if (!rec || !isSignedIn()) return;
+    const card = deleteModal.querySelector('#tlCharDeleteCard');
+    deleteModal.style.display = 'flex';
+    card.innerHTML =
+      '<h3><span>🗑️ Delete Character</span><button type="button" class="xbtn ghost" id="tlCdClose">✕</button></h3>' +
+      '<p style="font-size:13.5px;line-height:1.5;margin:6px 0 10px">Delete <b style="color:#ffd868">' + escHtml(rec.char_name) + '</b> (Lv ' + (rec.level || 1) + ') permanently? This cannot be undone and frees up 1 of your ' + MAX_CHARS + ' character slots.</p>' +
+      '<div class="tl-msg" id="tlCdMsg"></div>' +
+      '<div class="tl-modal-row">' +
+        '<button type="button" class="tl-btn-ghost" id="tlCdCancel">Cancel</button>' +
+        '<button type="button" class="tl-btn-danger" id="tlCdConfirm" style="padding:11px 14px;font-size:13px">Delete Permanently</button>' +
+      '</div>';
+
+    const close = () => { deleteModal.style.display = 'none'; };
+    card.querySelector('#tlCdClose').onclick = close;
+    card.querySelector('#tlCdCancel').onclick = close;
+    card.querySelector('#tlCdConfirm').onclick = async () => {
+      const btn = card.querySelector('#tlCdConfirm');
+      const msgEl = card.querySelector('#tlCdMsg');
+      btn.disabled = true;
+      msgEl.className = 'tl-msg'; msgEl.textContent = 'Deleting character…';
+      try {
+        const { data } = await apiDel('/api/characters/' + rec.id);
+        if (!data || !data.ok) {
+          msgEl.className = 'tl-msg err';
+          msgEl.textContent = (data && data.error) || 'Could not delete character.';
+          btn.disabled = false;
+          return;
+        }
+        lsDel(charBackupKey(authAccount.id, rec.id));
+        cloudChars = data.characters || [];
+        if (selectedCharId === rec.id) selectedCharId = null;
+        if (activeCloudCharId === rec.id) { activeCloudCharId = null; activeCloudCharName = ''; }
+        pickDefaultSelectedChar();
+        deleteModal.style.display = 'none';
+        renderHub();
+        if (typeof toast === 'function') toast(rec.char_name + ' was deleted.', '');
+      } catch (_) {
+        msgEl.className = 'tl-msg err';
+        msgEl.textContent = 'Server unreachable. Please try again.';
+        btn.disabled = false;
+      }
+    };
+  }
+
+  // --- TITLE SCREEN HUB (#tlCharHub) ---
+  const hub = document.createElement('div');
+  hub.id = 'tlCharHub';
+  const bootFrame = document.querySelector('#boot .frame');
+  const mainChoice = document.getElementById('mainChoice');
+  if (bootFrame && mainChoice) {
+    bootFrame.insertBefore(hub, mainChoice);
+  } else if (bootFrame) {
+    bootFrame.appendChild(hub);
+  }
+
+  function wirePasswordToggle(container) {
+    container.querySelectorAll('.tl-eye').forEach(btn => {
+      btn.onclick = () => {
+        const inp = container.querySelector('#' + btn.dataset.for);
+        if (!inp) return;
+        const show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'Hide' : 'Show';
+      };
+    });
+  }
+
+  function utilLinksHtml() {
+    return '<div class="tl-util-links">' +
+      '<button type="button" data-util="shop">Shop</button>' +
+      '<button type="button" data-util="rules">Rules</button>' +
+    '</div>';
+  }
+
+  function wireUtilLinks(container) {
+    container.querySelectorAll('[data-util]').forEach(b => {
+      b.onclick = () => {
+        if (b.dataset.util === 'shop') {
+          const orig = document.getElementById('btnShop');
+          if (orig) orig.click();
+        } else if (b.dataset.util === 'rules') {
+          const orig = document.getElementById('btnRules');
+          if (orig) orig.click();
+        }
+      };
+    });
+  }
+
+  function renderHub() {
+    if (!hub) return;
+
+    // Stage A: Checking saved session on load
+    if (hubChecking) {
+      hub.innerHTML = '<div class="tl-hub-card"><div class="tl-hub-loading">☁️ Restoring your cloud session…</div></div>';
+      return;
+    }
+
+    // Stage C: Signed-in -> 3-Slot Cloud Character Select
+    if (isSignedIn()) {
+      pickDefaultSelectedChar();
+      const selected = cloudChars.find(c => c.id === selectedCharId) || null;
+      const cardsHtml = [];
+
+      for (let i = 0; i < MAX_CHARS; i++) {
+        const rec = cloudChars[i] || null;
+        if (rec) {
+          const isSel = selected && selected.id === rec.id;
+          const color = (rec.appearance && rec.appearance.tunicColor) || (rec.data && rec.data.appearance && rec.data.appearance.tunicColor) || TUNIC_COLORS[i % TUNIC_COLORS.length].hex;
+          const crest = rec.crest || (rec.data && rec.data.crest) || CREST_ICONS[i % CREST_ICONS.length];
+          const lv = Number(rec.level || (rec.data && rec.data.level) || 1);
+          const gold = Number(rec.gold || (rec.data && rec.data.gold) || 0);
+          const zone = String(rec.zone || (rec.data && rec.data.zone) || 'Eden');
+          cardsHtml.push(
+            '<div class="tl-slot' + (isSel ? ' sel' : '') + '" data-char-id="' + rec.id + '" role="button" tabindex="0">' +
+              '<div>' +
+                '<div class="tl-slot-top">' +
+                  '<div class="tl-avatar" style="background:' + escHtml(color) + '">' + escHtml(crest) + '</div>' +
+                  '<div><div class="tl-slot-name">' + escHtml(rec.char_name) + '</div>' +
+                    '<div class="tl-slot-tag">' + (isSel ? '✓ Selected' : 'Tap to select') + '</div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="tl-slot-stats">' +
+                  '<span class="tl-pill">Lv ' + lv + '</span>' +
+                  '<span class="tl-pill">🪙 ' + gold.toLocaleString('en-US') + 'g</span>' +
+                  '<span class="tl-pill">📍 ' + escHtml(zone) + '</span>' +
+                '</div>' +
+              '</div>' +
+              '<div class="tl-slot-foot">' +
+                '<span class="tl-slot-when">' + escHtml(fmtLastPlayed(rec.last_played_at || rec.updated_at)) + '</span>' +
+                '<button type="button" class="tl-btn-danger" data-del-id="' + rec.id + '">🗑️ Delete</button>' +
+              '</div>' +
+            '</div>'
+          );
+        } else {
+          cardsHtml.push(
+            '<div class="tl-slot empty" data-create-slot="1" role="button" tabindex="0">' +
+              '<div class="tl-slot-plus">＋</div>' +
+              '<div style="font-weight:700;font-size:13.5px">Create New Character</div>' +
+              '<div style="font-size:11px;opacity:.7;margin-top:3px">Slot ' + (i + 1) + ' of ' + MAX_CHARS + '</div>' +
+            '</div>'
+          );
+        }
+      }
+
+      const actionHtml = selected
+        ? '<div class="tl-cs-actions">' +
+            '<button type="button" class="tl-btn-gold" id="tlBtnPlayOnline">⚔️ Play ' + escHtml(selected.char_name) + '</button>' +
+            '<button type="button" class="tl-btn-ghost" id="tlBtnPlaySolo">🧭 Single Player</button>' +
+          '</div>'
+        : '<div class="tl-cs-actions">' +
+            '<button type="button" class="tl-btn-gold" id="tlBtnCreateFirst">✨ Create Your First Character</button>' +
+          '</div>';
+
+      hub.innerHTML =
+        '<div class="tl-hub-card">' +
+          '<div class="tl-cs-top">' +
+            '<div class="tl-cs-acct">☁️ Signed in as <b>' + escHtml(authAccount.username) + '</b>' +
+              (authAccount.email ? ' <span style="opacity:.7">(' + escHtml(authAccount.email) + ')</span>' : '') +
+            '</div>' +
+            '<button type="button" class="tl-btn-ghost" id="tlBtnSignOut" style="padding:6px 12px;font-size:12px">Sign Out</button>' +
+          '</div>' +
+          '<div class="tl-cs-head">' +
+            '<h3>Your Characters</h3>' +
+            '<span class="tl-cs-count" id="tlCsCount">' + cloudChars.length + ' / ' + MAX_CHARS + '</span>' +
+          '</div>' +
+          '<div class="tl-cs-grid">' + cardsHtml.join('') + '</div>' +
+          actionHtml +
+          utilLinksHtml() +
+        '</div>';
+
+      hub.querySelectorAll('.tl-slot[data-char-id]').forEach(card => {
+        card.onclick = (e) => {
+          if (e.target.closest('[data-del-id]')) return;
+          selectedCharId = Number(card.dataset.charId);
+          renderHub();
+        };
+      });
+      hub.querySelectorAll('[data-del-id]').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const rec = cloudChars.find(c => c.id === Number(btn.dataset.delId));
+          if (rec) openDeleteCharacterModal(rec);
+        };
+      });
+      hub.querySelectorAll('[data-create-slot]').forEach(el => {
+        el.onclick = () => openCreateCharacterModal();
+      });
+
+      const playOnline = hub.querySelector('#tlBtnPlayOnline');
+      if (playOnline && selected) {
+        playOnline.onclick = () => { playOnline.disabled = true; playOnline.textContent = 'Entering Realm…'; enterGameWithCloudChar(selected, 'online'); };
+      }
+      const playSolo = hub.querySelector('#tlBtnPlaySolo');
+      if (playSolo && selected) {
+        playSolo.onclick = () => { playSolo.disabled = true; playSolo.textContent = 'Loading…'; enterGameWithCloudChar(selected, 'single'); };
+      }
+      const createFirst = hub.querySelector('#tlBtnCreateFirst');
+      if (createFirst) createFirst.onclick = () => openCreateCharacterModal();
+
+      const signOutBtn = hub.querySelector('#tlBtnSignOut');
+      if (signOutBtn) {
+        signOutBtn.onclick = async () => {
+          await apiPost('/api/auth/logout', {}).catch(() => {});
+          setSession('', null, []);
+        };
+      }
+      wireUtilLinks(hub);
+      return;
+    }
+
+    // Stage B: Not signed in -> Clean Sign In / Create Account / Forgot + Play as Guest
+    const guestSnap = loadGuestLocal();
+    let formHtml = '';
+    if (hubAuthTab === 'login') {
+      formHtml =
+        '<div class="tl-field"><label for="tlHubIdent">Email or Username</label>' +
+          '<input id="tlHubIdent" type="text" inputmode="email" placeholder="you@example.com or HeroName" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+        '</div>' +
+        '<div class="tl-field"><label for="tlHubPass">Password</label>' +
+          '<div class="tl-passwrap"><input id="tlHubPass" type="password" placeholder="••••••" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+          '<button type="button" class="tl-eye" data-for="tlHubPass">Show</button></div>' +
+        '</div>' +
+        '<div class="tl-msg" id="tlHubMsg"></div>' +
+        '<button type="button" class="tl-btn-gold" id="tlHubSubmit">🔑 Sign In</button>';
+    } else if (hubAuthTab === 'register') {
+      formHtml =
+        '<div class="tl-field"><label for="tlHubEmail">Email</label>' +
+          '<input id="tlHubEmail" type="email" inputmode="email" placeholder="you@example.com" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+        '</div>' +
+        '<div class="tl-field"><label for="tlHubUser">Account Username</label>' +
+          '<input id="tlHubUser" type="text" maxlength="24" placeholder="HeroName (2–24 chars)" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+        '</div>' +
+        '<div class="tl-field"><label for="tlHubPass">Password (6+ characters)</label>' +
+          '<div class="tl-passwrap"><input id="tlHubPass" type="password" placeholder="Create password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+          '<button type="button" class="tl-eye" data-for="tlHubPass">Show</button></div>' +
+        '</div>' +
+        '<div class="tl-msg" id="tlHubMsg"></div>' +
+        '<button type="button" class="tl-btn-gold" id="tlHubSubmit">✨ Create Account</button>';
+    } else {
+      formHtml =
+        '<p style="font-size:12.5px;color:#cfc5ad;margin:2px 0 10px">Enter your account email and we will send a 1-hour password reset link.</p>' +
+        '<div class="tl-field"><label for="tlHubEmail">Email</label>' +
+          '<input id="tlHubEmail" type="email" inputmode="email" placeholder="you@example.com" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+        '</div>' +
+        '<div class="tl-msg" id="tlHubMsg"></div>' +
+        '<button type="button" class="tl-btn-gold" id="tlHubSubmit">📧 Send Reset Link</button>';
+    }
+
+    const guestHtml = guestSnap
+      ? '<div class="tl-guest-box">' +
+          '<div class="tl-guest-row">' +
+            '<button type="button" class="tl-btn-ghost" id="tlBtnGuestContinue">👤 Continue Guest (' + escHtml(guestSnap.name) + ' · Lv ' + (guestSnap.level || 1) + ')</button>' +
+            '<button type="button" class="tl-btn-ghost" id="tlBtnGuestNew">New Guest Character</button>' +
+          '</div>' +
+          '<div class="tl-guest-note">Guest progress is stored on this device only. Sign in for 3 cloud character slots.</div>' +
+        '</div>'
+      : '<div class="tl-guest-box">' +
+          '<button type="button" class="tl-btn-ghost" id="tlBtnGuestPlay" style="width:100%">👤 Play as Guest</button>' +
+          '<div class="tl-guest-note">Guest progress is stored on this device only. Sign in for 3 cloud character slots.</div>' +
+        '</div>';
+
+    hub.innerHTML =
+      '<div class="tl-hub-card">' +
+        '<div class="tl-auth-tabs">' +
+          '<button type="button" class="' + (hubAuthTab === 'login' ? 'on' : '') + '" data-tab="login">Sign In</button>' +
+          '<button type="button" class="' + (hubAuthTab === 'register' ? 'on' : '') + '" data-tab="register">Create Account</button>' +
+          '<button type="button" class="' + (hubAuthTab === 'forgot' ? 'on' : '') + '" data-tab="forgot">Forgot</button>' +
+        '</div>' +
+        formHtml +
+        '<div class="tl-or">or</div>' +
+        guestHtml +
+        utilLinksHtml() +
+      '</div>';
+
+    wirePasswordToggle(hub);
+    wireUtilLinks(hub);
+
+    hub.querySelectorAll('[data-tab]').forEach(b => {
+      b.onclick = () => { hubAuthTab = b.dataset.tab; renderHub(); };
+    });
+
+    const submitBtn = hub.querySelector('#tlHubSubmit');
+    const msgEl = hub.querySelector('#tlHubMsg');
+
+    async function handleAuthSubmit() {
+      if (!submitBtn || submitBtn.disabled) return;
+      submitBtn.disabled = true;
+      msgEl.className = 'tl-msg';
+
+      try {
+        if (hubAuthTab === 'login') {
+          const ident = cleanIdent(hub.querySelector('#tlHubIdent').value);
+          const pass = hub.querySelector('#tlHubPass').value;
+          if (!ident || !pass) {
+            msgEl.className = 'tl-msg err'; msgEl.textContent = 'Please enter your email/username and password.';
+            submitBtn.disabled = false; return;
+          }
+          msgEl.textContent = 'Signing in…';
+          const { data } = await apiPost('/api/auth/login', { email: ident, password: pass });
+          if (!data || !data.ok) {
+            msgEl.className = 'tl-msg err'; msgEl.textContent = (data && data.error) || 'Sign in failed.';
+            submitBtn.disabled = false; return;
+          }
+          setSession(data.token, data.account, data.characters || []);
+          return;
+        }
+        if (hubAuthTab === 'register') {
+          const email = cleanIdent(hub.querySelector('#tlHubEmail').value).toLowerCase();
+          const username = cleanText(hub.querySelector('#tlHubUser').value);
+          const pass = hub.querySelector('#tlHubPass').value;
+          msgEl.textContent = 'Creating account…';
+          const { data } = await apiPost('/api/auth/register', { email, username, password: pass });
+          if (!data || !data.ok) {
+            msgEl.className = 'tl-msg err'; msgEl.textContent = (data && data.error) || 'Registration failed.';
+            submitBtn.disabled = false; return;
+          }
+          setSession(data.token, data.account, data.characters || []);
+          return;
+        }
+        if (hubAuthTab === 'forgot') {
+          const email = cleanIdent(hub.querySelector('#tlHubEmail').value).toLowerCase();
+          msgEl.textContent = 'Sending reset link…';
+          const { data } = await apiPost('/api/auth/forgot-password', { email });
+          msgEl.className = 'tl-msg ok';
+          msgEl.textContent = (data && data.message) || 'If that email exists, a reset link has been sent.';
+          submitBtn.disabled = false;
+        }
+      } catch (_) {
+        msgEl.className = 'tl-msg err';
+        msgEl.textContent = 'Server unreachable right now. You can still Play as Guest.';
+        submitBtn.disabled = false;
+      }
+    }
+
+    if (submitBtn) submitBtn.onclick = handleAuthSubmit;
+    hub.querySelectorAll('input').forEach(inp => {
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); handleAuthSubmit(); }
+      });
+    });
+
+    const btnGuestPlay = hub.querySelector('#tlBtnGuestPlay');
+    if (btnGuestPlay) btnGuestPlay.onclick = () => openGuestPrompt(null);
+    const btnGuestNew = hub.querySelector('#tlBtnGuestNew');
+    if (btnGuestNew) btnGuestNew.onclick = () => openGuestPrompt(null);
+    const btnGuestCont = hub.querySelector('#tlBtnGuestContinue');
+    if (btnGuestCont && guestSnap) btnGuestCont.onclick = () => enterGameAsGuest(guestSnap.name, 'single', guestSnap);
+  }
+
+  function openGuestPrompt(existingSnap) {
+    const card = createModal.querySelector('#tlCharCreateCard');
+    createModal.style.display = 'flex';
+    card.innerHTML =
+      '<h3><span>👤 Play as Guest</span><button type="button" class="xbtn ghost" id="tlGpClose">✕</button></h3>' +
+      '<p style="font-size:12.5px;color:#cfc5ad;margin:4px 0 10px">Guest characters save on this device only. Sign in anytime for 3 cloud slots across devices.</p>' +
+      '<div class="tl-field"><label for="tlGpName">Guest Character Name</label>' +
+        '<input id="tlGpName" type="text" maxlength="16" value="' + escHtml((existingSnap && existingSnap.name) || 'Wanderer') + '" autocomplete="off" spellcheck="false">' +
+      '</div>' +
+      '<div class="tl-msg" id="tlGpMsg"></div>' +
+      '<div class="tl-modal-row">' +
+        '<button type="button" class="tl-btn-gold" id="tlGpSolo">🧭 Single Player</button>' +
+        '<button type="button" class="tl-btn-ghost" id="tlGpOnline">⚔️ Online Realm</button>' +
+      '</div>';
+
+    card.querySelector('#tlGpClose').onclick = () => { createModal.style.display = 'none'; };
+    const nameIn = card.querySelector('#tlGpName');
+    const msgEl = card.querySelector('#tlGpMsg');
+
+    function launch(mode) {
+      const v = validateCharNameClient(nameIn.value);
+      if (!v.ok) { msgEl.className = 'tl-msg err'; msgEl.textContent = v.error; nameIn.focus(); return; }
+      createModal.style.display = 'none';
+      enterGameAsGuest(v.name, mode, existingSnap);
+    }
+    card.querySelector('#tlGpSolo').onclick = () => launch('single');
+    card.querySelector('#tlGpOnline').onclick = () => launch('online');
+    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); launch('single'); } });
+    setTimeout(() => { try { nameIn.focus(); nameIn.select(); } catch (_) {} }, 50);
+  }
+
+  // --- LEGACY / SETTINGS AUTH MODAL (kept for ?resetToken= & in-game Sign In) ---
+  const modal = document.createElement('div');
+  modal.id = 'tlAuthModal';
+  modal.innerHTML = '<div id="tlAuthCard"></div>';
+  document.body.appendChild(modal);
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.style.display = 'none'; });
+
+  function openAuthModal(mode, resetTokenVal) {
+    if (mode === 'chars') {
+      switchCharacter();
+      return;
+    }
+    const card = modal.querySelector('#tlAuthCard');
+    modal.style.display = 'flex';
+    const tabBar = (mode === 'login' || mode === 'register' || mode === 'forgot')
+      ? '<div class="auth-tabs">' +
+          '<button class="' + (mode === 'login' ? 'on' : '') + '" data-m="login">Sign In</button>' +
+          '<button class="' + (mode === 'register' ? 'on' : '') + '" data-m="register">Create Account</button>' +
+          '<button class="' + (mode === 'forgot' ? 'on' : '') + '" data-m="forgot">Forgot</button>' +
+        '</div>'
+      : '';
+
+    if (mode === 'login') {
+      card.innerHTML =
+        '<h3><span>🔑 Account Sign In</span><button class="xbtn ghost" id="tlAuthClose">✕</button></h3>' + tabBar +
+        '<label>Email or Username</label><input id="tlInEmail" type="text" placeholder="you@example.com or HeroName" autocomplete="username">' +
+        '<label>Password</label><input id="tlInPass" type="password" placeholder="••••••" autocomplete="current-password">' +
+        '<div class="auth-msg" id="tlAuthMsg"></div>' +
+        '<button class="primary" id="tlAuthSubmit" style="width:100%;padding:11px;margin-top:4px">Sign In</button>';
+      card.querySelector('#tlAuthSubmit').onclick = async () => {
+        const msg = card.querySelector('#tlAuthMsg');
+        msg.className = 'auth-msg'; msg.textContent = 'Signing in…';
+        try {
+          const { data } = await apiPost('/api/auth/login', {
+            email: cleanIdent(card.querySelector('#tlInEmail').value),
+            password: card.querySelector('#tlInPass').value
+          });
+          if (!data.ok) { msg.className = 'auth-msg err'; msg.textContent = data.error || 'Sign in failed.'; return; }
+          setSession(data.token, data.account, data.characters || []);
+          msg.className = 'auth-msg ok'; msg.textContent = 'Signed in as ' + data.account.username + '!';
+          setTimeout(() => { modal.style.display = 'none'; }, 500);
+        } catch (_) { msg.className = 'auth-msg err'; msg.textContent = 'Server unreachable right now.'; }
+      };
+    } else if (mode === 'register') {
+      card.innerHTML =
+        '<h3><span>✨ Create Account</span><button class="xbtn ghost" id="tlAuthClose">✕</button></h3>' + tabBar +
+        '<label>Email</label><input id="tlInEmail" type="email" placeholder="you@example.com">' +
+        '<label>Username</label><input id="tlInUser" type="text" placeholder="HeroName (2-24 chars)">' +
+        '<label>Password (6+ characters)</label><input id="tlInPass" type="password" placeholder="Create password">' +
+        '<div class="auth-msg" id="tlAuthMsg"></div>' +
+        '<button class="primary" id="tlAuthSubmit" style="width:100%;padding:11px;margin-top:4px">Create Account</button>';
+      card.querySelector('#tlAuthSubmit').onclick = async () => {
+        const msg = card.querySelector('#tlAuthMsg');
+        msg.className = 'auth-msg'; msg.textContent = 'Creating account…';
+        try {
+          const { data } = await apiPost('/api/auth/register', {
+            email: cleanIdent(card.querySelector('#tlInEmail').value).toLowerCase(),
+            username: cleanText(card.querySelector('#tlInUser').value),
+            password: card.querySelector('#tlInPass').value
+          });
+          if (!data.ok) { msg.className = 'auth-msg err'; msg.textContent = data.error || 'Registration failed.'; return; }
+          setSession(data.token, data.account, data.characters || []);
+          msg.className = 'auth-msg ok'; msg.textContent = 'Account created! Welcome, ' + data.account.username + '!';
+          setTimeout(() => { modal.style.display = 'none'; }, 500);
+        } catch (_) { msg.className = 'auth-msg err'; msg.textContent = 'Server unreachable right now.'; }
+      };
+    } else if (mode === 'forgot') {
+      card.innerHTML =
+        '<h3><span>📧 Forgot Password</span><button class="xbtn ghost" id="tlAuthClose">✕</button></h3>' + tabBar +
+        '<p style="font-size:12px;opacity:.8;margin:4px 0 8px">Enter your account email and we will send a 1-hour password reset link.</p>' +
+        '<label>Email</label><input id="tlInEmail" type="email" placeholder="you@example.com">' +
+        '<div class="auth-msg" id="tlAuthMsg"></div>' +
+        '<button class="primary" id="tlAuthSubmit" style="width:100%;padding:11px;margin-top:4px">Send Reset Link</button>';
+      card.querySelector('#tlAuthSubmit').onclick = async () => {
+        const msg = card.querySelector('#tlAuthMsg');
+        msg.className = 'auth-msg'; msg.textContent = 'Sending reset link…';
+        try {
+          const { data } = await apiPost('/api/auth/forgot-password', { email: cleanIdent(card.querySelector('#tlInEmail').value).toLowerCase() });
+          msg.className = 'auth-msg ok';
+          msg.textContent = data.message || 'If that email exists, a reset link has been sent.';
+        } catch (_) { msg.className = 'auth-msg err'; msg.textContent = 'Server unreachable right now.'; }
+      };
+    } else if (mode === 'reset') {
+      card.innerHTML =
+        '<h3><span>🔐 Reset Password</span><button class="xbtn ghost" id="tlAuthClose">✕</button></h3>' +
+        '<label>Reset Token</label><input id="tlInTok" type="text" value="' + escHtml(resetTokenVal || '') + '">' +
+        '<label>New Password (6+ characters)</label><input id="tlInPass" type="password" placeholder="New password">' +
+        '<div class="auth-msg" id="tlAuthMsg"></div>' +
+        '<button class="primary" id="tlAuthSubmit" style="width:100%;padding:11px;margin-top:4px">Update Password</button>';
+      card.querySelector('#tlAuthSubmit').onclick = async () => {
+        const msg = card.querySelector('#tlAuthMsg');
+        msg.className = 'auth-msg'; msg.textContent = 'Updating password…';
+        try {
+          const { data } = await apiPost('/api/auth/reset-password', {
+            token: card.querySelector('#tlInTok').value,
+            newPassword: card.querySelector('#tlInPass').value
+          });
+          if (!data.ok) { msg.className = 'auth-msg err'; msg.textContent = data.error || 'Invalid or expired token.'; return; }
+          msg.className = 'auth-msg ok'; msg.textContent = 'Password updated! Opening Sign In…';
+          setTimeout(() => openAuthModal('login'), 900);
+        } catch (_) { msg.className = 'auth-msg err'; msg.textContent = 'Server unreachable right now.'; }
+      };
+    }
+
+    card.querySelector('#tlAuthClose').onclick = () => { modal.style.display = 'none'; };
+    card.querySelectorAll('[data-m]').forEach(b => { b.onclick = () => openAuthModal(b.dataset.m); });
+  }
+
+  // --- SETTINGS -> ACCOUNT & SAVE (includes Switch Character!) ---
+  const badge = document.createElement('div');
+  badge.id = 'tlCloudBadge';
+  badge.hidden = true;
+  badge.style.display = 'none';
+
   function accountSaveHtml() {
     const signed = isSignedIn();
-    const playerName = (typeof P !== 'undefined' && P && P.name) ? P.name : '';
+    const playerName = (typeof P !== 'undefined' && P && P.name) ? P.name : '—';
     const acct = signed
       ? escHtml(authAccount.username) + (authAccount.email ? ' <span style="opacity:.7">(' + escHtml(authAccount.email) + ')</span>' : '')
-      : 'Guest (not signed in — local saves only)';
-    const localTxt = 'Local auto-save every 45 sec' + (lastLocalSaveAt ? ' · last saved ' + fmtTime(lastLocalSaveAt) : '');
-    const cloudTxt = signed
-      ? ' · Cloud auto-save every 1 hour + on actions · ' + (lastSavedAt ? 'last cloud save ' + fmtTime(lastSavedAt) : 'not cloud-saved yet this session')
-      : '';
+      : 'Guest (local device saves only)';
+    const saveStatus = signed
+      ? 'Cloud auto-save every 60s + on actions' + (lastSavedAt ? ' · last saved ' + fmtTime(lastSavedAt) : '')
+      : 'Local auto-save' + (lastLocalSaveAt ? ' · last saved ' + fmtTime(lastLocalSaveAt) : '');
     const controls = signed
-      ? '<button type="button" data-as="chars">📂 Cloud Characters</button><button type="button" data-as="signout">Sign Out</button>'
-      : '<button type="button" data-as="signin">🔑 Sign In</button>';
-    return '<h4>👤 Account &amp; Save</h4>' +
-      '<div class="tl-as-row"><b>Player</b><span data-as-player>' + escHtml(playerName || '—') + '</span></div>' +
+      ? '<button type="button" data-as="switch">🔄 Switch Character</button><button type="button" data-as="signout">Sign Out</button>'
+      : '<button type="button" data-as="switch">🔄 Title / Guest Menu</button><button type="button" data-as="signin">🔑 Sign In</button>';
+    return '<h4>👤 Account &amp; Character</h4>' +
+      '<div class="tl-as-row"><b>Character</b><span data-as-player>' + escHtml(playerName) + '</span></div>' +
       '<div class="tl-as-row"><b>Account</b><span data-as-account>' + acct + '</span></div>' +
-      '<div class="tl-as-row"><b>Auto-Save</b><span data-as-auto>💾 ' + escHtml(localTxt + cloudTxt) + '</span></div>' +
+      '<div class="tl-as-row"><b>Cloud Save</b><span data-as-auto>☁️ ' + escHtml(saveStatus) + '</span></div>' +
       '<div class="tl-as-actions"><button type="button" class="primary" data-as="save">💾 Save Now</button>' + controls + '</div>' +
       '<div class="tl-as-note" data-as-note></div>';
   }
 
   async function settingsSaveNow(sec) {
-    let localOk = false;
-    try { if (typeof syncActiveCharacter === 'function') syncActiveCharacter(); } catch (_) {}
-    try {
-      if (typeof saveToSlot === 'function') { const m = await saveToSlot('auto'); localOk = !!m; }
-    } catch (_) {}
-    let cloudOk = false;
-    if (isSignedIn()) cloudOk = await saveCloudNow(true);
+    const ok = await saveCloudNow(true);
     const note = sec && sec.querySelector('[data-as-note]');
     const t = fmtTime(new Date());
-    if (note) note.textContent = isSignedIn()
-      ? (cloudOk ? '✅ Saved locally and to the cloud at ' + t : '✅ Saved locally at ' + t + ' (cloud save unavailable right now)')
-      : (localOk ? '✅ Game saved at ' + t : 'Save could not be written.');
-    if (typeof toast === 'function') toast(isSignedIn() && cloudOk ? 'Saved locally and to the cloud!' : 'Game saved!', 'good');
+    if (note) {
+      note.textContent = isSignedIn()
+        ? (ok ? '✅ Saved to cloud & device at ' + t : '⚠️ Saved locally at ' + t + ' (cloud unavailable)')
+        : '✅ Saved to this device at ' + t;
+    }
+    if (typeof toast === 'function') toast(isSignedIn() && ok ? 'Character cloud-saved!' : 'Game saved!', 'good');
     refreshAccountSaveSections();
   }
 
@@ -14132,12 +15074,13 @@ setInterval(() => {
       e.stopPropagation();
       const a = b.dataset.as;
       if (a === 'save') return settingsSaveNow(sec);
-      if (a === 'signin' || a === 'chars') return openAuthModal(a === 'signin' ? 'login' : 'chars');
+      if (a === 'switch') return switchCharacter();
+      if (a === 'signin') return openAuthModal('login');
       if (a === 'signout') {
+        await saveCloudNow(true);
         await apiPost('/api/auth/logout', {}).catch(() => {});
         setSession('', null, []);
-        if (typeof toast === 'function') toast('Signed out. Playing as Guest.', '');
-        refreshAccountSaveSections(true);
+        switchCharacter();
       }
     });
   }
@@ -14151,7 +15094,6 @@ setInterval(() => {
     return sec;
   }
 
-  // Hosts: the gear ⚙ Settings modal, plus the Realm Records (saves) panel that Menu -> Settings opens.
   function findAccountSaveHosts() {
     const hosts = [];
     document.querySelectorAll('div').forEach(el => {
@@ -14162,14 +15104,13 @@ setInterval(() => {
     const panel = document.getElementById('panel');
     const ptitle = document.getElementById('ptitle');
     const pbody = document.getElementById('pbody');
-    if (panel && ptitle && pbody && panel.classList.contains('on') && /Realm Records/i.test(ptitle.textContent || '')) {
+    if (panel && ptitle && pbody && panel.classList.contains('on') && /Realm Records|System|Menu/i.test(ptitle.textContent || '')) {
       hosts.push({ el: pbody, after: null });
     }
     return hosts;
   }
 
   function ensureAccountSaveSections() {
-    hookLocalSaves();
     for (const h of findAccountSaveHosts()) {
       if (h.el.querySelector(':scope > .tlAccountSaveSec')) continue;
       const sec = makeSection();
@@ -14210,202 +15151,40 @@ setInterval(() => {
   });
   acctObserver.observe(document.body, { childList: true, subtree: true });
   setInterval(() => {
-    badge.style.display = 'none';
     ensureAccountSaveSections();
     refreshAccountSaveSections();
-  }, 1000);
+  }, 1200);
   ensureAccountSaveSections();
 
-  // --- TITLE SCREEN ACCOUNT BAR ---
-  const authBar = document.createElement('div');
-  authBar.id = 'tlAuthBar';
-  const authStatus = document.createElement('div');
-  authStatus.id = 'tlAuthStatus';
-
-  const bootFrame = document.querySelector('#boot .frame');
-  const mainChoice = document.getElementById('mainChoice');
-  if (bootFrame && mainChoice) {
-    bootFrame.insertBefore(authStatus, mainChoice);
-    bootFrame.insertBefore(authBar, mainChoice);
-  }
-
-  function renderAuthBar() {
-    if (authAccount && authToken) {
-      authStatus.innerHTML = '☁️ Signed in as <b>' + authAccount.username + '</b> (' + authAccount.email + ') · ' + cloudChars.length + ' cloud character(s)';
-      authBar.innerHTML =
-        '<button id="tlBtnCloudChars" class="primary">📂 Load Cloud Character</button>' +
-        '<button id="tlBtnSignOut">Sign Out</button>';
-      authBar.querySelector('#tlBtnCloudChars').onclick = () => openAuthModal('chars');
-      authBar.querySelector('#tlBtnSignOut').onclick = async () => {
-        await apiPost('/api/auth/logout', {}).catch(() => {});
-        setSession('', null, []);
-      };
-    } else {
-      authStatus.textContent = 'Play as Guest or sign in for PostgreSQL Cloud Character Saves';
-      authBar.innerHTML =
-        '<button id="tlBtnSignIn" class="primary">🔑 Sign In</button>' +
-        '<button id="tlBtnRegister">✨ Create Account</button>' +
-        '<button id="tlBtnForgot">Forgot Password</button>';
-      authBar.querySelector('#tlBtnSignIn').onclick = () => openAuthModal('login');
-      authBar.querySelector('#tlBtnRegister').onclick = () => openAuthModal('register');
-      authBar.querySelector('#tlBtnForgot').onclick = () => openAuthModal('forgot');
-    }
-  }
-
-  // --- AUTH MODAL (Sign In / Create Account / Forgot Password / Reset Password / Cloud Characters) ---
-  const modal = document.createElement('div');
-  modal.id = 'tlAuthModal';
-  modal.innerHTML = '<div id="tlAuthCard"></div>';
-  document.body.appendChild(modal);
-  modal.addEventListener('click', (e) => { if (e.target === modal) modal.style.display = 'none'; });
-
-  function openAuthModal(mode, resetTokenVal) {
-    const card = modal.querySelector('#tlAuthCard');
-    modal.style.display = 'flex';
-    const tabBar = (mode === 'login' || mode === 'register' || mode === 'forgot')
-      ? '<div class="auth-tabs">' +
-          '<button class="' + (mode === 'login' ? 'on' : '') + '" data-m="login">Sign In</button>' +
-          '<button class="' + (mode === 'register' ? 'on' : '') + '" data-m="register">Create Account</button>' +
-          '<button class="' + (mode === 'forgot' ? 'on' : '') + '" data-m="forgot">Forgot</button>' +
-        '</div>'
-      : '';
-
-    if (mode === 'login') {
-      card.innerHTML =
-        '<h3><span>🔑 Account Sign In</span><button class="xbtn ghost" id="tlAuthClose">✕</button></h3>' + tabBar +
-        '<label>Email</label><input id="tlInEmail" type="email" placeholder="you@example.com" autocomplete="email">' +
-        '<label>Password</label><input id="tlInPass" type="password" placeholder="••••••" autocomplete="current-password">' +
-        '<div class="auth-msg" id="tlAuthMsg"></div>' +
-        '<button class="primary" id="tlAuthSubmit" style="width:100%;padding:11px;margin-top:4px">Sign In</button>';
-      card.querySelector('#tlAuthSubmit').onclick = async () => {
-        const msg = card.querySelector('#tlAuthMsg');
-        msg.className = 'auth-msg'; msg.textContent = 'Signing in…';
-        try {
-          const { data } = await apiPost('/api/auth/login', {
-            email: card.querySelector('#tlInEmail').value,
-            password: card.querySelector('#tlInPass').value
-          });
-          if (!data.ok) { msg.className = 'auth-msg err'; msg.textContent = data.error || 'Sign in failed.'; return; }
-          setSession(data.token, data.account, data.characters || []);
-          const fname = document.getElementById('fname');
-          if (fname && data.account && data.account.username) fname.value = data.account.username;
-          msg.className = 'auth-msg ok'; msg.textContent = 'Signed in as ' + data.account.username + '!';
-          setTimeout(() => { modal.style.display = 'none'; }, 600);
-        } catch (e) { msg.className = 'auth-msg err'; msg.textContent = 'Server unreachable. You can still play Guest/Offline.'; }
-      };
-    }
-
-    else if (mode === 'register') {
-      card.innerHTML =
-        '<h3><span>✨ Create Account</span><button class="xbtn ghost" id="tlAuthClose">✕</button></h3>' + tabBar +
-        '<label>Email</label><input id="tlInEmail" type="email" placeholder="you@example.com">' +
-        '<label>Username</label><input id="tlInUser" type="text" placeholder="HeroName (2-24 chars)">' +
-        '<label>Password (6+ characters)</label><input id="tlInPass" type="password" placeholder="Create password">' +
-        '<div class="auth-msg" id="tlAuthMsg"></div>' +
-        '<button class="primary" id="tlAuthSubmit" style="width:100%;padding:11px;margin-top:4px">Create Account</button>';
-      card.querySelector('#tlAuthSubmit').onclick = async () => {
-        const msg = card.querySelector('#tlAuthMsg');
-        msg.className = 'auth-msg'; msg.textContent = 'Creating account…';
-        try {
-          const { data } = await apiPost('/api/auth/register', {
-            email: card.querySelector('#tlInEmail').value,
-            username: card.querySelector('#tlInUser').value,
-            password: card.querySelector('#tlInPass').value
-          });
-          if (!data.ok) { msg.className = 'auth-msg err'; msg.textContent = data.error || 'Registration failed.'; return; }
-          setSession(data.token, data.account, []);
-          const fname = document.getElementById('fname');
-          if (fname && data.account && data.account.username) fname.value = data.account.username;
-          msg.className = 'auth-msg ok'; msg.textContent = 'Account created! Welcome, ' + data.account.username + '!';
-          setTimeout(() => { modal.style.display = 'none'; }, 600);
-        } catch (e) { msg.className = 'auth-msg err'; msg.textContent = 'Server unreachable right now.'; }
-      };
-    }
-
-    else if (mode === 'forgot') {
-      card.innerHTML =
-        '<h3><span>📧 Forgot Password</span><button class="xbtn ghost" id="tlAuthClose">✕</button></h3>' + tabBar +
-        '<p style="font-size:12px;opacity:.8;margin:4px 0 8px">Enter your account email and we will send a 1-hour password reset link.</p>' +
-        '<label>Email</label><input id="tlInEmail" type="email" placeholder="you@example.com">' +
-        '<div class="auth-msg" id="tlAuthMsg"></div>' +
-        '<button class="primary" id="tlAuthSubmit" style="width:100%;padding:11px;margin-top:4px">Send Reset Link</button>';
-      card.querySelector('#tlAuthSubmit').onclick = async () => {
-        const msg = card.querySelector('#tlAuthMsg');
-        msg.className = 'auth-msg'; msg.textContent = 'Sending reset link…';
-        try {
-          const { data } = await apiPost('/api/auth/forgot-password', { email: card.querySelector('#tlInEmail').value });
-          msg.className = 'auth-msg ok';
-          msg.textContent = data.message || 'If that email exists, a reset link has been sent.';
-        } catch (e) { msg.className = 'auth-msg err'; msg.textContent = 'Server unreachable right now.'; }
-      };
-    }
-
-    else if (mode === 'reset') {
-      card.innerHTML =
-        '<h3><span>🔐 Reset Password</span><button class="xbtn ghost" id="tlAuthClose">✕</button></h3>' +
-        '<label>Reset Token</label><input id="tlInTok" type="text" value="' + (resetTokenVal || '') + '">' +
-        '<label>New Password (6+ characters)</label><input id="tlInPass" type="password" placeholder="New password">' +
-        '<div class="auth-msg" id="tlAuthMsg"></div>' +
-        '<button class="primary" id="tlAuthSubmit" style="width:100%;padding:11px;margin-top:4px">Update Password</button>';
-      card.querySelector('#tlAuthSubmit').onclick = async () => {
-        const msg = card.querySelector('#tlAuthMsg');
-        msg.className = 'auth-msg'; msg.textContent = 'Updating password…';
-        try {
-          const { data } = await apiPost('/api/auth/reset-password', {
-            token: card.querySelector('#tlInTok').value,
-            newPassword: card.querySelector('#tlInPass').value
-          });
-          if (!data.ok) { msg.className = 'auth-msg err'; msg.textContent = data.error || 'Invalid or expired token.'; return; }
-          msg.className = 'auth-msg ok'; msg.textContent = 'Password updated! Opening Sign In…';
-          setTimeout(() => openAuthModal('login'), 900);
-        } catch (e) { msg.className = 'auth-msg err'; msg.textContent = 'Server unreachable right now.'; }
-      };
-    }
-
-    else if (mode === 'chars') {
-      card.innerHTML =
-        '<h3><span>📂 Cloud Characters</span><button class="xbtn ghost" id="tlAuthClose">✕</button></h3>' +
-        (cloudChars.length
-          ? cloudChars.map((c, i) => '<div class="rm-card rm-row"><div><b>' + c.char_name + '</b> <span style="font-size:11px;opacity:.7">Lv ' + ((c.data && c.data.level) || 1) + ' · ' + ((c.data && c.data.gold) || 0) + 'g</span></div><button class="primary" data-loadchar="' + i + '">Load</button></div>').join('')
-          : '<p style="font-size:13px;opacity:.8">No cloud characters saved yet. Start playing and click Save Now (or wait for hourly auto-save)!</p>');
-      card.querySelectorAll('[data-loadchar]').forEach(b => {
-        b.onclick = () => {
-          const rec = cloudChars[Number(b.dataset.loadchar)];
-          if (rec && rec.data) {
-            applySnapshot(rec.data);
-            const fname = document.getElementById('fname');
-            if (fname) fname.value = rec.char_name;
-            modal.style.display = 'none';
-            if (typeof toast === 'function') toast('Loaded cloud character ' + rec.char_name + '!', 'good');
-          }
-        };
-      });
-    }
-
-    card.querySelector('#tlAuthClose').onclick = () => { modal.style.display = 'none'; };
-    card.querySelectorAll('[data-m]').forEach(b => { b.onclick = () => openAuthModal(b.dataset.m); });
-  }
-
-  // Refresh session on startup if token exists, and auto-open Reset Password if ?resetToken= is in URL
-  renderAuthBar();
+  // --- STARTUP: AUTO-VERIFY SAVED SESSION -> CHARACTER SELECT ---
+  renderHub();
   if (authToken) {
-    apiGet('/api/characters').then(({ status, data }) => {
-      if (status === 200 && data && data.ok) setSession(authToken, data.account, data.characters || []);
-      else if (status === 401) setSession('', null, []);
-    }).catch(() => {});
+    apiGet('/api/auth/me').then(({ status, data }) => {
+      hubChecking = false;
+      if (status === 200 && data && data.ok) {
+        setSession(authToken, data.account, data.characters || []);
+      } else if (status === 401) {
+        setSession('', null, []);
+      } else {
+        // Server temporarily unreachable: if we have cached account info, still show hub cleanly
+        renderHub();
+      }
+    }).catch(() => {
+      hubChecking = false;
+      renderHub();
+    });
+  } else {
+    hubChecking = false;
+    renderHub();
   }
+
   try {
     const params = new URLSearchParams(location.search || '');
     const rt = params.get('resetToken');
     if (rt) openAuthModal('reset', rt);
   } catch (_) {}
 
-  const ADMIN_EMAILS = new Set(['ninjaman787@hotmail.com']);
-  function isAdminAccount() {
-    return !!(authAccount && ADMIN_EMAILS.has(String(authAccount.email || '').trim().toLowerCase()));
-  }
-
-  // Wrap window.isAdmin so ninjaman787@hotmail.com gets automatic local admin access in solo mode
+  // --- ADMIN AUTO-VERIFY (ninjaman787@hotmail.com) ---
   const _origIsAdmin = typeof window.isAdmin === 'function' ? window.isAdmin : () => false;
   window.isAdmin = () => {
     if (_origIsAdmin()) return true;
@@ -14413,7 +15192,6 @@ setInterval(() => {
     return !online && isAdminAccount();
   };
 
-  // Auto-verify Administrator status with the server WebSocket once logged in as ninjaman787@hotmail.com
   let lastAdminWs = null;
   setInterval(() => {
     if (!isAdminAccount() || !authToken) return;
@@ -14428,9 +15206,11 @@ setInterval(() => {
     openAuthModal,
     saveCloudNow,
     markDirty,
+    switchCharacter,
     getAccount: () => authAccount,
     getToken: () => authToken,
     getCharacters: () => cloudChars,
+    getActiveCharacterId: () => activeCloudCharId,
     isAdminAccount
   };
 })();

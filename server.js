@@ -149,6 +149,8 @@ async function initDb() {
           created_at TIMESTAMPTZ DEFAULT NOW()
         );
         ALTER TABLE accounts ADD COLUMN IF NOT EXISTS is_supporter BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE characters ADD COLUMN IF NOT EXISTS slot INTEGER;
+        ALTER TABLE characters ADD COLUMN IF NOT EXISTS last_played_at TIMESTAMPTZ DEFAULT NOW();
         CREATE TABLE IF NOT EXISTS market_listings (
           id SERIAL PRIMARY KEY,
           seller_account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -179,6 +181,54 @@ async function initDb() {
   dbMode = "local";
   loadLocalDb();
   console.log("[DB] Running in local file-backed mode (set DATABASE_URL on Render for PostgreSQL).");
+}
+
+const MAX_CHARS_PER_ACCOUNT = 3;
+const RESERVED_OWNER_KEYS = new Set(["tonyjuice", "tonyjuice420", "juice", "aubboom"]);
+const RESERVED_STAFF_RE = /^(admin|administrator|moderator|mod|gm|staff|support)$/i;
+const OWNER_ADMIN_EMAILS = new Set(["ninjaman787@hotmail.com"]);
+
+function isOwnerAccount(acc) {
+  if (!acc) return false;
+  const em = String(acc.email || "").trim().toLowerCase();
+  if (OWNER_ADMIN_EMAILS.has(em)) return true;
+  const uk = String(acc.username || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return uk === "tonyjuice420" || uk === "tonyjuice" || uk === "aubboom";
+}
+
+function validateCharacterName(raw, acc) {
+  const clean = String(raw == null ? "" : raw).replace(/\s+/g, " ").trim().slice(0, 16);
+  if (!clean || clean.length < 2) return { ok: false, error: "Character name must be at least 2 characters." };
+  if (!/^[A-Za-z][A-Za-z0-9 '\-]*$/.test(clean)) {
+    return { ok: false, error: "Use letters, numbers, spaces, apostrophes, or hyphens, starting with a letter." };
+  }
+  if (RESERVED_STAFF_RE.test(clean) && !isOwnerAccount(acc)) {
+    return { ok: false, error: "That name is reserved for staff. Please choose another." };
+  }
+  const compact = clean.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (RESERVED_OWNER_KEYS.has(compact) && !isOwnerAccount(acc)) {
+    return { ok: false, error: "That name is reserved for the Owner/Co-Owner. Please choose another." };
+  }
+  return { ok: true, name: clean };
+}
+
+function formatCharRow(row) {
+  const d = (row && row.data && typeof row.data === "object") ? row.data : {};
+  return {
+    id: row.id,
+    account_id: row.account_id,
+    char_name: row.char_name,
+    slot: Number(row.slot) || 1,
+    level: Number(d.level) || 1,
+    gold: Number(d.gold) || 0,
+    zone: String(d.zone || d.town || "Eden"),
+    appearance: d.appearance || null,
+    crest: d.crest || null,
+    data: d,
+    created_at: row.created_at || row.updated_at || null,
+    updated_at: row.updated_at || null,
+    last_played_at: row.last_played_at || row.updated_at || row.created_at || null
+  };
 }
 
 // DB helper methods (unified for postgres & local)
@@ -298,37 +348,165 @@ const DB = {
     return rec.account_id;
   },
   async listCharacters(accountId) {
+    let rows;
     if (dbMode === "postgres") {
-      const r = await pgPool.query("SELECT id, char_name, data, updated_at FROM characters WHERE account_id = $1 ORDER BY updated_at DESC", [accountId]);
-      return r.rows;
+      const r = await pgPool.query(
+        "SELECT id, account_id, char_name, slot, data, created_at, updated_at, COALESCE(last_played_at, updated_at, created_at) AS last_played_at FROM characters WHERE account_id = $1 ORDER BY COALESCE(last_played_at, updated_at, created_at) DESC, id ASC",
+        [accountId]
+      );
+      rows = r.rows;
+    } else {
+      rows = localDb.characters
+        .filter(c => c.account_id === accountId)
+        .sort((a, b) => Date.parse(b.last_played_at || b.updated_at || b.created_at || 0) - Date.parse(a.last_played_at || a.updated_at || a.created_at || 0));
     }
-    return localDb.characters.filter(c => c.account_id === accountId).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+    // Auto-assign stable slots 1..3 for any legacy rows missing a slot number
+    const usedSlots = new Set(rows.map(r => Number(r.slot)).filter(s => s >= 1 && s <= MAX_CHARS_PER_ACCOUNT));
+    for (const r of rows) {
+      if (!r.slot || r.slot < 1 || r.slot > MAX_CHARS_PER_ACCOUNT) {
+        let next = 1;
+        while (usedSlots.has(next) && next <= MAX_CHARS_PER_ACCOUNT) next++;
+        r.slot = next;
+        usedSlots.add(next);
+        if (dbMode === "postgres") {
+          pgPool.query("UPDATE characters SET slot = $1 WHERE id = $2", [r.slot, r.id]).catch(() => {});
+        } else {
+          saveLocalDb();
+        }
+      }
+    }
+    return rows.map(formatCharRow);
+  },
+  async getCharacterById(accountId, charId) {
+    const idNum = Number(charId);
+    if (!Number.isInteger(idNum) || idNum <= 0) return null;
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        "SELECT id, account_id, char_name, slot, data, created_at, updated_at, COALESCE(last_played_at, updated_at, created_at) AS last_played_at FROM characters WHERE id = $1 AND account_id = $2 LIMIT 1",
+        [idNum, accountId]
+      );
+      return r.rows[0] ? formatCharRow(r.rows[0]) : null;
+    }
+    const c = localDb.characters.find(x => x.id === idNum && x.account_id === accountId);
+    return c ? formatCharRow(c) : null;
+  },
+  async createCharacter(accountId, charName, data) {
+    const cleanName = text(charName, 16) || "Wanderer";
+    const existing = await this.listCharacters(accountId);
+    if (existing.length >= MAX_CHARS_PER_ACCOUNT) {
+      const err = new Error("Maximum of " + MAX_CHARS_PER_ACCOUNT + " characters per account reached. Delete a character to free a slot.");
+      err.statusCode = 409;
+      throw err;
+    }
+    if (existing.some(c => String(c.char_name || "").toLowerCase() === cleanName.toLowerCase())) {
+      const err = new Error("You already have a character named " + cleanName + ".");
+      err.statusCode = 409;
+      throw err;
+    }
+    const usedSlots = new Set(existing.map(c => Number(c.slot)));
+    let slot = 1;
+    while (usedSlots.has(slot) && slot <= MAX_CHARS_PER_ACCOUNT) slot++;
+    const now = new Date().toISOString();
+    const payload = Object.assign({ name: cleanName, level: 1, gold: 0, zone: "Eden", createdAt: now, savedAt: now }, data || {});
+    payload.name = cleanName;
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        `INSERT INTO characters (account_id, char_name, slot, data, created_at, updated_at, last_played_at)
+         VALUES ($1, $2, $3, $4::jsonb, NOW(), NOW(), NOW())
+         RETURNING id, account_id, char_name, slot, data, created_at, updated_at, last_played_at`,
+        [accountId, cleanName, slot, JSON.stringify(payload)]
+      );
+      return formatCharRow(r.rows[0]);
+    }
+    const rec = { id: localDb.nextCharId++, account_id: accountId, char_name: cleanName, slot, data: payload, created_at: now, updated_at: now, last_played_at: now };
+    localDb.characters.push(rec);
+    saveLocalDb();
+    return formatCharRow(rec);
+  },
+  async saveCharacterById(accountId, charId, data) {
+    const idNum = Number(charId);
+    if (!Number.isInteger(idNum) || idNum <= 0) return null;
+    const now = new Date().toISOString();
+    if (dbMode === "postgres") {
+      const r = await pgPool.query(
+        `UPDATE characters SET data = $1::jsonb, updated_at = NOW(), last_played_at = NOW()
+         WHERE id = $2 AND account_id = $3
+         RETURNING id, account_id, char_name, slot, data, created_at, updated_at, last_played_at`,
+        [JSON.stringify(data || {}), idNum, accountId]
+      );
+      return r.rows[0] ? formatCharRow(r.rows[0]) : null;
+    }
+    const c = localDb.characters.find(x => x.id === idNum && x.account_id === accountId);
+    if (!c) return null;
+    c.data = data || {};
+    c.updated_at = now;
+    c.last_played_at = now;
+    saveLocalDb();
+    return formatCharRow(c);
+  },
+  async deleteCharacterById(accountId, charId) {
+    const idNum = Number(charId);
+    if (!Number.isInteger(idNum) || idNum <= 0) return false;
+    if (dbMode === "postgres") {
+      const r = await pgPool.query("DELETE FROM characters WHERE id = $1 AND account_id = $2 RETURNING id", [idNum, accountId]);
+      return r.rowCount > 0;
+    }
+    const idx = localDb.characters.findIndex(x => x.id === idNum && x.account_id === accountId);
+    if (idx < 0) return false;
+    localDb.characters.splice(idx, 1);
+    saveLocalDb();
+    return true;
   },
   async saveCharacter(accountId, charName, data) {
     const cleanName = text(charName, 32) || "Wanderer";
     const now = new Date().toISOString();
     if (dbMode === "postgres") {
+      const existing = await pgPool.query("SELECT id FROM characters WHERE account_id = $1 AND LOWER(char_name) = LOWER($2) LIMIT 1", [accountId, cleanName]);
+      if (existing.rows[0]) {
+        await pgPool.query("UPDATE characters SET data = $1::jsonb, updated_at = NOW(), last_played_at = NOW() WHERE id = $2", [JSON.stringify(data || {}), existing.rows[0].id]);
+        return now;
+      }
+      const list = await this.listCharacters(accountId);
+      if (list.length >= MAX_CHARS_PER_ACCOUNT) {
+        const err = new Error("Maximum of " + MAX_CHARS_PER_ACCOUNT + " characters per account reached.");
+        err.statusCode = 409;
+        throw err;
+      }
+      const usedSlots = new Set(list.map(c => Number(c.slot)));
+      let slot = 1;
+      while (usedSlots.has(slot) && slot <= MAX_CHARS_PER_ACCOUNT) slot++;
       await pgPool.query(
-        `INSERT INTO characters (account_id, char_name, data, updated_at)
-         VALUES ($1, $2, $3::jsonb, NOW())
-         ON CONFLICT (account_id, char_name) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
-        [accountId, cleanName, JSON.stringify(data || {})]
+        `INSERT INTO characters (account_id, char_name, slot, data, updated_at, last_played_at)
+         VALUES ($1, $2, $3, $4::jsonb, NOW(), NOW())
+         ON CONFLICT (account_id, char_name) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW(), last_played_at = NOW()`,
+        [accountId, cleanName, slot, JSON.stringify(data || {})]
       );
       return now;
     }
-    let c = localDb.characters.find(x => x.account_id === accountId && x.char_name === cleanName);
-    if (c) { c.data = data || {}; c.updated_at = now; }
-    else { localDb.characters.push({ id: localDb.nextCharId++, account_id: accountId, char_name: cleanName, data: data || {}, created_at: now, updated_at: now }); }
+    let c = localDb.characters.find(x => x.account_id === accountId && String(x.char_name || "").toLowerCase() === cleanName.toLowerCase());
+    if (c) { c.data = data || {}; c.updated_at = now; c.last_played_at = now; }
+    else {
+      const list = await this.listCharacters(accountId);
+      if (list.length >= MAX_CHARS_PER_ACCOUNT) {
+        const err = new Error("Maximum of " + MAX_CHARS_PER_ACCOUNT + " characters per account reached.");
+        err.statusCode = 409;
+        throw err;
+      }
+      const usedSlots = new Set(list.map(x => Number(x.slot)));
+      let slot = 1;
+      while (usedSlots.has(slot) && slot <= MAX_CHARS_PER_ACCOUNT) slot++;
+      localDb.characters.push({ id: localDb.nextCharId++, account_id: accountId, char_name: cleanName, slot, data: data || {}, created_at: now, updated_at: now, last_played_at: now });
+    }
     saveLocalDb();
     return now;
   },
   async getCharacter(accountId, charName) {
     const cleanName = text(charName, 32) || "Wanderer";
     if (dbMode === "postgres") {
-      const r = await pgPool.query("SELECT data, updated_at FROM characters WHERE account_id = $1 AND char_name = $2 LIMIT 1", [accountId, cleanName]);
+      const r = await pgPool.query("SELECT id, char_name, slot, data, updated_at, last_played_at FROM characters WHERE account_id = $1 AND LOWER(char_name) = LOWER($2) LIMIT 1", [accountId, cleanName]);
       return r.rows[0] || null;
     }
-    return localDb.characters.find(x => x.account_id === accountId && x.char_name === cleanName) || null;
+    return localDb.characters.find(x => x.account_id === accountId && String(x.char_name || "").toLowerCase() === cleanName.toLowerCase()) || null;
   },
   async logAnticheat(entry) {
     const e = {
@@ -1224,7 +1402,7 @@ function anticheatValidateSave(prev, incoming) {
 // --- HTTP HELPERS (CORS + JSON body parsing) ---
 function setCors(res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
 }
 
@@ -1461,31 +1639,135 @@ const server = http.createServer(async (req, res) => {
       return jsonResp(res, 200, { ok: true, message: "Password updated. You can now sign in." });
     }
 
+    // --- AUTH: SESSION VERIFY (ME) ---
+    if (urlPath === "/api/auth/me" && req.method === "GET") {
+      const token = getBearerToken(req);
+      const acc = await DB.getSessionAccount(token);
+      if (!acc) return jsonResp(res, 401, { ok: false, error: "Not signed in." });
+      const characters = await DB.listCharacters(acc.id);
+      return jsonResp(res, 200, { ok: true, account: acc, characters, maxChars: MAX_CHARS_PER_ACCOUNT });
+    }
+
     // --- CHARACTERS: LIST ---
     if (urlPath === "/api/characters" && req.method === "GET") {
       const token = getBearerToken(req);
       const acc = await DB.getSessionAccount(token);
       if (!acc) return jsonResp(res, 401, { ok: false, error: "Not signed in." });
       const characters = await DB.listCharacters(acc.id);
-      return jsonResp(res, 200, { ok: true, account: acc, characters });
+      return jsonResp(res, 200, { ok: true, account: acc, characters, maxChars: MAX_CHARS_PER_ACCOUNT });
     }
 
-    // --- CHARACTERS: SAVE (UPSERT) ---
+    // --- CHARACTERS: CREATE (MAX 3 PER ACCOUNT) ---
+    if (urlPath === "/api/characters" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const token = getBearerToken(req, body);
+      const acc = await DB.getSessionAccount(token);
+      if (!acc) return jsonResp(res, 401, { ok: false, error: "Not signed in." });
+      const v = validateCharacterName(body.charName || body.name, acc);
+      if (!v.ok) return jsonResp(res, 400, { ok: false, error: v.error });
+      try {
+        const initialData = Object.assign({}, (body.data && typeof body.data === "object") ? body.data : {}, {
+          name: v.name,
+          level: 1,
+          gold: 0,
+          zone: "Eden",
+          appearance: body.appearance || (body.data && body.data.appearance) || null,
+          crest: body.crest || (body.data && body.data.crest) || null
+        });
+        const character = await DB.createCharacter(acc.id, v.name, initialData);
+        const characters = await DB.listCharacters(acc.id);
+        return jsonResp(res, 201, { ok: true, character, characters, maxChars: MAX_CHARS_PER_ACCOUNT });
+      } catch (err) {
+        return jsonResp(res, err.statusCode || 400, { ok: false, error: err.message || "Could not create character." });
+      }
+    }
+
+    // --- CHARACTERS: GET / SAVE / DELETE BY ID ---
+    const charIdMatch = urlPath.match(/^\/api\/characters\/(\d+)(?:\/(save))?$/);
+    if (charIdMatch) {
+      const charId = Number(charIdMatch[1]);
+      const subAction = charIdMatch[2] || "";
+
+      // GET /api/characters/:id
+      if (!subAction && req.method === "GET") {
+        const token = getBearerToken(req);
+        const acc = await DB.getSessionAccount(token);
+        if (!acc) return jsonResp(res, 401, { ok: false, error: "Not signed in." });
+        const character = await DB.getCharacterById(acc.id, charId);
+        if (!character) return jsonResp(res, 404, { ok: false, error: "Character not found." });
+        return jsonResp(res, 200, { ok: true, character });
+      }
+
+      // PUT or POST /api/characters/:id/save
+      if (subAction === "save" && (req.method === "PUT" || req.method === "POST")) {
+        const body = await readJsonBody(req);
+        const token = getBearerToken(req, body);
+        const acc = await DB.getSessionAccount(token);
+        if (!acc) return jsonResp(res, 401, { ok: false, error: "Not signed in." });
+        const prev = await DB.getCharacterById(acc.id, charId);
+        if (!prev) return jsonResp(res, 404, { ok: false, error: "Character not found." });
+        const cleanIncoming = Object.assign({}, body.data || {});
+        if (!cleanIncoming.appearance && prev.data && prev.data.appearance) cleanIncoming.appearance = prev.data.appearance;
+        if (!cleanIncoming.crest && prev.data && prev.data.crest) cleanIncoming.crest = prev.data.crest;
+        const incoming = Object.assign({}, prev.data || {}, cleanIncoming);
+        incoming.name = prev.char_name;
+        const verdict = anticheatValidateSave(prev, incoming);
+        if (!verdict.ok) {
+          await DB.logAnticheat({ accountId: acc.id, playerName: prev.char_name, reason: verdict.reason, severity: "high", details: verdict.details });
+          return jsonResp(res, 422, { ok: false, anticheat: true, error: "Save rejected by anti-cheat: " + verdict.reason, reason: verdict.reason });
+        }
+        const saved = await DB.saveCharacterById(acc.id, charId, incoming);
+        return jsonResp(res, 200, { ok: true, id: saved.id, charName: saved.char_name, savedAt: saved.updated_at, character: saved });
+      }
+
+      // DELETE /api/characters/:id
+      if (!subAction && req.method === "DELETE") {
+        const token = getBearerToken(req);
+        const acc = await DB.getSessionAccount(token);
+        if (!acc) return jsonResp(res, 401, { ok: false, error: "Not signed in." });
+        const deleted = await DB.deleteCharacterById(acc.id, charId);
+        if (!deleted) return jsonResp(res, 404, { ok: false, error: "Character not found." });
+        const characters = await DB.listCharacters(acc.id);
+        return jsonResp(res, 200, { ok: true, deletedId: charId, characters, maxChars: MAX_CHARS_PER_ACCOUNT });
+      }
+    }
+
+    // --- CHARACTERS: SAVE (LEGACY UPSERT / SENDBEACON) ---
     if (urlPath === "/api/characters/save" && req.method === "POST") {
       const body = await readJsonBody(req);
       const token = getBearerToken(req, body);
       const acc = await DB.getSessionAccount(token);
       if (!acc) return jsonResp(res, 401, { ok: false, error: "Not signed in." });
-      const charName = text(body.charName || (body.data && body.data.name), 32) || acc.username;
       const incoming = body.data || {};
+      if (body.charId) {
+        const prev = await DB.getCharacterById(acc.id, body.charId);
+        if (!prev) return jsonResp(res, 404, { ok: false, error: "Character not found." });
+        incoming.name = prev.char_name;
+        const verdict = anticheatValidateSave(prev, incoming);
+        if (!verdict.ok) {
+          await DB.logAnticheat({ accountId: acc.id, playerName: prev.char_name, reason: verdict.reason, severity: "high", details: verdict.details });
+          return jsonResp(res, 422, { ok: false, anticheat: true, error: "Save rejected by anti-cheat: " + verdict.reason, reason: verdict.reason });
+        }
+        const saved = await DB.saveCharacterById(acc.id, prev.id, incoming);
+        return jsonResp(res, 200, { ok: true, id: saved.id, charName: saved.char_name, savedAt: saved.updated_at, character: saved });
+      }
+      const charName = text(body.charName || (body.data && body.data.name), 32) || acc.username;
       const prev = await DB.getCharacter(acc.id, charName);
+      if (!prev) {
+        const v = validateCharacterName(charName, acc);
+        if (!v.ok) return jsonResp(res, 400, { ok: false, error: v.error });
+      }
       const verdict = anticheatValidateSave(prev, incoming);
       if (!verdict.ok) {
         await DB.logAnticheat({ accountId: acc.id, playerName: charName, reason: verdict.reason, severity: "high", details: verdict.details });
         return jsonResp(res, 422, { ok: false, anticheat: true, error: "Save rejected by anti-cheat: " + verdict.reason, reason: verdict.reason });
       }
-      const savedAt = await DB.saveCharacter(acc.id, charName, incoming);
-      return jsonResp(res, 200, { ok: true, charName, savedAt });
+      try {
+        const savedAt = await DB.saveCharacter(acc.id, charName, incoming);
+        return jsonResp(res, 200, { ok: true, charName, savedAt });
+      } catch (err) {
+        return jsonResp(res, err.statusCode || 400, { ok: false, error: err.message || "Could not save character." });
+      }
     }
 
     // --- ADMIN CSV EXPORT (accounts | characters) ---

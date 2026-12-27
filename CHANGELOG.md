@@ -10,6 +10,19 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Saturday, December 26, 2026 — 11:25 PM EST
+### 👤 Reworked Account Login & 3-Slot Cloud Character Selection
+- **Root Cause Fix (Returning Characters Now Load Properly):**
+  - Fixed two bugs that caused returning players to be prompted to name a new character: clicking **Join Realm / Single Player** previously opened the local-only Hall of Names (`ACCT.chars`) instead of PostgreSQL cloud characters, and the old "Load Cloud Character" button called `applySnapshot()` while still on the title screen (when `P` was null and the game had not started yet).
+- **MMO-Style Account & 3-Slot Cloud Character Select (`mod11-accounts-sql.js`):**
+  - **Auto-Session Restore:** Returning players with a saved session automatically verify via `GET /api/auth/me` and land straight on their **3-Slot Cloud Character Select** screen—never prompted to create a new character unless they choose to.
+  - **Clean Sign In / Create Account or Guest Flow:** Inline tabbed **Sign In**, **Create Account**, and **Forgot Password** (keeping all iPhone/cross-device hardening: case-insensitive email/username login, whitespace trimming, Show/Hide password toggle, Render cold-start retry) plus a dedicated **Play as Guest** option that preserves returning local guest characters (**Continue Guest** or **New Guest Character**).
+  - **3-Slot Cloud Character Grid (`Your Characters (N / 3)`):** Shows each character's crest, tunic color, name, level, gold, current zone, and last-played time; auto-selects the most recently played character; supports 1-tap **Play** (Online Realm) or **Single Player**, **+ Create New Character** on empty slots, and safe **Delete** with confirmation dialog to free up a slot.
+  - **Character-Scoped Cloud Saves & Switch Character:** Auto-saves every 60 seconds, on gameplay actions, on tab hide/close, and via **Save Now** directly to the active character's ID (`PUT /api/characters/:id/save`) so playing Character 2 never overwrites Character 1. Added **🔄 Switch Character** inside Settings → Account & Character.
+- **Server Character CRUD APIs (`server.js`):**
+  - Added `GET /api/auth/me`, `POST /api/characters`, `GET /api/characters/:id`, `PUT /api/characters/:id/save`, and `DELETE /api/characters/:id` (working on both PostgreSQL and local file-backed DB), with automatic slot/last-played migration for existing characters, strict 3-character cap per account (HTTP 409), and reserved owner name protection.
+- **Verified:** 23/23 automated end-to-end Chrome CDP checks passed across desktop (1280×800) and iPhone (390×844) viewports with 0 page/console errors.
+
 ## Saturday, December 26, 2026 — 5:00 AM EST
 ### ⚔️ Weapon-Aware Auto-Attack, Auto Distance Attack & Distance Selector
 - **Equipped Weapon Requirement (`mod53-weapon-gate.js`):**
