@@ -6900,6 +6900,11 @@ setInterval(() => {
 
 
 
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -14214,6 +14219,8 @@ setInterval(() => {
       // mod54: customized Skills / Items / Actions / Auto bars (per character)
       customBars: (window.TL_CUSTOM_BARS && typeof window.TL_CUSTOM_BARS.exportState === 'function')
         ? window.TL_CUSTOM_BARS.exportState() : undefined,
+      // mod55: standalone Stop All HUD button (shown + position)
+      stopAllHud: (window.TL_STOP_ATTACK && TL_STOP_ATTACK.hud) ? TL_STOP_ATTACK.hud.exportState() : undefined,
       _acSig: (window.TONY_ANTICHEAT && window.TONY_ANTICHEAT.signData)
         ? window.TONY_ANTICHEAT.signData({ name: P.name, gold: P.gold, level: P.level, hp: P.hp, atk: P.atk })
         : undefined,
@@ -14233,6 +14240,9 @@ setInterval(() => {
     if (snap.classMaster) P.classMaster = snap.classMaster;
     if (snap.waystones) P.waystones = snap.waystones;
     if (snap.supporterPrefs) P.supporterPrefs = snap.supporterPrefs;
+    if (snap.stopAllHud && window.TL_STOP_ATTACK && TL_STOP_ATTACK.hud) {
+      try { TL_STOP_ATTACK.hud.importState(snap.stopAllHud); } catch (_) {}
+    }
     if (snap.customBars && window.TL_CUSTOM_BARS && typeof window.TL_CUSTOM_BARS.importState === 'function') {
       try { window.TL_CUSTOM_BARS.importState(snap.customBars, snap.name); } catch (_) {}
     }
@@ -39822,7 +39832,7 @@ setInterval(() => {
       ['🧰 Toolbar', 'The bottom Toolbar (Bag · Adventures · Social · Economy · Map · Camera · Settings · Help). Drag it by ⋮⋮, minimize it with –, or hide it with × and reopen it from Settings → HUD Layout or the 🧩 HUD drawer.', 'toolbar bottom hub bag adventures social economy map settings help'],
       ['⚡ Skills (Actions bar tab)', 'Shows the Skills page of the Actions bar above the Toolbar: 💚 Heal, ✋ Interact, and active skills Dash, Whirlwind, Arcane Nova, Aegis Heal and Frenzy. Tap ⚙️ Customize on the bar to put any learned School skill or known spell into a slot, swap slots, or reorder them with ◀ ▶. Unlearned skills are shown as locked and cannot be assigned. Keys 1–5 use the slots.', 'skills bar tab customize learned known spells'],
       ['🎒 Items (Actions bar tab)', 'Shows the Items page: quick-use items such as potions, Lockpick, Torch, Town Recall Scroll and Bandages. Tap ⚙️ Customize on the bar to assign any usable item from your backpack to a slot. Each button shows a ×N counter of how many you carry (how many times you can use it); at ×0 the slot dims and stays assigned, and it refills when you get the item again.', 'items bar quick use tab customize backpack counter'],
-      ['✨ Actions (Actions bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look, ✋ Interact and 🛑 Stop Attack. Tap ⚙️ Customize on the bar to add other actions (Stop Attack, Quick Heal, Backpack, Character, Craft, World Map, Waystones, Market Board, Summons, Social, Clans, Slayer, Daily Goals, Help, Menu, Switch Character and more), remove actions, or reorder them.', 'actions gather bar tab customize'],
+      ['✨ Actions (Actions bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look, ✋ Interact and 🛑 Stop All. Tap ⚙️ Customize on the bar to add other actions (Stop All, Quick Heal, Backpack, Character, Craft, World Map, Waystones, Market Board, Summons, Social, Clans, Slayer, Daily Goals, Help, Menu, Switch Character and more), remove actions, or reorder them.', 'actions gather bar tab customize'],
       ['⚙️ Customize (on each bar)', 'Every bar — Skills, Items, Actions, Auto and Friends/Group — has its own ⚙️ Customize button. Pick a slot, tap an option to assign it, use ◀ ▶ to move it, ✕ to remove it, and ↺ Reset to Default to restore the original layout. Layouts are saved per character on your device.', 'customize skill bar slots reorder reset'],
       ['🤖 Auto (Actions bar tab)', 'Shows the Auto bar: ⚔️ Auto Attack, 🏹 Auto Distance (with the 3t / 5t / 7t / Max distance pill), 💰 Auto Loot, ⚒️ Auto Craft, 🔁 Auto Gather and 🏃 Follow Creatures. ⚙️ Customize can also add 👹 Creatures and ☠️ PvP Players targets and ⚙️ Auto Setup. Buttons highlight while their auto option is on.', 'auto bar auto attack loot craft gather customize'],
       ['🤝 Friends/Group (Actions bar tab)', 'Shows the Friends/Group bar: 🤝 Friends, 🟢 Group, 👣 Follow, ➕ Add Friend, 📨 Invite, 💬 Whisper and ⚖️ Trade. ⚙️ Customize can also add 📍 Nearby, 🛑 Stop Follow, 🏪 Market Board, 🛡️ Clans, 👥 Social Window and 🚪 Leave Group. Friends shows how many friends are nearby, and Group shows pending invites or member count.', 'friends group bar social customize clans'],
@@ -39842,7 +39852,8 @@ setInterval(() => {
       ['👁️ Look', 'Highlights up to the 14 closest interactive objects within 12 tiles with a cyan ring and a name tag showing what it is and what you can do (for example "Birch Tree · Chop"). Fades after 7 seconds or when tapped again. Runs on your device only.', 'look highlight tags nearby interactive'],
       ['🎽 Loadouts', 'Save and switch gear loadouts.', 'loadouts gear'],
       ['🗡️ Attack', 'Attacks with your equipped weapon. Hotkey Space on PC.', 'attack fight space'],
-      ['🛑 Stop Attack', 'On the ✨ Actions tab of the Actions Bar (Single and ◫ Split (2 Bars) modes; add, remove or reorder it with ⚙️ Edit). Stops attacking or chasing a creature right away. If Auto Attack or Auto Distance is on, it will not start attacking again until you tap a creature or toggle Auto Attack / Auto Distance. The button glows red while you are attacking or chasing. On desktop, Esc also stops attacking when no window, drawer, menu or text box is open (otherwise Esc closes that window as usual). The weakened creature stays selected so you can tame it.', 'stop attack cancel combat esc taming'],
+      ['🛑 Stop All', 'Stops everything your character is doing at once: attacking, chasing, walking, gathering, crafting and following. It also turns off every Auto setting that is on (Auto Attack, Auto Distance, Auto Loot, Auto Craft, Auto Gather, Follow Creatures and Follow Player), so nothing starts again by itself. A short message lists which Auto settings were turned off. Use the standalone 🛑 Stop All button on the HUD (shown by default on the left, just above the Actions Bar; drag it by ⋮⋮ to move it), the 🛑 Stop All button on the ✨ Actions tab of the Actions Bar (Single and ◫ Split (2 Bars) modes; add, remove or reorder it with ⚙️ Edit), or Esc on desktop when no window, drawer, menu or text box is open (otherwise Esc closes that window as usual). The standalone button glows red while an action or Auto setting is active. A weakened creature stays selected so you can tame it. This replaces the earlier Stop Attack button.', 'stop all stop attack cancel combat esc taming auto'],
+      ['🛑 Stop All Button (HUD)', 'The standalone 🛑 Stop All button on the game screen. Show or hide it with the 🛑 Stop All Button checkbox in the 🧩 HUD Layout drawer or in Settings → 🧩 HUD Layout. It is shown by default, and your choice and its dragged position are saved.', 'stop all hud button checkbox show hide drawer settings'],
       ['⚔️ Auto-Attack', 'Auto-Attack works with any equipped weapon: a melee weapon closes in and swings, while a distance weapon (bow, crossbow, wand, staff) fires at range. 🏹 Auto Distance Attack needs a distance weapon and holds the distance you set. The small distance pill beside it cycles 3t → 5t → 7t → Max (also a slider in Settings), saved on your device and never farther than the weapon can reach. With no weapon equipped, Auto-Attack stays off and a warning appears in the Combat log and ⚔️ Game Log; Auto Distance Attack also warns if you only hold a melee weapon. Options also include Follow Creatures and a 🔔 alarm for low HP, PvP or bosses. When Auto Attack and Auto Distance are both OFF, tapping a creature makes just ONE attack (walking into reach first if needed) and then stops, so you can weaken creatures safely for taming; tap again for another single hit. When Auto Attack or Auto Distance is ON, tapping a creature keeps fighting continuously.', 'auto attack follow alarm single hit tap taming'],
       ['✨ Skills (menu)', 'Opens the Skills / Arts window.', 'skills arts'],
       ['🐾 Summons', 'Opens your captured creatures and summons.', 'summons taming'],
@@ -42906,7 +42917,7 @@ setInterval(() => {
   function clickEl(sel) { const el = document.querySelector(sel); if (el) { el.click(); return true; } return false; }
   function panel(p) { try { if (typeof openPanel === 'function') { openPanel(p); return true; } } catch (_) {} return false; }
   const ACTION_CATALOG = [
-    { id: 'stopattack', icon: '🛑', name: 'Stop Attack', group: 'Combat & Recovery', desc: 'Stop attacking or chasing right away. Auto Attack will not re-engage until you tap a creature or toggle Auto. (Esc on desktop)', run: () => { try { if (window.TL_STOP_ATTACK) TL_STOP_ATTACK.stop(); } catch (_) {} } },
+    { id: 'stopattack', icon: '🛑', name: 'Stop All', group: 'Combat & Recovery', desc: 'Stop every action (attacking, chasing, walking, gathering, crafting, following) and turn off all Auto settings. (Esc on desktop)', run: () => { try { if (window.TL_STOP_ATTACK) (TL_STOP_ATTACK.stopAll || TL_STOP_ATTACK.stop)(); } catch (_) {} } },
     { id: 'interact', icon: '✋', name: 'Interact', group: 'On the Actions bar', builtin: true, desc: 'Use the nearest object, NPC, door or resource.' },
     { id: 'look', icon: '👁️', name: 'Look', group: 'On the Actions bar', builtin: true, desc: 'Highlight and name nearby interactive objects.' },
     { id: 'gather:chop', icon: '🪓', name: 'Chop Tree', group: 'On the Actions bar', builtin: true, desc: 'Walk to the nearest tree and chop it.' },
@@ -43440,12 +43451,14 @@ setInterval(() => {
         b.title = a.name + ' — ' + a.desc;
         b.innerHTML = '<span class="sib-ic">' + a.icon + '</span><span class="sib-nm">' + esc(a.name) + '</span>';
         b.addEventListener('click', (e) => { e.stopPropagation(); try { a.run(); } catch (err) { window.__tl54Err = String(err); } });
+        b.dataset.tl54Label = a.name;
         page.appendChild(b);
       }
     }
     const all = [];
     for (const a of ACTION_CATALOG) {
       const el = a.builtin ? builtinActionEl(a.id) : page.querySelector('[data-tl54-action="' + a.id + '"]');
+      if (el && !a.builtin && el.dataset.tl54Label !== a.name) { el.dataset.tl54Label = a.name; el.title = a.name + ' — ' + a.desc; const nm = el.querySelector('.sib-nm'); if (nm) nm.textContent = a.name; }
       if (el) all.push([a.id, el]);
     }
     for (const [id, el] of all) {
@@ -43749,6 +43762,16 @@ setInterval(() => {
     },
     split: { get: () => ({ split: !!cfg.split, pane1: cfg.pane1, pane2: cfg.pane2 }), set: setSplit, setPane },
     follow: { start: startFollow, stop: stopFollow, target: () => FOLLOW.target, arm: () => { FOLLOW.armed = true; } },
+    // mod55 Stop All: turn off Auto Loot / Auto Craft / Follow Player (returns what was on)
+    stopAllAutos: () => {
+      const was = { loot: cfg.autoLoot !== false, craft: !!autoCraftOn, followPlayer: !!FOLLOW.target || !!FOLLOW.armed };
+      try { if (was.loot) { cfg.autoLoot = false; syncAutoLootFlag(); save(); } } catch (_) {}
+      autoCraftOn = false;
+      try { FOLLOW.armed = false; if (FOLLOW.target) stopFollow(''); } catch (_) {}
+      try { refreshBars(); } catch (_) {}
+      return was;
+    },
+    autoStates: () => ({ loot: cfg.autoLoot !== false, craft: !!autoCraftOn, followPlayer: !!FOLLOW.target || !!FOLLOW.armed }),
     catalogs: () => ({ actions: ACTION_CATALOG.map(a => a.id), auto: AUTO_CATALOG.map(a => a.id) }),
     err: () => window.__tl54Err || null
   };
@@ -44122,7 +44145,12 @@ setInterval(() => {
   // marker, they keep re-wrapping each other forever and the chain grows until every attackMob call throws
   // "Maximum call stack size exceeded" (caught by the loop, so swings deal no damage). Keeping the markers on the
   // current top wrapper stops that ping-pong so attacks land normally.
-  const HOOK_FLAGS = ['__tlAuthSim', '__tlRaid21', '__tlWfxWrapped', '__tlExpWrapped', '__tlAtkFx', '__tlHunt'];
+  // NOTE: '__tlAuthSim' (mod52 online combat) must NOT be forged here. mod52's wrapper is the one that sends
+  // 'mob_attack' to the server; faking its marker stopped mod52 from (re)installing on top, so online hits only
+  // damaged creatures locally and every server snapshot (~200ms) reset their HP — creatures looked like they were
+  // healing too fast and never died. mod52 wraps at most when its own marker is missing, and once it is on top the
+  // other markers below keep the remaining modules from ping-ponging.
+  const HOOK_FLAGS = ['__tlRaid21', '__tlWfxWrapped', '__tlExpWrapped', '__tlAtkFx', '__tlHunt'];
   function keepHookFlags() {
     const f = window.attackMob;
     if (typeof f !== 'function') return;
@@ -44132,7 +44160,12 @@ setInterval(() => {
   let attackWrapped = false;
   function wrapAttack() {
     const cur = window.attackMob;
-    if (attackWrapped || typeof cur !== 'function' || cur.__tlStop55) return;
+    if (typeof cur !== 'function' || cur.__tlStop55) return;
+    // Wrap once at startup. Afterwards only re-wrap when mod52's online wrapper has landed on top of us:
+    // online, mod52 sends 'mob_attack' to the server and returns WITHOUT calling the wrapper below it, so a
+    // mod55 gate underneath mod52 never runs and single-hit taps / Stop All could not stop online swings.
+    // Sitting on top of mod52 lets the gate decide first and then hand the hit to mod52 (server) as usual.
+    if (attackWrapped && !cur.__tlAuthSim) return;
     attackWrapped = true;
     const wrapped = function (m) {
       try {
@@ -44165,6 +44198,10 @@ setInterval(() => {
       return cur.apply(this, arguments);
     };
     wrapped.__tlStop55 = true;
+    // Carry mod52's marker only when mod52 is already underneath us, so mod52 does not re-install on top.
+    // Never claim it before mod52 has installed (that was the online HP snapback bug).
+    if (cur.__tlAuthSim) wrapped.__tlAuthSim = true;
+    for (const k of HOOK_FLAGS) { if (cur[k]) wrapped[k] = true; }
     window.attackMob = wrapped;
   }
 
@@ -44302,7 +44339,10 @@ setInterval(() => {
           // the game did not select it (tap intercepted) → undo the arming
           st.mode = d.prevMode; st.mob = d.prevMob;
         }
-        if (m && m.hp > 0 && m !== d.armed) {
+        if (d.armed && st.mode === 'single' && st.mob === d.armed && (m === d.armed || (!m && p.target === d.armed))) {
+          // same creature that was armed on press: keep the pending single hit (it used to be cancelled here,
+          // which let the normal attack loop keep swinging)
+        } else if (m && m.hp > 0 && m !== d.armed) {
           // only count it if the game actually selected it (not intercepted by another mode)
           if (p.target === m) onCreatureTap(m);
         } else if (st.mode === 'single') {
@@ -44346,6 +44386,90 @@ setInterval(() => {
     if (st.mode === 'stopped') st.releases++;
     st.mode = 'idle'; st.stoppedTarget = null;
     void why;
+  }
+
+
+  // ---------------- Stop All (standalone HUD button, Actions Bar button, Esc) ----------------
+  function clickIfOn(sel, isOn) {
+    try { if (!isOn) return false; const el = document.querySelector(sel); if (el) { el.click(); return true; } } catch (_) {}
+    return false;
+  }
+  function anyAutoOn() {
+    try {
+      if (autoAttackOn() || distanceOn()) return true;
+      const a = window.TL_CUSTOM_BARS && TL_CUSTOM_BARS.autoStates && TL_CUSTOM_BARS.autoStates();
+      if (a && (a.loot || a.craft || a.followPlayer)) return true;
+      if (window.TL_GATHER && TL_GATHER.state && TL_GATHER.state().auto) return true;
+      if (window.TL_AUTO_PRO && TL_AUTO_PRO.cfg && TL_AUTO_PRO.cfg.follow) return true;
+    } catch (_) {}
+    return false;
+  }
+  function anyActionActive() {
+    const p = G(); if (!p || !running()) return false;
+    try {
+      if (fighting() || st.mode === 'single') return true;
+      if (p.tx != null || p.ty != null || (p.path && p.path.length)) return true;
+      if (window.TL_GATHER && TL_GATHER.state && TL_GATHER.state().job) return true;
+    } catch (_) {}
+    return anyAutoOn();
+  }
+
+  function stopAll(opts) {
+    opts = opts || {};
+    const p = G();
+    if (!p || !running()) return false;
+    const turnedOff = [];
+    try { stopAttack({ silent: true }); } catch (_) {}
+    try { if (autoAttackOn()) { TL_AUTO.set({ on: false }); turnedOff.push('Auto Attack'); } } catch (_) {}
+    try {
+      if (distanceOn()) {
+        if (!clickIfOn('#apDistance', true)) { if (window.TL_AUTO_PRO && TL_AUTO_PRO.cfg) TL_AUTO_PRO.cfg.distance = false; }
+        turnedOff.push('Auto Distance');
+      }
+    } catch (_) {}
+    try {
+      const cb = window.TL_CUSTOM_BARS;
+      if (cb && cb.stopAllAutos) {
+        const was = cb.stopAllAutos() || {};
+        if (was.loot) turnedOff.push('Auto Loot');
+        if (was.craft) turnedOff.push('Auto Craft');
+        if (was.followPlayer) turnedOff.push('Follow Player');
+      }
+    } catch (_) {}
+    try {
+      if (window.TL_GATHER) {
+        const gs = TL_GATHER.state();
+        if (gs && gs.auto) turnedOff.push('Auto Gather');
+        if (TL_GATHER.cancel) TL_GATHER.cancel('stop-all');
+        if (TL_GATHER.setAuto && TL_GATHER.state().auto) TL_GATHER.setAuto(false);
+      }
+    } catch (_) {}
+    try {
+      const pro = window.TL_AUTO_PRO && TL_AUTO_PRO.cfg;
+      if (pro && pro.follow) {
+        if (!clickIfOn('#apFollow', true) || pro.follow) {
+          pro.follow = false;
+          try { localStorage.setItem('tl_auto_pro_v1', JSON.stringify(pro)); } catch (_) {}
+        }
+        turnedOff.push('Follow Creatures');
+        const f = document.getElementById('apFollow'); if (f) f.setAttribute('aria-pressed', 'false');
+      }
+    } catch (_) {}
+    try { p.tx = null; p.ty = null; p.path = null; } catch (_) {}
+    try { p.foe = null; } catch (_) {}
+    try { if (p.target && !(p.target.hp > 0 && isMob(p.target))) p.target = null; } catch (_) {}
+    p.free = true;
+    // keep the stopped state even though Auto settings just changed (the tick treats Auto toggles as a release)
+    st.mode = 'stopped';
+    lastAutoSig = autoSig();
+    st.stopAlls = (st.stopAlls || 0) + 1;
+    if (!opts.silent) {
+      const msg = turnedOff.length ? 'Stopped all actions & Auto (' + turnedOff.join(', ') + ' off)' : 'Stopped all actions & Auto';
+      toastMsg('\u{1F6D1} ' + msg, '');
+      try { if (typeof chat === 'function') chat('\u{1F6D1} ' + msg); } catch (_) {}
+    }
+    refreshButtons();
+    return true;
   }
 
   // ---------------- maintenance tick ----------------
@@ -44429,8 +44553,7 @@ setInterval(() => {
     if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable)) return;
     if (!running()) return;
     if (anyOverlayOpen()) return;
-    if (!fighting() && st.mode !== 'single') return;
-    stopAttack();
+    stopAll();
   }, false);
 
   // ---------------- button highlight ----------------
@@ -44440,6 +44563,12 @@ setInterval(() => {
       b.classList.toggle('tl55-ready', on);
       b.setAttribute('aria-pressed', String(on));
     });
+    const hb = document.getElementById('tlStopAllBtn');
+    if (hb) {
+      const act = anyActionActive();
+      hb.classList.toggle('tl55-active', act);
+      hb.setAttribute('aria-pressed', String(act));
+    }
   }
 
   const css = document.createElement('style');
@@ -44451,11 +44580,141 @@ setInterval(() => {
   ].join('\n');
   document.head.appendChild(css);
 
+  // ---------------- standalone 🛑 Stop All HUD button ----------------
+  const HUD_LS = 'tlStopAllHudV1';
+  let hudCfg = { hidden: false, left: null, top: null };
+  try { const s0 = JSON.parse(localStorage.getItem(HUD_LS) || 'null'); if (s0 && typeof s0 === 'object') hudCfg = Object.assign(hudCfg, s0); } catch (_) {}
+  function saveHud() { try { localStorage.setItem(HUD_LS, JSON.stringify(hudCfg)); } catch (_) {} }
+
+  const hudCss = document.createElement('style');
+  hudCss.id = 'tlStopAllHudCss';
+  hudCss.textContent = [
+    '#tlStopAllBtn{position:fixed;z-index:44;display:none;align-items:center;gap:4px;padding:6px 10px 6px 4px;border-radius:12px;border:1.5px solid rgba(255,150,130,.75);background:linear-gradient(180deg,rgba(70,22,18,.94),rgba(36,10,8,.94));color:#ffe3dc;font:800 12px Inter,system-ui,sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.45);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;pointer-events:auto}',
+    '#tlStopAllBtn.tl55-show{display:inline-flex}',
+    '#tlStopAllBtn .tl55-grip{display:inline-flex;align-items:center;justify-content:center;min-width:14px;height:18px;color:rgba(255,220,200,.75);font-size:11px;cursor:grab}',
+    '#tlStopAllBtn.tl55-active{border-color:#ff6a55;background:linear-gradient(180deg,rgba(170,40,28,.96),rgba(96,18,12,.96));box-shadow:0 0 12px rgba(255,90,70,.75),0 0 0 1px rgba(255,140,110,.6) inset;color:#fff}',
+    '#tlStopAllBtn.tl55-active .tl55-ic{animation:tl55pulse 1s ease-in-out infinite alternate;display:inline-block}',
+    '.tl55-stopall-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:4px 2px;font-size:12.5px;cursor:pointer}',
+    '.tl55-stopall-row input{width:18px;height:18px;accent-color:#d7b45b}',
+    '@media (max-width:520px){#tlStopAllBtn{padding:5px 8px 5px 3px;font-size:11px}}'
+  ].join('\n');
+  document.head.appendChild(hudCss);
+
+  let hudBtn = null;
+  function defaultPos(btn) {
+    const v = { w: window.innerWidth, h: window.innerHeight };
+    const r = btn.getBoundingClientRect();
+    const h = r.height || 32;
+    let top = null;
+    try {
+      const bar = document.getElementById('tlSkillItemBar');
+      if (bar && bar.getClientRects().length) {
+        const br = bar.getBoundingClientRect();
+        if (br.top > v.h * 0.4) top = br.top - h - 8;
+      }
+    } catch (_) {}
+    if (top == null) top = v.h - h - (v.w < 520 ? 250 : 190);
+    return { left: 8, top: Math.round(top) };
+  }
+  function placeHud() {
+    if (!hudBtn) return;
+    const v = { w: window.innerWidth, h: window.innerHeight };
+    const r = hudBtn.getBoundingClientRect();
+    let L = hudCfg.left, T = hudCfg.top;
+    if (L == null || T == null) { const d = defaultPos(hudBtn); L = d.left; T = d.top; }
+    L = Math.round(Math.min(Math.max(0, L), Math.max(0, v.w - (r.width || 90))));
+    T = Math.round(Math.min(Math.max(0, T), Math.max(0, v.h - (r.height || 30))));
+    hudBtn.style.left = L + 'px';
+    hudBtn.style.top = T + 'px';
+  }
+  function ensureHudBtn() {
+    if (hudBtn && hudBtn.isConnected) return;
+    hudBtn = document.getElementById('tlStopAllBtn');
+    if (hudBtn) return;
+    hudBtn = document.createElement('button');
+    hudBtn.type = 'button';
+    hudBtn.id = 'tlStopAllBtn';
+    hudBtn.title = 'Stop All — stop every action and turn off all Auto settings (Esc on desktop). Drag ⋮⋮ to move.';
+    hudBtn.setAttribute('aria-label', 'Stop All');
+    hudBtn.innerHTML = '<span class="tl55-grip" aria-hidden="true">⋮⋮</span><span class="tl55-ic">🛑</span><span class="tl55-tx">Stop All</span>';
+    document.body.appendChild(hudBtn);
+    let drag = null;
+    hudBtn.addEventListener('pointerdown', (e) => {
+      const r = hudBtn.getBoundingClientRect();
+      drag = { x: e.clientX, y: e.clientY, L: r.left, T: r.top, moved: false, id: e.pointerId };
+      try { hudBtn.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    hudBtn.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+      drag.moved = true;
+      hudCfg.left = drag.L + dx; hudCfg.top = drag.T + dy;
+      placeHud();
+    });
+    const end = (e) => {
+      if (!drag) return;
+      const moved = drag.moved; drag = null;
+      if (moved) { const r = hudBtn.getBoundingClientRect(); hudCfg.left = Math.round(r.left); hudCfg.top = Math.round(r.top); saveHud(); return; }
+      if (e && e.type === 'pointercancel') return;
+      stopAll();
+    };
+    hudBtn.addEventListener('pointerup', end);
+    hudBtn.addEventListener('pointercancel', end);
+    hudBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
+  }
+  function setHudShown(on) { hudCfg.hidden = !on; saveHud(); syncHud(); syncHudChecks(); }
+  function hudShown() { return !hudCfg.hidden; }
+  function syncHud() {
+    ensureHudBtn();
+    if (!hudBtn) return;
+    const show = running() && !hudCfg.hidden;
+    hudBtn.classList.toggle('tl55-show', show);
+    if (show) placeHud();
+  }
+  function mkRow(id) {
+    const l = document.createElement('label');
+    l.className = 'tl55-stopall-row'; l.id = id;
+    l.innerHTML = '<span>🛑 Stop All Button</span><input type="checkbox" data-tl55-stopall-toggle="1">';
+    l.querySelector('input').addEventListener('change', (e) => setHudShown(e.target.checked));
+    return l;
+  }
+  function ensureHudChecks() {
+    const drawer = document.getElementById('tlHudDrawer');
+    if (drawer && !document.getElementById('tl55StopAllDrawer')) {
+      const list = drawer.querySelector('.hd-list');
+      const row = mkRow('tl55StopAllDrawer');
+      if (list) list.insertAdjacentElement('afterend', row); else drawer.appendChild(row);
+    }
+    const sec = document.getElementById('tlHudWidgetsSection');
+    if (sec && !document.getElementById('tl55StopAllSettings')) {
+      sec.appendChild(mkRow('tl55StopAllSettings'));
+    }
+    syncHudChecks();
+  }
+  function syncHudChecks() {
+    document.querySelectorAll('[data-tl55-stopall-toggle]').forEach(c => { if (c.checked !== hudShown()) c.checked = hudShown(); });
+  }
+  setInterval(() => { try { syncHud(); ensureHudChecks(); } catch (e) { window.__tlStop55Err = String(e && e.stack || e); } }, 300);
+  window.addEventListener('resize', () => { try { placeHud(); } catch (_) {} });
+
+  function exportHud() { return { hidden: !!hudCfg.hidden, left: hudCfg.left, top: hudCfg.top }; }
+  function importHud(d) {
+    if (!d || typeof d !== 'object') return;
+    hudCfg.hidden = !!d.hidden;
+    hudCfg.left = Number.isFinite(d.left) ? d.left : null;
+    hudCfg.top = Number.isFinite(d.top) ? d.top : null;
+    saveHud(); syncHud(); syncHudChecks();
+  }
+
   window.TL_STOP_ATTACK = {
     stop: stopAttack,
+    stopAll,
     fighting,
+    active: anyActionActive,
     state: () => ({ mode: st.mode, mob: st.mob, stoppedTarget: st.stoppedTarget, continuous: continuous(), hits: st.hits, blocked: st.blocked, stops: st.stops, singleTaps: st.singleTaps }),
     helperHold,
+    hud: { shown: hudShown, setShown: setHudShown, exportState: exportHud, importState: importHud, resetPos: () => { hudCfg.left = null; hudCfg.top = null; saveHud(); placeHud(); } },
     tap: onCreatureTap,
     err: () => window.__tlStop55Err || null
   };

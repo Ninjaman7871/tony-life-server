@@ -10,6 +10,18 @@ For the full list of features in the current game, see [FEATURES.md](FEATURES.md
 
 ---
 
+## Sunday, December 27, 2026 — 6:20 PM EST
+### 🛑 Fixed Online Creatures Healing Back Up, and New Standalone 🛑 Stop All HUD Button
+- **Fixed creatures healing too fast online:** after the single-hit / Stop Attack update, creatures in **Online Realm** play took damage for a moment and then snapped back to their earlier HP, so they seemed to heal rapidly and never died. The Stop Attack module marked the creature attack function as already handled by the online combat module, which stopped that module from installing the wrapper that sends each hit to the server. Online hits only lowered creature HP on your own screen, and every server update (about 5 times a second) put the HP back. The online combat marker is no longer copied onto other wrappers, so online hits reach the server again and creatures lose HP steadily and die normally. Single Player was not affected. Because the online combat wrapper handles online hits itself without passing them down, the single-hit and stop checks underneath it were also moved above it, so a single tap with Auto Attack off and **Stop All** still stop further swings in Online Realm play.
+- **🛑 Stop All (replaces Stop Attack):** the stop button is now **Stop All**. Pressing it stops every action your character is doing — attacking, chasing, walking, gathering, crafting and following — and by default turns off every Auto setting that is on: **Auto Attack**, **Auto Distance**, **Auto Loot**, **Auto Craft**, **Auto Gather**, **Follow Creatures** and **Follow Player**. A short message lists which Auto settings were turned off. A weakened creature stays selected so you can still tame it.
+- **Standalone HUD button:** **🛑 Stop All** is now its own button on the game screen, shown by default on the left just above the Actions Bar, separate from the Actions Bar. It glows red while an action or Auto setting is active, and can be dragged by its **⋮⋮** grip. The **🛑 Stop All** button on the **✨ Actions** tab of the Actions Bar (Single and ◫ Split (2 Bars) modes, customizable with ⚙️ Edit) does the same thing, and **Esc** on desktop also runs Stop All when no window, drawer, menu or text box is open.
+- **HUD checkbox:** a **🛑 Stop All Button** checkbox in the **🧩 HUD Layout** drawer and in **Settings → 🧩 HUD Layout** shows or hides the standalone button. The choice and the dragged position are saved.
+- **Help:** the glossary's **Stop Attack** entry is now **Stop All**, a new **Stop All Button (HUD)** entry was added, and the Actions tab entry now lists Stop All.
+- **Server:** `server.js` is unchanged; the fix is entirely in the game client.
+- **Verified:** automated Chrome checks in Single Player and Online Realm, on desktop (1280×800) and iPhone (390×844), covering creature kills with Auto Attack on and off, HP snapback, taming a weakened creature, and Stop All behavior and checkboxes.
+
+---
+
 ## Sunday, December 27, 2026 — 4:55 PM EST
 ### 🛑 Combat: Single-Hit Creature Taps (Auto Attack OFF) and Stop Attack
 - **Single hit when Auto Attack is off:** with **Auto Attack** and **Auto Distance** both OFF, tapping or clicking a creature now makes **one** attack (your character walks into reach first if needed) and then stops, instead of swinging until the creature dies. This lets you weaken creatures safely for taming with the **Taming Snare**, **Soul Crystal**, or **Druid's Binding Orb**. Tap the creature again for another single hit. The weakened creature stays selected, and summons hold off while you are stopped so they do not finish it.
