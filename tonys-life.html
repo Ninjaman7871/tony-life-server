@@ -6905,6 +6905,13 @@ setInterval(() => {
 
 
 
+
+
+
+
+
+
+
 <!-- TL_RPG_MODULES_START -->
 <script>window.TL_EDITION = "3d";</script>
 <style id="tlTitleBgCss">
@@ -39576,10 +39583,10 @@ setInterval(() => {
 
     const TYPE = { mat: 'Material', consume: 'Consumable', weapon: 'Weapon', armor: 'Armor', spell: 'Spell item', tool: 'Tool', pack: 'Container', shield: 'Shield', accessory: 'Accessory', dye: 'Dye', gem: 'Gem', capture: 'Capture item', use: 'Usable item' };
     const USE_HINT = {
-      mat: 'Crafting material — use it in recipes (Bag → Crafting) or sell it at a shop.',
-      consume: 'Consumable — use it from your Bag or an Items-bar quick slot.',
-      weapon: 'Weapon — equip it from your Bag to fight with it.',
-      armor: 'Armor — equip it from your Bag for protection.',
+      mat: 'Crafting material — use it in recipes (Backpack → Crafting) or sell it at a shop.',
+      consume: 'Consumable — use it from your Backpack or an Items-bar quick slot.',
+      weapon: 'Weapon — equip it from your Backpack to fight with it.',
+      armor: 'Armor — equip it from your Backpack for protection.',
       shield: 'Shield — equip it for extra defense and blocking.',
       accessory: 'Accessory — equip it for its bonus.',
       tool: 'Tool — needed for gathering or utility actions.',
@@ -39587,7 +39594,7 @@ setInterval(() => {
       gem: 'Gem — socket it into gear (Economy → Honing & Gems) for a bonus.',
       capture: 'Capture item — use it on a weakened creature to try to tame it.',
       spell: 'Spell item — teaches or casts a spell.',
-      use: 'Usable item — assign it to an Items-bar quick slot or use it from your Bag.'
+      use: 'Usable item — assign it to an Items-bar quick slot or use it from your Backpack.'
     };
 
     for (const [id, it] of Object.entries(ITEMS)) {
@@ -39628,7 +39635,7 @@ setInterval(() => {
     // Trees
     try {
       for (const [k, v] of Object.entries(TREE_LOG)) {
-        add('Items & Resources', cap(k) + ' Tree', 'A tree you can chop for wood. Use 🪓 Chop Tree on the ✨ Actions page, or stand next to it and tap ✋ Interact.', ['Gives: ' + itemName(v), 'Needs a Woodcutter\'s Axe in your Bag if the game asks for one.'], 'tree wood woodcutting chop logs');
+        add('Items & Resources', cap(k) + ' Tree', 'A tree you can chop for wood. Use 🪓 Chop Tree on the ✨ Actions page, or stand next to it and tap ✋ Interact.', ['Gives: ' + itemName(v), 'Needs a Woodcutter\'s Axe in your Backpack if the game asks for one.'], 'tree wood woodcutting chop logs');
       }
     } catch (_) {}
     add('Items & Resources', 'Wildflower Clusters (white, pink, yellow or purple dots)', 'Small three-dot flower clusters scattered on the ground as decoration. When one sits beside a tree it can look like it is on the tree. They are scenery only and cannot be gathered.', [], 'flowers dots white dots scenery decoration');
@@ -39644,9 +39651,9 @@ setInterval(() => {
       const combo = ing.join(' + ') + ' → ' + (r.qty || 1) + '× ' + out;
       let it = null; try { it = ITEMS[r.out]; } catch (_) {}
       const what = it ? txt(it.s || '') : '';
-      add('Crafting & Recipes', 'Craft: ' + out, 'Recipe: ' + combo + '. Requires ' + sk + ' level ' + (r.lv || 1) + '. Open 🎒 Bag → ⚒️ Crafting and tap the recipe when you have the materials.', [what ? 'Makes: ' + what : '', it && it.atk ? 'Weapon: +' + it.atk + ' ATK' : '', it && it.def ? 'Armor: +' + it.def + ' DEF' : ''].filter(Boolean), 'recipe craft crafting combination ' + sk + ' ' + ing.join(' '));
+      add('Crafting & Recipes', 'Craft: ' + out, 'Recipe: ' + combo + '. Requires ' + sk + ' level ' + (r.lv || 1) + '. Open 🎒 Backpack → ⚒️ Crafting and tap the recipe when you have the materials.', [what ? 'Makes: ' + what : '', it && it.atk ? 'Weapon: +' + it.atk + ' ATK' : '', it && it.def ? 'Armor: +' + it.def + ' DEF' : ''].filter(Boolean), 'recipe craft crafting combination ' + sk + ' ' + ing.join(' '));
     }
-    add('Crafting & Recipes', 'How Crafting Works', 'Open 🎒 Bag → ⚒️ Crafting to see every recipe. Each recipe lists its ingredients and the Crafting or Smithing level it needs. Gather materials with the ✨ Actions page (Chop, Mine, Fish, Forage), craft basics like Planks, Rope, Ingots and Glass first, then weapons, armor, potions, dyes and capture items.', ['Crafting and Smithing levels rise a little each time you craft.', 'Some recipes accept any wood: Oak, Pine, Birch or Palm Logs.'], 'craft recipes combinations ingredients');
+    add('Crafting & Recipes', 'How Crafting Works', 'Open 🎒 Backpack → ⚒️ Crafting to see every recipe. Each recipe lists its ingredients and the Crafting or Smithing level it needs. Gather materials with the ✨ Actions page (Chop, Mine, Fish, Forage), craft basics like Planks, Rope, Ingots and Glass first, then weapons, armor, potions, dyes and capture items.', ['Crafting and Smithing levels rise a little each time you craft.', 'Some recipes accept any wood: Oak, Pine, Birch or Palm Logs.'], 'craft recipes combinations ingredients');
   }
 
   function buildCreatures() {
@@ -39790,7 +39797,7 @@ setInterval(() => {
       ['Duels & Trading', 'Use 🛡️ Social → 🏟️ Duel Arena for No-Skull duels, and 🛡️ Social → 🔄 Trade for direct player trading.', 'duel trade'],
       ['Slayer Contracts & Bestiary', 'Take contracts from the Slayer Master to hunt specific creatures for rewards and Slayer points. Spend points on perks such as Beastmaster\'s Fury, Treasure Hunter, Quickened Reflexes and Slayer\'s Crest. The Bestiary tracks creatures you have faced.', 'slayer bestiary contracts'],
       ['Endless Rifts', 'Enter at the Endless Rift Portal. Floors scale up in difficulty and each has a modifier such as Blood Moon, Frenzied Mobs, Treasure Trove or Arcane Surge.', 'rift endless'],
-      ['Taming & Summons', 'Weaken a creature, then use a capture item: Taming Snare, Soul Crystal or Druid\'s Binding Orb. Captured creatures can be summoned to fight for you from 🎒 Bag → 🐾 Summons. Capture limits depend on your Summoning skill and summoner class.', 'tame capture summon pet'],
+      ['Taming & Summons', 'Weaken a creature, then use a capture item: Taming Snare, Soul Crystal or Druid\'s Binding Orb. Captured creatures can be summoned to fight for you from 🎒 Backpack → 🐾 Summons. Capture limits depend on your Summoning skill and summoner class.', 'tame capture summon pet'],
       ['School & Class Masters', 'Learn skills at the 🎓 School through picture-based studies and exams. Class Master buildings teach Druid, Necromancer, Beastmaster and Arcane Summoner class skills the same way.', 'school class master exam'],
       ['Mounts & Loot Pets', 'Buy mounts to move faster and loot pets to pick up nearby gold and drops automatically (Adventures → 🐎 Mounts & Pets).', 'mount pet'],
       ['Honing, Gems & Dyes', 'Improve gear with +1 to +10 honing and gem sockets (🏪 Economy → 💎 Honing & Gems). Craft dyes to recolor armor, cloaks, weapons and shields.', 'honing gems socket dye'],
@@ -39819,7 +39826,7 @@ setInterval(() => {
   function buildButtons() {
     const B = [
       ['❓ Help (Toolbar)', 'Opens this Help window: a searchable glossary of every button, creature, item, recipe, quest, town and activity in Tony\'s Life. Type in the search bar or tap a category, and close with ×, Esc, or by tapping outside.', 'help glossary search'],
-      ['🎒 Bag (Toolbar)', 'Opens your inventory. The small ▾ caret opens Bag & Inventory options: Inventory / Bag, Equipment / Character, Gear Loadouts, Crafting, Skills / Arts and Summons.', 'bag inventory toolbar'],
+      ['🎒 Backpack (Toolbar)', 'Opens your inventory. The small ▾ caret opens Backpack & Inventory options: Inventory / Backpack, Equipment / Character, Gear Loadouts, Crafting, Skills / Arts and Summons.', 'backpack bag inventory toolbar'],
       ['⚔️ Adventures (Toolbar)', 'Opens adventure options: Quests, Daily Goals, Slayer Contracts, Bestiary, Endless Rifts, Bounty Board, World Bosses / Raids, Attack, Auto-Attack, Mounts & Pets, Fishing & Hunting, School, Class Masters, Combat & Ledger and Encyclopedia.', 'adventures toolbar quests'],
       ['🛡️ Social (Toolbar)', 'Opens social options: Clans, Friends & Group, Trade, Duel Arena, Chat and Court & Skulls.', 'social toolbar clan friends'],
       ['🏪 Economy (Toolbar)', 'Opens economy options: Shops / Store, Global Auction, Houses & Real Estate, Bank / Depot, Employees, Honing & Gems, Realm Ledger and Council & Evictions.', 'economy toolbar shop bank'],
@@ -39829,7 +39836,7 @@ setInterval(() => {
       ['⋮⋮ Drag handle (Toolbar)', 'Drag to move the Toolbar. The – button minimizes it and × hides it (reopen from Settings → HUD Layout & Widgets).', 'move minimize hide toolbar'],
       ['⚡ Actions Bar', 'The sliding bar above the Toolbar with five tabs: ⚡ Skills, 🎒 Items, ✨ Actions, 🤖 Auto and 🤝 Friends/Group. Tap a tab (or swipe the bar left or right) and that tab shows only its own buttons. Tap ◫ Split on the tab row, or turn on Split (2 Bars) in Settings → HUD Layout or the 🧩 HUD drawer, to see two sliding bars at once. Each split bar has its own tab row, so you can pair any two tabs (for example Skills + Items, or Auto + Friends/Group). ▬ Single switches back to one bar. Your choice and pair are saved per character, including in cloud saves.', 'actions bar split two bars single sliding tabs skills items auto friends group'],
       ['◫ Split (2 Bars)', 'Shows two independent sliding bars of the Actions Bar at the same time: side by side on desktop, and stacked on iPhone so both stay readable. Each bar has its own numbered tab row (1 and 2) and can be swiped separately. Tap ▬ Single to go back to one bar. Split mode is saved per character.', 'split bars two panes actions bar'],
-      ['🧰 Toolbar', 'The bottom Toolbar (Bag · Adventures · Social · Economy · Map · Camera · Settings · Help). Drag it by ⋮⋮, minimize it with –, or hide it with × and reopen it from Settings → HUD Layout or the 🧩 HUD drawer.', 'toolbar bottom hub bag adventures social economy map settings help'],
+      ['🧰 Toolbar', 'The bottom Toolbar (Backpack · Adventures · Social · Economy · Map · Camera · Settings · Help). Drag it by ⋮⋮, minimize it with –, or hide it with × and reopen it from Settings → HUD Layout or the 🧩 HUD drawer.', 'toolbar bottom hub backpack adventures social economy map settings help'],
       ['⚡ Skills (Actions bar tab)', 'Shows the Skills page of the Actions bar above the Toolbar: 💚 Heal, ✋ Interact, and active skills Dash, Whirlwind, Arcane Nova, Aegis Heal and Frenzy. Tap ⚙️ Customize on the bar to put any learned School skill or known spell into a slot, swap slots, or reorder them with ◀ ▶. Unlearned skills are shown as locked and cannot be assigned. Keys 1–5 use the slots.', 'skills bar tab customize learned known spells'],
       ['🎒 Items (Actions bar tab)', 'Shows the Items page: quick-use items such as potions, Lockpick, Torch, Town Recall Scroll and Bandages. Tap ⚙️ Customize on the bar to assign any usable item from your backpack to a slot. Each button shows a ×N counter of how many you carry (how many times you can use it); at ×0 the slot dims and stays assigned, and it refills when you get the item again.', 'items bar quick use tab customize backpack counter'],
       ['✨ Actions (Actions bar tab)', 'Shows the Actions page (formerly Gather): 🪓 Chop Tree, ⛏️ Mine Ore, 🎣 Fish, 🌿 Forage, 🔁 Auto, 👁️ Look, ✋ Interact and 🛑 Stop All. Tap ⚙️ Customize on the bar to add other actions (Stop All, Quick Heal, Backpack, Character, Craft, World Map, Waystones, Market Board, Summons, Social, Clans, Slayer, Daily Goals, Help, Menu, Switch Character and more), remove actions, or reorder them.', 'actions gather bar tab customize'],
@@ -39865,6 +39872,9 @@ setInterval(() => {
       ['Pop-out Map', 'Small map on screen. Mouse wheel or + / − zooms 1× to 6×, drag pans, ⌖ recenters on you, and a short click or tap sets a waypoint. The label shows the place and coordinates.', 'minimap pop out map zoom waypoint'],
       ['🐎 Mount', 'Mount or dismount your mount.', 'mount ride'],
       ['🎒 Loot Bag', 'Opens a nearby loot bag to take its contents.', 'loot bag'],
+      ['🪙 Currency Display (Player Card)', 'The Player Card shows your total currency in Gold Crowns with thousands separators, for example 1,250. The total is the gold you carry plus the gold banked at the Bank. Hover or long-press it for the carried vs. banked breakdown. It stays visible when the Player Card is collapsed and updates live when you loot, buy, sell, trade, bank or play pub games.', 'currency gold coins money total bank player card'],
+      ['🪙 Currency (Backpack)', 'The top of the Backpack shows a currency strip: Total Currency in Gold Crowns, plus Carried and Banked amounts. It updates live whenever your gold changes.', 'currency gold backpack total carried banked'],
+      ['🛡️ Equipped Items (Backpack)', 'Inside the Backpack, the Equipped Items section shows your Weapon, Shield, Armor and Accessory slots. Empty slots show a faint outline; filled slots show the item icon, name, stat bonus and a rarity-colored border. Below the slots is a summary of gear ATK / DEF and your total ATK / DEF. Tap an equipped item to inspect it, then tap Unequip to Backpack to take it off, or Item Details for the full item page. Equip gear by tapping it in the Backpack and choosing Equip.', 'equipped items equipment gear slots weapon shield armor accessory unequip backpack'],
       ['Player Card', 'Shows your health, Aether, level and gold. Tap ▲ to collapse it to a compact view.', 'player card vitals hud'],
       ['Window / Minimize / Full-Screen', 'Display modes in the 🎥 Camera menu. On iPhone, Full-Screen gives an immersive view; tap Exit Full-Screen to restore the HUD.', 'window minimize fullscreen display'],
       ['☰ Saves / Game Menu', 'Save slots, characters and the Game Menu, including ❓ Help / Controls with the keyboard guide and 📜 Rules & Terms.', 'saves menu characters rules'],
@@ -39874,7 +39884,7 @@ setInterval(() => {
       ['Keyboard: Click / Tap Ground', 'Walk to that location or interact.', 'mouse touch move'],
       ['Keyboard: E', 'Enter a nearby building or dungeon.', 'keyboard enter'],
       ['Keyboard: Q', 'Quick-Heal with best potion or food.', 'keyboard heal'],
-      ['Keyboard: B / I', 'Open Bag & Equipment.', 'keyboard bag'],
+      ['Keyboard: B / I', 'Open Backpack & Equipment.', 'keyboard backpack bag'],
       ['Keyboard: C', 'Open Character & Stats.', 'keyboard character'],
       ['Keyboard: M', 'Open World Map.', 'keyboard map'],
       ['Keyboard: L', 'Open Ledger & History.', 'keyboard ledger'],
@@ -44720,6 +44730,478 @@ setInterval(() => {
   };
 })();
 
+
+</script>
+<script>
+/* mod56-backpack-ui.js — tony juice 420 — Backpack rename (Bag → Backpack, user-facing text only),
+   currency display on the Player Card + inside the Backpack, and an Equipped Items section inside the Backpack.
+   Internal ids / save keys (panel key 'bag', #abBag, #tl38Bag, .bag, P.bags ...) are untouched, so saves stay compatible. */
+(() => {
+  if (window.TL_BACKPACK56) return;
+
+  // ---------------------------------------------------------------- rename
+  // Ground loot / death bags are a different thing and keep their name.
+  const KEEP = /(loot|death)[\s-]*bags?|'s\s+bags?\b|’s\s+bags?\b/gi;
+  function renameText(s) {
+    if (!s || !/bag|satchel/i.test(s)) return s;
+    const kept = [];
+    let t = s.replace(KEEP, m => { kept.push(m); return '\u0001' + (kept.length - 1) + '\u0001'; });
+    t = t.replace(/\bBags\b/g, 'Backpack').replace(/\bbags\b/g, 'backpack')
+         .replace(/\bBag\b/g, 'Backpack').replace(/\bbag\b/g, 'backpack');
+    t = t.replace(/\bSatchel\b(?=\s*·|\s+is empty)/g, 'Backpack');
+    return t.replace(/\u0001(\d+)\u0001/g, (_, i) => kept[+i]);
+  }
+  const ATTRS = ['title', 'aria-label', 'placeholder'];
+  const SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, INPUT: 1, CANVAS: 1, NOSCRIPT: 1 };
+  function renameNode(root) {
+    if (!root) return;
+    if (root.nodeType === 3) {
+      const p = root.parentNode;
+      if (p && SKIP_TAGS[p.nodeName]) return;
+      if (p && p.isContentEditable) return;
+      const nv = renameText(root.nodeValue);
+      if (nv !== root.nodeValue) root.nodeValue = nv;
+      return;
+    }
+    if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
+    if (root.nodeType === 1) {
+      if (SKIP_TAGS[root.nodeName]) return;
+      for (const a of ATTRS) {
+        if (root.hasAttribute && root.hasAttribute(a)) {
+          const v = root.getAttribute(a), nv = renameText(v);
+          if (nv !== v) root.setAttribute(a, nv);
+        }
+      }
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeType === 3) {
+        const p = n.parentNode;
+        if (!p || SKIP_TAGS[p.nodeName] || p.isContentEditable) continue;
+        const nv = renameText(n.nodeValue);
+        if (nv !== n.nodeValue) n.nodeValue = nv;
+      } else {
+        for (const a of ATTRS) {
+          if (n.hasAttribute(a)) {
+            const v = n.getAttribute(a), nv = renameText(v);
+            if (nv !== v) n.setAttribute(a, nv);
+          }
+        }
+      }
+    }
+  }
+  let renameQueued = false;
+  const pending = new Set();
+  function queueRename(node) {
+    pending.add(node);
+    if (renameQueued) return;
+    renameQueued = true;
+    requestAnimationFrame(() => {
+      renameQueued = false;
+      const list = Array.from(pending); pending.clear();
+      for (const n of list) { try { if (n.isConnected !== false) renameNode(n); } catch (_) {} }
+    });
+  }
+  // The base game's stray left-side "Bag X/Y" tag is hidden by mod19 only while it still reads "Bag X/Y";
+  // once renamed to "Backpack X/Y" it must stay hidden too.
+  function hideStrayCapacityTag() {
+    for (const el of document.querySelectorAll('body > div')) {
+      if (el.id) continue;
+      const txt = (el.textContent || '').trim();
+      if (/^(Bag|Backpack)\s+\d+\/\d+$/.test(txt) && el.style.display !== 'none') el.style.setProperty('display', 'none', 'important');
+    }
+  }
+  function startRenameObserver() {
+    renameNode(document.body);
+    hideStrayCapacityTag();
+    const mo = new MutationObserver(muts => {
+      for (const m of muts) {
+        if (m.type === 'characterData') queueRename(m.target);
+        else if (m.type === 'attributes') queueRename(m.target);
+        else for (const n of m.addedNodes) queueRename(n);
+      }
+    });
+    mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+  }
+
+  // ---------------------------------------------------------------- currency
+  const fmtN = n => Math.round(Number(n) || 0).toLocaleString('en-US');
+  function currency() {
+    let carried = 0, bank = 0;
+    try { if (typeof P !== 'undefined' && P) { carried = Math.floor(Number(P.gold) || 0); bank = Math.floor(Number(P.bank && P.bank.bal) || 0); } } catch (_) {}
+    return { carried, bank, total: carried + bank };
+  }
+  const COIN_SVG = '<svg class="tl56-coin" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+    '<circle cx="12" cy="12" r="10.2" fill="#b8860b" stroke="#6b4a05" stroke-width="1.2"/>' +
+    '<circle cx="12" cy="12" r="8.2" fill="#f5c542" stroke="#ffe9a0" stroke-width="1"/>' +
+    '<circle cx="12" cy="12" r="5.6" fill="none" stroke="#c8921a" stroke-width="1"/>' +
+    '<path d="M12 7.6v8.8M9.8 9.6c.5-.8 1.3-1.1 2.2-1.1 1.3 0 2.2.6 2.2 1.6 0 2.2-4.4 1.4-4.4 3.7 0 1 .9 1.7 2.2 1.7 1 0 1.8-.4 2.3-1.1" fill="none" stroke="#8a5d06" stroke-width="1.3" stroke-linecap="round"/>' +
+    '<ellipse cx="8.6" cy="7.6" rx="2.2" ry="1.1" fill="#fff6cf" opacity=".75" transform="rotate(-35 8.6 7.6)"/></svg>';
+
+  function tipText(c) {
+    return 'Total currency: ' + fmtN(c.total) + ' Gold Crowns — ' + fmtN(c.carried) + ' carried in your Backpack + ' + fmtN(c.bank) + ' banked at the Bank.';
+  }
+
+  function ensureCardCurrency() {
+    const v = document.querySelector('#hud .tl .vitals');
+    if (!v) return null;
+    let el = document.getElementById('tl56CardCur');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'tl56CardCur';
+      el.setAttribute('role', 'status');
+      el.innerHTML = COIN_SVG + '<span class="tl56-cur-total">0</span><span class="tl56-cur-unit">Gold</span>';
+      const extra = v.querySelector('#tlVitalsExtra');
+      if (extra) v.insertBefore(el, extra); else v.appendChild(el);
+    }
+    return el;
+  }
+
+  // ---------------------------------------------------------------- equipment
+  const SLOT_DEFS = [
+    { key: 'weapon', label: 'Weapon' },
+    { key: 'shield', label: 'Shield' },
+    { key: 'armor', label: 'Armor' },
+    { key: 'accessory', label: 'Accessory' }
+  ];
+  const SLOT_LABEL = { weapon: 'Weapon', shield: 'Shield', armor: 'Armor', accessory: 'Accessory', cloak: 'Cloak', head: 'Head', legs: 'Legs', boots: 'Boots', tool: 'Tool', ring: 'Ring', amulet: 'Amulet' };
+  const SIL = {
+    weapon: '<path d="M14.5 3.5h6v6l-9.2 9.2-2.2-.6-.6-2.2z" /><path d="M7.2 15.2l1.6 1.6M4 20l3.4-3.4M6.2 17.8l-1.8-1.8"/>',
+    shield: '<path d="M12 3l7.5 2.6v5.6c0 4.6-3.1 8.2-7.5 9.8-4.4-1.6-7.5-5.2-7.5-9.8V5.6z"/>',
+    armor: '<path d="M8.5 3.5l3.5 2 3.5-2 4.5 2.5-1.6 4.2-1.9-.6V20H7.5V9.6l-1.9.6L4 6z"/>',
+    accessory: '<circle cx="12" cy="14.5" r="5.5"/><path d="M9 6.5l3-3 3 3-3 3z"/>',
+    cloak: '<path d="M9 3.5h6l4 17H5z"/><path d="M9 3.5c0 2 6 2 6 0"/>',
+    head: '<path d="M5 14a7 7 0 0 1 14 0v5H5z"/><path d="M12 7v12"/>',
+    legs: '<path d="M7 3.5h10l-.6 17h-3.6L12 11l-.8 9.5H7.6z"/>',
+    boots: '<path d="M8 3.5h6v10l5 3v4H6.5l.5-6z"/>',
+    tool: '<path d="M14.5 3.5a5 5 0 0 0-4.6 7L4 16.4 7.6 20l5.9-5.9a5 5 0 0 0 7-4.6l-3 3-2.5-.6-.6-2.5z"/>'
+  };
+  function silhouette(slot) {
+    return '<svg class="tl56-sil" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">' + (SIL[slot] || SIL.accessory) + '</svg>';
+  }
+  function itemGlyph(id, slot) {
+    const it = (typeof ITEMS !== 'undefined' && ITEMS[id]) || {};
+    const n = String(it.n || id).toLowerCase();
+    if (/bow/.test(n)) return '🏹';
+    if (/staff|stave|wand|scepter/.test(n)) return '🪄';
+    if (/dagger|knife|stiletto/.test(n)) return '🗡️';
+    if (/axe/.test(n)) return '🪓';
+    if (slot === 'weapon' || it.t === 'weapon') return '⚔️';
+    if (slot === 'shield' || it.t === 'shield') return '🛡️';
+    if (/cloak|cape|shroud/.test(n)) return '🧥';
+    if (/robe|vestment/.test(n)) return '🥋';
+    if (slot === 'armor' || it.t === 'armor') return '🦺';
+    if (/crown|circlet|helm/.test(n)) return '👑';
+    if (/amulet|pendant|necklace|talisman/.test(n)) return '📿';
+    if (/charm/.test(n)) return '🧿';
+    if (/ring|signet/.test(n)) return '💍';
+    return '✨';
+  }
+  const RARITY_COL = { common: '#9aa3b2', uncommon: '#5fcf6a', rare: '#4aa3ff', epic: '#b77bff', legendary: '#ffb02e', mythic: '#ff5c8a' };
+  function rarityOf(it) { return String((it && (it.rarity || it.rar)) || 'common').toLowerCase(); }
+  function escH(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  function equipSlots() {
+    const eq = (typeof P !== 'undefined' && P && P.equip) || {};
+    const keys = SLOT_DEFS.map(s => s.key);
+    for (const k of Object.keys(eq)) if (!keys.includes(k)) keys.push(k);
+    return keys;
+  }
+  function equipSig() {
+    try { return JSON.stringify((typeof P !== 'undefined' && P && P.equip) || {}) + '|' + ((P && P.inv) ? P.inv.length : 0); } catch (_) { return ''; }
+  }
+
+  let inspectSlot = null;
+
+  function currencyStripHTML() {
+    const c = currency();
+    return '<div class="tl56-curstrip" id="tl56BagCur" title="' + escH(tipText(c)) + '">' +
+      '<div class="tl56-cur-main">' + COIN_SVG + '<span class="tl56-cur-lbl">Total Currency</span><b class="tl56-cur-total" data-tl56="total">' + fmtN(c.total) + '</b><span class="tl56-cur-unit">Gold Crowns</span></div>' +
+      '<div class="tl56-cur-break"><span title="Gold you are carrying">🎒 Carried <b data-tl56="carried">' + fmtN(c.carried) + '</b></span>' +
+      '<span title="Gold stored in your bank account">🏦 Banked <b data-tl56="bank">' + fmtN(c.bank) + '</b></span></div>' +
+      '</div>';
+  }
+
+  function equippedHTML() {
+    const eq = (P && P.equip) || {};
+    const slots = equipSlots();
+    let sumAtk = 0, sumDef = 0, sumMp = 0, worn = 0;
+    const cells = slots.map(slot => {
+      const id = eq[slot];
+      const it = id && typeof ITEMS !== 'undefined' ? ITEMS[id] : null;
+      const label = SLOT_LABEL[slot] || (slot[0].toUpperCase() + slot.slice(1));
+      if (!it) {
+        return '<button type="button" class="tl56-eq empty" data-tl56slot="' + escH(slot) + '" title="' + escH(label) + ': empty — equip one from your Backpack" aria-label="' + escH(label) + ' slot, empty">' +
+          '<span class="tl56-eq-ic">' + silhouette(slot) + '</span><span class="tl56-eq-slot">' + escH(label) + '</span><span class="tl56-eq-nm">Empty</span></button>';
+      }
+      worn++;
+      sumAtk += it.atk || 0; sumDef += it.def || 0; sumMp += it.mp || 0;
+      const rar = rarityOf(it);
+      const col = RARITY_COL[rar] || RARITY_COL.common;
+      const badge = [it.atk ? '+' + it.atk + ' ATK' : '', it.def ? '+' + it.def + ' DEF' : '', it.mp ? '+' + it.mp + ' AE' : ''].filter(Boolean).join(' ');
+      return '<button type="button" class="tl56-eq filled' + (inspectSlot === slot ? ' sel' : '') + '" data-tl56slot="' + escH(slot) + '" style="--rc:' + col + '" title="' + escH(label + ': ' + it.n + ' (' + rar + ') — tap to inspect or unequip') + '" aria-label="' + escH(label + ': ' + it.n) + '">' +
+        '<span class="tl56-eq-ic" style="background:' + escH(it.c || '#555') + '">' + itemGlyph(id, slot) + '</span>' +
+        '<span class="tl56-eq-slot">' + escH(label) + '</span><span class="tl56-eq-nm">' + escH(it.n) + '</span>' +
+        (badge ? '<span class="tl56-eq-st">' + escH(badge) + '</span>' : '') + '</button>';
+    }).join('');
+
+    let total = null;
+    try { if (typeof itemStats === 'function') total = itemStats(); } catch (_) {}
+    const summary = '<div class="tl56-eq-sum">' +
+      '<span>⚔️ Gear ATK <b>+' + fmtN(sumAtk) + '</b></span><span>🛡️ Gear DEF <b>+' + fmtN(sumDef) + '</b></span>' +
+      (sumMp ? '<span>🔷 Gear Aether <b>+' + fmtN(sumMp) + '</b></span>' : '') +
+      (total ? '<span class="tl56-eq-tot">Total ⚔️ <b>' + fmtN(total.atk) + '</b> · 🛡️ <b>' + fmtN(total.def) + '</b></span>' : '') +
+      '</div>';
+
+    let inspect = '';
+    if (inspectSlot && eq[inspectSlot] && ITEMS[eq[inspectSlot]]) {
+      const id = eq[inspectSlot], it = ITEMS[id], rar = rarityOf(it);
+      const label = SLOT_LABEL[inspectSlot] || inspectSlot;
+      inspect = '<div class="tl56-inspect" id="tl56Inspect" style="--rc:' + (RARITY_COL[rar] || RARITY_COL.common) + '">' +
+        '<div class="tl56-ins-head"><span class="tl56-eq-ic" style="background:' + escH(it.c || '#555') + '">' + itemGlyph(id, inspectSlot) + '</span>' +
+        '<div><b>' + escH(it.n) + '</b><small>' + escH(label) + ' · ' + escH(rar) + (it.tier ? ' · Tier ' + escH(it.tier) : '') + '</small></div></div>' +
+        (it.s ? '<p>' + escH(it.s) + '</p>' : '') +
+        '<div class="tl56-ins-stats">' + (it.atk ? '<span>Attack +' + it.atk + '</span>' : '') + (it.def ? '<span>Defence +' + it.def + '</span>' : '') + (it.mp ? '<span>Aether +' + it.mp + '</span>' : '') + '<span>Value ' + fmtN(it.v || 0) + ' cr</span></div>' +
+        '<div class="tl56-ins-btns"><button type="button" class="tl56-btn primary" data-tl56unequip="' + escH(inspectSlot) + '">↩️ Unequip to Backpack</button>' +
+        '<button type="button" class="tl56-btn" data-tl56details="' + escH(id) + '">🔍 Item Details</button>' +
+        '<button type="button" class="tl56-btn ghost" data-tl56close="1">Close</button></div></div>';
+    } else if (inspectSlot) {
+      inspect = '<div class="tl56-inspect empty" id="tl56Inspect"><p>The ' + escH(SLOT_LABEL[inspectSlot] || inspectSlot) + ' slot is empty. Tap an item in your Backpack, then <b>Equip</b>.</p></div>';
+    }
+
+    return '<div class="tl56-equip" id="tl56Equip"><div class="sec tl56-eq-head">🛡️ Equipped Items <small>' + worn + ' / ' + slots.length + ' worn</small></div>' +
+      '<div class="tl56-eq-grid">' + cells + '</div>' + summary + inspect +
+      '<div class="tl56-eq-hint">Tap an equipped item to inspect or unequip it. Equip gear from the Backpack below.</div></div>';
+  }
+
+  function bagIsOpen() {
+    try { return typeof currentPanel !== 'undefined' && currentPanel && currentPanel.key === 'bag' && document.getElementById('panel') && document.getElementById('panel').classList.contains('on'); } catch (_) { return false; }
+  }
+  function refreshBag() {
+    try { if (bagIsOpen() && typeof renderPanel === 'function') renderPanel(); } catch (_) {}
+  }
+
+  function unequipSlot(slot) {
+    try {
+      if (!P || !P.equip || !P.equip[slot]) return;
+      const id = P.equip[slot];
+      const it = ITEMS[id] || { n: id };
+      if (typeof window.roomFor === 'function' && window.roomFor(id, 1) < 1) {
+        if (typeof toast === 'function') toast('Your Backpack is full — make room before unequipping ' + it.n + '.', 'bad');
+        return;
+      }
+      P.equip[slot] = null;
+      if (typeof addItem === 'function') addItem(id, 1);
+      try { P.maxmp = 40 + (P.level - 1) * 6 + itemStats().mpb; P.mp = Math.min(P.mp, P.maxmp); } catch (_) {}
+      inspectSlot = null;
+      if (typeof toast === 'function') toast('Unequipped ' + it.n + ' — back in your Backpack.', 'good');
+      try { if (typeof updHUD === 'function') updHUD(); } catch (_) {}
+      try { if (typeof saveHTML === 'function') saveHTML(); } catch (_) {}
+      refreshBag();
+      tick(true);
+    } catch (e) { console.warn('tl56 unequip', e); }
+  }
+
+  function onPanelClick(e) {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const un = t.closest('[data-tl56unequip]');
+    if (un) { e.preventDefault(); e.stopPropagation(); unequipSlot(un.getAttribute('data-tl56unequip')); return; }
+    const det = t.closest('[data-tl56details]');
+    if (det) {
+      e.preventDefault(); e.stopPropagation();
+      const id = det.getAttribute('data-tl56details');
+      inspectSlot = null;
+      try { openPanel('item', { id, back: 'bag' }); } catch (_) {}
+      return;
+    }
+    if (t.closest('[data-tl56close]')) { e.preventDefault(); e.stopPropagation(); inspectSlot = null; refreshBag(); return; }
+    const cell = t.closest('[data-tl56slot]');
+    if (cell) {
+      e.preventDefault(); e.stopPropagation();
+      const slot = cell.getAttribute('data-tl56slot');
+      inspectSlot = (inspectSlot === slot) ? null : slot;
+      refreshBag();
+      const ins = document.getElementById('tl56Inspect');
+      if (ins && ins.scrollIntoView) { try { ins.scrollIntoView({ block: 'nearest' }); } catch (_) {} }
+    }
+  }
+
+  function wrapBagPanel() {
+    if (typeof PANELS === 'undefined' || !PANELS.bag || PANELS.bag.__tl56) return;
+    const orig = PANELS.bag;
+    const wrapped = function (ctx) {
+      const out = orig.call(this, ctx);
+      try {
+        if (!out) return out;
+        out.title = 'Backpack';
+        out.sub = 'Equipped items, inventory & stored goods';
+        if (Array.isArray(out.tabs)) {
+          for (const tb of out.tabs) {
+            if (tb && typeof tb.label === 'string' && /^(Bag|Satchel)$/i.test(tb.label.trim())) tb.label = 'Backpack';
+            if (tb && typeof tb.body === 'string' && tb.body.indexOf('id="tl56Equip"') === -1) {
+              tb.body = currencyStripHTML() + equippedHTML() + tb.body;
+            }
+          }
+        }
+      } catch (e) { console.warn('tl56 bag wrap', e); }
+      return out;
+    };
+    wrapped.__tl56 = true;
+    PANELS.bag = wrapped;
+  }
+
+  // On phones the "Solo · not online" status pill is fixed just under the compact Player Card.
+  // The currency line makes that card taller, so nudge the pill below the card when they would overlap.
+  function avoidStatusPill() {
+    const pill = document.getElementById('tlOnlinePill');
+    if (!pill) return;
+    const card = document.querySelector('#hud .tl');
+    if (!card || getComputedStyle(pill).display === 'none') { if (pill.style.top) pill.style.removeProperty('top'); return; }
+    const saved = pill.style.top;
+    pill.style.removeProperty('top');
+    const pr = pill.getBoundingClientRect();
+    const cr = card.getBoundingClientRect();
+    const cur = document.getElementById('tl56CardCur');
+    const crr = cur ? cur.getBoundingClientRect() : null;
+    const bottom = Math.max(cr.bottom, crr ? crr.bottom : 0);
+    const overlaps = pr.top < bottom + 2 && pr.bottom > cr.top && pr.left < cr.right && cr.left < pr.right;
+    if (overlaps) pill.style.setProperty('top', Math.round(bottom + 4) + 'px', 'important');
+    else if (saved && !overlaps) { /* leave default */ }
+  }
+
+  // ---------------------------------------------------------------- live sync
+  let lastCur = '', lastEq = '', lastPanelOpen = false;
+  function updateCurrencyDisplays() {
+    const c = currency();
+    const card = ensureCardCurrency();
+    if (card) {
+      const tot = card.querySelector('.tl56-cur-total');
+      const txt = fmtN(c.total);
+      if (tot && tot.textContent !== txt) tot.textContent = txt;
+      const tip = tipText(c);
+      if (card.title !== tip) { card.title = tip; card.setAttribute('aria-label', tip); }
+    }
+    const strip = document.getElementById('tl56BagCur');
+    if (strip) {
+      const set = (k, v) => { const el = strip.querySelector('[data-tl56="' + k + '"]'); if (el && el.textContent !== v) el.textContent = v; };
+      set('total', fmtN(c.total)); set('carried', fmtN(c.carried)); set('bank', fmtN(c.bank));
+      const tip = tipText(c);
+      if (strip.title !== tip) strip.title = tip;
+    }
+    return c;
+  }
+  function tick(force) {
+    try {
+      hideStrayCapacityTag();
+      wrapBagPanel();
+      avoidStatusPill();
+      const c = currency();
+      const curSig = c.carried + '/' + c.bank;
+      if (force || curSig !== lastCur) { lastCur = curSig; }
+      updateCurrencyDisplays();
+      const open = bagIsOpen();
+      const es = equipSig();
+      if (open && lastPanelOpen && es !== lastEq && document.getElementById('tl56Equip')) refreshBag();
+      if (open && !document.getElementById('tl56Equip')) refreshBag();
+      lastEq = es;
+      lastPanelOpen = open;
+      if (!open) inspectSlot = inspectSlot && false ? inspectSlot : inspectSlot; // keep selection harmless
+    } catch (_) {}
+  }
+
+  function hookHUD() {
+    try {
+      if (typeof updHUD === 'function' && !updHUD.__tl56) {
+        const orig = updHUD;
+        const h = function () { const r = orig.apply(this, arguments); try { updateCurrencyDisplays(); } catch (_) {} return r; };
+        h.__tl56 = true;
+        updHUD = h;
+        try { window.updHUD = h; } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------- styles
+  function addCSS() {
+    if (document.getElementById('tl56Css')) return;
+    const st = document.createElement('style');
+    st.id = 'tl56Css';
+    st.textContent = [
+      '/* Keep open windows above the standalone Stop All HUD button (z-index 44) so it never covers panel content */',
+      '#panelWrap{z-index:50!important}',
+      '.tl56-coin{width:16px;height:16px;flex:0 0 auto;display:inline-block;vertical-align:middle;filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}',
+      '#tl56CardCur{display:flex;align-items:center;gap:5px;margin-top:3px;padding:2px 7px 2px 5px;border-radius:999px;width:max-content;max-width:100%;box-sizing:border-box;background:linear-gradient(180deg,rgba(90,64,10,.55),rgba(40,28,6,.55));border:1px solid rgba(245,197,66,.55);color:#ffe08a;font:800 12px Inter,system-ui,sans-serif;line-height:1.25;white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.95);cursor:help}',
+      '#tl56CardCur .tl56-cur-unit{font-weight:600;font-size:10px;color:#f3d98a;opacity:.9}',
+      '#hud .tl.tl-vitals-compact #tl56CardCur{font-size:11px;padding:1px 6px 1px 4px;margin-top:2px}',
+      '#hud .tl.tl-vitals-compact #tl56CardCur .tl56-coin{width:13px;height:13px}',
+      '#hud .tl.tl-vitals-compact #tl56CardCur .tl56-cur-unit{display:none}',
+      '#tlVitalsExtra .tl-vx-gold{display:none!important}',
+      '.tl56-curstrip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:2px 0 8px;padding:7px 10px;border-radius:11px;background:linear-gradient(90deg,rgba(92,66,12,.55),rgba(30,24,10,.55));border:1px solid rgba(245,197,66,.5);box-shadow:inset 0 0 14px rgba(245,197,66,.08)}',
+      '.tl56-cur-main{display:flex;align-items:center;gap:6px;min-width:0}',
+      '.tl56-cur-main .tl56-coin{width:22px;height:22px}',
+      '.tl56-cur-lbl{font:700 11px Inter,system-ui,sans-serif;color:#f3d98a;text-transform:uppercase;letter-spacing:.04em}',
+      '.tl56-cur-main b{font:800 17px Inter,system-ui,sans-serif;color:#ffe08a;text-shadow:0 1px 2px rgba(0,0,0,.8)}',
+      '.tl56-cur-main .tl56-cur-unit{font-size:11px;color:#f3d98a;opacity:.85}',
+      '.tl56-cur-break{display:flex;gap:6px;flex-wrap:wrap}',
+      '.tl56-cur-break span{font:600 11px Inter,system-ui,sans-serif;color:#e8e0cc;background:rgba(0,0,0,.28);border:1px solid rgba(245,197,66,.28);border-radius:999px;padding:2px 8px;white-space:nowrap}',
+      '.tl56-cur-break b{color:#ffe08a}',
+      '.tl56-equip{margin:0 0 10px;padding:8px;border-radius:12px;background:rgba(255,255,255,.035);border:1px solid rgba(215,180,91,.28)}',
+      '.tl56-eq-head{display:flex;justify-content:space-between;align-items:center;margin-top:0!important}',
+      '.tl56-eq-head small{font-weight:600;opacity:.75;font-size:11px}',
+      '.tl56-eq-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}',
+      '.tl56-eq{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px 5px;min-height:86px;border-radius:10px;border:2px solid rgba(255,255,255,.14);background:linear-gradient(180deg,rgba(36,42,60,.85),rgba(16,19,30,.9));color:#e8e0cc;cursor:pointer;font-family:Inter,system-ui,sans-serif;min-width:0}',
+      '.tl56-eq.filled{border-color:var(--rc,#9aa3b2);box-shadow:0 0 8px color-mix(in srgb, var(--rc,#9aa3b2) 45%, transparent)}',
+      '.tl56-eq.sel{outline:2px solid #68e0ff;outline-offset:1px}',
+      '.tl56-eq.empty{border-style:dashed;border-color:rgba(215,180,91,.35)}',
+      '.tl56-eq-ic{width:38px;height:38px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:21px;line-height:1;background:rgba(0,0,0,.25)}',
+      '.tl56-eq.empty .tl56-eq-ic{background:rgba(255,255,255,.04);color:rgba(215,180,91,.55)}',
+      '.tl56-sil{width:26px;height:26px}',
+      '.tl56-eq-slot{font-size:9px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#d7b45b;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.tl56-eq-nm{font-size:10.5px;font-weight:700;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.tl56-eq.empty .tl56-eq-nm{opacity:.55;font-weight:600}',
+      '.tl56-eq-st{font-size:9px;font-weight:700;color:#9fe0a8;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.tl56-eq-sum{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}',
+      '.tl56-eq-sum span{font:600 11px Inter,system-ui,sans-serif;color:#e8e0cc;background:rgba(0,0,0,.25);border:1px solid rgba(215,180,91,.25);border-radius:7px;padding:2px 7px}',
+      '.tl56-eq-sum b{color:#ffe08a}',
+      '.tl56-eq-hint{margin-top:6px;font-size:10.5px;opacity:.65}',
+      '.tl56-inspect{margin-top:7px;padding:8px;border-radius:10px;border:1px solid var(--rc,rgba(215,180,91,.5));background:rgba(8,10,18,.7)}',
+      '.tl56-ins-head{display:flex;gap:8px;align-items:center}',
+      '.tl56-ins-head b{display:block;font-size:13.5px;color:#fff}',
+      '.tl56-ins-head small{font-size:11px;opacity:.75;text-transform:capitalize}',
+      '.tl56-inspect p{margin:6px 0 4px;font-size:12px;opacity:.85}',
+      '.tl56-ins-stats{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 7px}',
+      '.tl56-ins-stats span{font-size:11px;font-weight:700;padding:1px 7px;border-radius:6px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1)}',
+      '.tl56-ins-btns{display:flex;flex-wrap:wrap;gap:6px}',
+      '.tl56-btn{font:700 12px Inter,system-ui,sans-serif;padding:7px 10px;border-radius:8px;border:1px solid rgba(215,180,91,.45);background:rgba(40,44,64,.9);color:#f4e7c3;cursor:pointer}',
+      '.tl56-btn.primary{background:linear-gradient(180deg,#8a6a1e,#5a4210);border-color:#ffd86a;color:#fff6d8}',
+      '.tl56-btn.ghost{background:transparent}',
+      '@media (max-width:480px){.tl56-eq-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.tl56-eq{min-height:78px;padding:5px 2px 4px}.tl56-eq-ic{width:32px;height:32px;font-size:18px}.tl56-sil{width:22px;height:22px}.tl56-eq-nm{font-size:9.5px}.tl56-cur-main b{font-size:16px}.tl56-cur-lbl{font-size:10px}}'
+    ].join('\n');
+    document.head.appendChild(st);
+  }
+
+  function init() {
+    addCSS();
+    startRenameObserver();
+    const panel = document.getElementById('panel');
+    if (panel) panel.addEventListener('click', onPanelClick, true);
+    hookHUD();
+    tick(true);
+    setInterval(() => { hookHUD(); tick(false); }, 350);
+    // Re-wrap if another module replaces PANELS.bag later, and refresh on character switches.
+    try {
+      const mo = new MutationObserver(() => { wrapBagPanel(); });
+      mo.observe(document.body, { childList: true });
+    } catch (_) {}
+  }
+
+  window.TL_BACKPACK56 = { renameText, currency, unequipSlot, refresh: () => tick(true), version: '56.0' };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
 
 </script>
 <!-- TL_RPG_MODULES_END -->
